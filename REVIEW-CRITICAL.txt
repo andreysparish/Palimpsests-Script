@@ -7,4 +7,5 @@ kernel/src/kernel.rs
 kernel/src/policy.rs
 kernel/src/watchdog.rs
 kernel/src/journal.rs
+kernel/src/pala.rs
 kernel/src/canon.rs
