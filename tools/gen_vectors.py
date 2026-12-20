@@ -1102,6 +1102,28 @@ SCRIPTS += [
     },
 ]
 
+SCRIPTS += [
+    {
+        "name": "a request that could not be read as a call is a denial on the record",
+        "policy": changed(
+            stop=[
+                *POLICY["stop"],
+                {"when": {"budget": "denials", "over": 2, "window_ms": 60000}, "target": "@all", "level": "pause"},
+            ]
+        ),
+        "ops": [
+            START,
+            {"op": "bad_request", "actor": "worker"},
+            {"op": "bad_request", "actor": "nobody"},
+            {"op": "bad_request", "actor": "worker"},
+            {"op": "bad_request", "actor": "worker"},
+            {"op": "bad_request", "actor": "worker"},
+            {"op": "bad_request", "actor": "worker"},
+            {"op": "bad_request"},
+        ],
+    },
+]
+
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
     '{"a": 1}',
