@@ -1,7 +1,7 @@
 # 0001. The first kernel is a Python reference implementation
 
-Status: accepted for the first stage; to be revisited before any release that
-claims a hardened kernel.
+Status: accepted for the first stage. The language of the kernel that will run
+is decided in 0002; this kernel stays as the reference.
 
 ## Context
 
