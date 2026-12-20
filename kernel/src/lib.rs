@@ -11,6 +11,7 @@ pub mod error;
 pub mod journal;
 pub mod kernel;
 pub mod model;
+pub mod pala;
 pub mod policy;
 #[cfg(feature = "harness")]
 pub mod script;
