@@ -1,17 +1,25 @@
 """Write the files in vectors/: scripts of kernel calls with what the reference kernel did.
 
 A kernel in any language is checked by running the same scripts and comparing.
-Run with --check to fail if the files on disk are not what this would write.
+The files are made from the reference kernel and are not kept in the
+repository; `vectors/MANIFEST.sha256` pins what they must be.
+
+    python tools/gen_vectors.py           write the files, and the manifest if it changed
+    python tools/gen_vectors.py --files   write the files; fail if they are not what is pinned
+    python tools/gen_vectors.py --check   write nothing; fail if they would not be what is pinned
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import sys
 from pathlib import Path
 
-from palimpsests_script.script import run_script
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # runs without an install
+
+from palimpsests_script.script import load_scripts, run_script
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
 
@@ -1311,8 +1319,6 @@ def build() -> dict:
     for script in MALFORMED_SCRIPTS:
         if run_script(script) != {"script": "invalid"}:
             raise SystemExit(f"expected this script to be refused: {script}")
-    from palimpsests_script.script import load_scripts
-
     for text in UNREADABLE:
         try:
             load_scripts(text)
@@ -1371,31 +1377,42 @@ def read_vectors(folder: Path = OUT) -> dict:
     return data
 
 
+MANIFEST = OUT / "MANIFEST.sha256"
+
+
+def manifest(texts: dict[str, str]) -> str:
+    """One line per vector file: its SHA-256 and its name."""
+    lines = [f"{hashlib.sha256(text.encode('utf-8')).hexdigest()}  {name}" for name, text in sorted(texts.items())]
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     wanted = files()
-    present = {path.name for path in OUT.glob("kernel-*.json")}
+    pinned = MANIFEST.read_text(encoding="utf-8") if MANIFEST.exists() else ""
     if "--check" in sys.argv:
-        stale = present - set(wanted)
-        changed_files = [
-            name
-            for name, text in wanted.items()
-            if name not in present or (OUT / name).read_text(encoding="utf-8") != text
-        ]
-        if stale or changed_files:
-            print(f"the vectors are out of date ({sorted(stale | set(changed_files))}); run tools/gen_vectors.py")
+        if manifest(wanted) != pinned:
+            print("the reference kernel no longer writes the vectors that vectors/MANIFEST.sha256 pins;")
+            print("if the change is meant, run tools/gen_vectors.py and commit the manifest")
             return 1
-        print("vectors are up to date")
+        print("the vectors are what the manifest pins")
         return 0
     OUT.mkdir(exist_ok=True)
-    for name in present - set(wanted):
-        (OUT / name).unlink()
+    for path in OUT.glob("kernel-*.json"):
+        if path.name not in wanted:
+            path.unlink()
     for name, text in wanted.items():
         (OUT / name).write_text(text, encoding="utf-8", newline="\n")
     data = read_vectors()
-    sizes = ", ".join(f"{len(text.encode('utf-8')) // 1000} kB" for text in wanted.values())
-    print(
-        f"wrote {len(wanted)} files ({sizes}): {len(data['scripts'])} scripts, {len(data['checks'])} checks, {len(data['malformed'])} malformed"
-    )
+    counts = f"{len(data['scripts'])} scripts, {len(data['checks'])} checks, {len(data['malformed'])} malformed"
+    print(f"wrote {len(wanted)} files: {counts}")
+    if "--files" in sys.argv:
+        if manifest(wanted) != pinned:
+            print("they are not what vectors/MANIFEST.sha256 pins")
+            return 1
+        return 0
+    if manifest(wanted) != pinned:
+        MANIFEST.write_text(manifest(wanted), encoding="utf-8", newline="\n")
+        print("the manifest changed: commit vectors/MANIFEST.sha256")
     return 0
 
 
