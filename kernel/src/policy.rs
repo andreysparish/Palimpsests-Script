@@ -1,0 +1,863 @@
+//! Topology and stops as data.
+//!
+//! A policy answers one question for the kernel: is this actor allowed to do
+//! this to that? There is no rule that says "no"; anything not allowed is
+//! denied. The same data carries the stop rules, because who may be stopped
+//! by what depends on the topology.
+//!
+//! A policy can be checked before anything runs (`check`), and a run is
+//! refused when the check finds anything.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Map, Value};
+
+use crate::canon;
+use crate::error::Error;
+use crate::model::{ActorClass, ActorManifest, OnStop, Schema, FIELD_TYPES};
+
+pub const ALL: &str = "@all";
+
+/// What a budget can count. An unknown name would be a rule that never fires.
+pub const COUNTERS: [&str; 7] = [
+    "messages",
+    "tool_calls",
+    "board_patches",
+    "board_reads",
+    "signals",
+    "stop_requests",
+    "denials",
+];
+
+// A budget that could never fire would bound nothing, so its numbers are kept sane.
+pub const MAX_OVER: i64 = 1_000_000;
+pub const MAX_WINDOW_MS: i64 = 366 * 24 * 3600 * 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StopLevel {
+    /// Freeze, keep state, resumable.
+    Pause,
+    /// Cancel current work.
+    Stop,
+    /// Hand over to the fallback actor.
+    Switch,
+    /// Kill the actor's process.
+    Emergency,
+}
+
+impl StopLevel {
+    pub fn name(self) -> &'static str {
+        match self {
+            StopLevel::Pause => "pause",
+            StopLevel::Stop => "stop",
+            StopLevel::Switch => "switch",
+            StopLevel::Emergency => "emergency",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "pause" => StopLevel::Pause,
+            "stop" => StopLevel::Stop,
+            "switch" => StopLevel::Switch,
+            "emergency" => StopLevel::Emergency,
+            _ => return None,
+        })
+    }
+}
+
+type Names = BTreeSet<String>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRule {
+    pub senders: Names,
+    pub receivers: Names,
+    pub schema: String,
+    /// Deliver only after an operator approves.
+    pub hold: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardRule {
+    pub area: String,
+    pub writers: Names,
+    pub readers: Names,
+    /// `false`: a log of keys. `true`: one value with its age.
+    pub latest: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRule {
+    pub actors: Names,
+    pub tool: String,
+    /// What the tool hands back counts as outside data.
+    pub returns_untrusted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignalRule {
+    pub senders: Names,
+    pub signal: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopRequestRule {
+    pub requesters: Names,
+    pub targets: Names,
+    pub levels: BTreeSet<StopLevel>,
+}
+
+/// A condition under which the kernel stops an actor on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopRule {
+    pub target: String,
+    pub level: StopLevel,
+    /// A counter name, when the rule is a budget.
+    pub budget: Option<String>,
+    pub over: i64,
+    /// Whole milliseconds: a fraction has no single agreed text form.
+    pub window_ms: i64,
+    /// A signal name, when the rule answers a signal.
+    pub signal: Option<String>,
+}
+
+impl StopRule {
+    pub fn window_ns(&self) -> i64 {
+        self.window_ms.saturating_mul(1_000_000)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Policy {
+    pub version: i64,
+    pub schemas: BTreeMap<String, Schema>,
+    pub messages: Vec<MessageRule>,
+    pub boards: Vec<BoardRule>,
+    pub tools: Vec<ToolRule>,
+    pub signals: Vec<SignalRule>,
+    pub stop_requests: Vec<StopRequestRule>,
+    pub stops: Vec<StopRule>,
+}
+
+impl Policy {
+    /// A digest of the rules as they are enforced, not of the file they came from.
+    pub fn digest(&self) -> String {
+        let schemas: BTreeMap<&String, &BTreeMap<String, String>> = self
+            .schemas
+            .iter()
+            .map(|(name, schema)| (name, &schema.fields))
+            .collect();
+        canon::digest(&json!({
+            "version": self.version,
+            "schemas": schemas,
+            "messages": self.messages.iter().map(|r| json!([r.senders, r.receivers, r.schema, r.hold])).collect::<Vec<_>>(),
+            "boards": self.boards.iter().map(|r| json!([r.area, r.writers, r.readers, if r.latest { "latest" } else { "log" }])).collect::<Vec<_>>(),
+            "tools": self.tools.iter().map(|r| json!([r.actors, r.tool, r.returns_untrusted])).collect::<Vec<_>>(),
+            "signals": self.signals.iter().map(|r| json!([r.senders, r.signal])).collect::<Vec<_>>(),
+            "stop_requests": self.stop_requests.iter().map(|r| {
+                let levels: BTreeSet<&str> = r.levels.iter().map(|level| level.name()).collect();
+                json!([r.requesters, r.targets, levels])
+            }).collect::<Vec<_>>(),
+            "stops": self.stops.iter().map(|r| {
+                json!([r.target, r.level.name(), r.budget, r.over, r.window_ms, r.signal])
+            }).collect::<Vec<_>>(),
+        }))
+    }
+
+    // Each lookup returns the index of the matching rule, or None when
+    // nothing allows the action. The index goes into the journal so an
+    // investigation can see which rule let something through.
+
+    pub fn message_rule(&self, sender: &str, to: &str, schema: &str) -> Option<usize> {
+        self.messages.iter().position(|r| {
+            r.senders.contains(sender) && r.receivers.contains(to) && r.schema == schema
+        })
+    }
+
+    pub fn board_rule(&self, area: &str) -> Option<&BoardRule> {
+        self.boards.iter().find(|r| r.area == area)
+    }
+
+    pub fn tool_rule(&self, actor: &str, tool: &str) -> Option<usize> {
+        self.tools
+            .iter()
+            .position(|r| r.actors.contains(actor) && r.tool == tool)
+    }
+
+    pub fn signal_rule(&self, actor: &str, signal: &str) -> Option<usize> {
+        self.signals
+            .iter()
+            .position(|r| r.senders.contains(actor) && r.signal == signal)
+    }
+
+    pub fn stop_request_rule(
+        &self,
+        requester: &str,
+        target: &str,
+        level: StopLevel,
+    ) -> Option<usize> {
+        self.stop_requests.iter().position(|r| {
+            r.requesters.contains(requester)
+                && r.targets.contains(target)
+                && r.levels.contains(&level)
+        })
+    }
+}
+
+fn bad(text: impl Into<String>) -> Error {
+    Error::Policy(text.into())
+}
+
+fn only(table: &Map<String, Value>, allowed: &[&str], place: &str) -> Result<(), Error> {
+    match table.keys().find(|key| !allowed.contains(&key.as_str())) {
+        Some(key) => Err(bad(format!("{place}: unknown key {key:?}"))),
+        None => Ok(()),
+    }
+}
+
+/// One actor id, or a non-empty list of them.
+fn names(value: Option<&Value>, place: &str) -> Result<Names, Error> {
+    match value {
+        Some(Value::String(name)) => Ok(Names::from([name.clone()])),
+        Some(Value::Array(items)) if !items.is_empty() => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect::<Option<Names>>()
+            .ok_or_else(|| bad(format!("{place}: expected actor ids"))),
+        _ => Err(bad(format!(
+            "{place}: expected an actor id or a non-empty list of ids"
+        ))),
+    }
+}
+
+fn flag(table: &Map<String, Value>, key: &str, default: bool, place: &str) -> Result<bool, Error> {
+    match table.get(key) {
+        None => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(bad(format!("{place}.{key}: expected true or false"))),
+    }
+}
+
+fn text<'a>(table: &'a Map<String, Value>, key: &str, place: &str) -> Result<&'a str, Error> {
+    table
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad(format!("{place}: `{key}` is required")))
+}
+
+fn tables<'a>(value: Option<&'a Value>, place: &str) -> Result<Vec<&'a Map<String, Value>>, Error> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(Value::as_object)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| bad(format!("{place}: expected an array of tables"))),
+        Some(_) => Err(bad(format!("{place}: expected an array of tables"))),
+    }
+}
+
+fn level(value: Option<&Value>, place: &str) -> Result<StopLevel, Error> {
+    value
+        .and_then(Value::as_str)
+        .and_then(StopLevel::parse)
+        .ok_or_else(|| bad(format!("{place}: unknown stop level")))
+}
+
+/// A whole number, not a fraction and not a flag.
+fn integer(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(number) if !number.is_f64() => number.as_i64(),
+        _ => None,
+    }
+}
+
+fn present(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|v| !v.is_null())
+}
+
+/// Build a policy from parsed data. Unknown keys are an error.
+pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
+    let Value::Object(top) = data else {
+        return Err(bad("policy: expected a table"));
+    };
+    only(top, &["version", "schema", "allow", "stop"], "policy")?;
+    let version = top
+        .get("version")
+        .and_then(integer)
+        .filter(|version| *version >= 0)
+        .ok_or_else(|| bad("policy: an integer `version`, zero or more, is required"))?;
+
+    let mut schemas = BTreeMap::new();
+    match top.get("schema") {
+        None => {}
+        Some(Value::Object(map)) => {
+            for (name, fields) in map {
+                let Value::Object(fields) = fields else {
+                    return Err(bad(format!(
+                        "[schema.{name:?}]: expected field = \"type\" pairs"
+                    )));
+                };
+                let mut out = BTreeMap::new();
+                for (field, kind) in fields {
+                    match kind.as_str() {
+                        Some(kind) if FIELD_TYPES.contains(&kind) => {
+                            out.insert(field.clone(), kind.to_string())
+                        }
+                        _ => {
+                            return Err(bad(format!(
+                                "schema {name:?}: field {field:?} has an unknown type"
+                            )))
+                        }
+                    };
+                }
+                schemas.insert(
+                    name.clone(),
+                    Schema {
+                        name: name.clone(),
+                        fields: out,
+                    },
+                );
+            }
+        }
+        Some(_) => return Err(bad("[schema]: expected a table")),
+    }
+
+    let empty = Map::new();
+    let allow = match top.get("allow") {
+        None => &empty,
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err(bad("[allow]: expected a table")),
+    };
+    only(
+        allow,
+        &["message", "board", "tool", "signal", "stop_request"],
+        "[allow]",
+    )?;
+
+    let mut messages = Vec::new();
+    for (i, rule) in tables(allow.get("message"), "allow.message")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.message[{i}]");
+        only(rule, &["from", "to", "schema", "hold"], &place)?;
+        let schema = text(rule, "schema", &place)?.to_string();
+        messages.push(MessageRule {
+            senders: names(rule.get("from"), &place)?,
+            receivers: names(rule.get("to"), &place)?,
+            schema,
+            hold: flag(rule, "hold", false, &place)?,
+        });
+    }
+
+    let mut boards = Vec::new();
+    for (i, rule) in tables(allow.get("board"), "allow.board")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.board[{i}]");
+        only(rule, &["area", "write", "read", "mode"], &place)?;
+        let area = text(rule, "area", &place)?.to_string();
+        let latest = match rule.get("mode") {
+            None => false,
+            Some(Value::String(mode)) if mode == "log" => false,
+            Some(Value::String(mode)) if mode == "latest" => true,
+            Some(_) => return Err(bad(format!("{place}: `mode` is \"log\" or \"latest\""))),
+        };
+        boards.push(BoardRule {
+            area,
+            writers: names(rule.get("write"), &place)?,
+            readers: names(rule.get("read"), &place)?,
+            latest,
+        });
+    }
+
+    let mut tools = Vec::new();
+    for (i, rule) in tables(allow.get("tool"), "allow.tool")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.tool[{i}]");
+        only(rule, &["actor", "tool", "returns_untrusted"], &place)?;
+        let tool = text(rule, "tool", &place)?.to_string();
+        tools.push(ToolRule {
+            actors: names(rule.get("actor"), &place)?,
+            tool,
+            returns_untrusted: flag(rule, "returns_untrusted", true, &place)?,
+        });
+    }
+
+    let mut signals = Vec::new();
+    for (i, rule) in tables(allow.get("signal"), "allow.signal")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.signal[{i}]");
+        only(rule, &["from", "signal"], &place)?;
+        let signal = text(rule, "signal", &place)?.to_string();
+        signals.push(SignalRule {
+            senders: names(rule.get("from"), &place)?,
+            signal,
+        });
+    }
+
+    let mut stop_requests = Vec::new();
+    for (i, rule) in tables(allow.get("stop_request"), "allow.stop_request")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.stop_request[{i}]");
+        only(rule, &["from", "target", "level"], &place)?;
+        let mut levels = BTreeSet::new();
+        for name in names(rule.get("level"), &place)? {
+            levels.insert(
+                StopLevel::parse(&name)
+                    .ok_or_else(|| bad(format!("{place}: unknown stop level")))?,
+            );
+        }
+        stop_requests.push(StopRequestRule {
+            requesters: names(rule.get("from"), &place)?,
+            targets: names(rule.get("target"), &place)?,
+            levels,
+        });
+    }
+
+    let mut stops = Vec::new();
+    for (i, rule) in tables(top.get("stop"), "stop")?.into_iter().enumerate() {
+        let place = format!("stop[{i}]");
+        only(rule, &["when", "target", "level"], &place)?;
+        let (Some(Value::Object(when)), Some(Value::String(target))) =
+            (rule.get("when"), rule.get("target"))
+        else {
+            return Err(bad(format!("{place}: `when` and `target` are required")));
+        };
+        only(
+            when,
+            &["budget", "over", "window_ms", "signal"],
+            &format!("{place}.when"),
+        )?;
+        let (budget, signal) = (present(when.get("budget")), present(when.get("signal")));
+        let mut parsed = StopRule {
+            target: target.clone(),
+            level: StopLevel::Pause,
+            budget: None,
+            over: 0,
+            window_ms: 0,
+            signal: None,
+        };
+        match (budget, signal) {
+            (Some(budget), None) => {
+                let name = budget.as_str().filter(|name| COUNTERS.contains(name));
+                parsed.budget = Some(
+                    name.ok_or_else(|| bad(format!("{place}.when.budget: unknown counter")))?
+                        .to_string(),
+                );
+                parsed.over = when
+                    .get("over")
+                    .and_then(integer)
+                    .filter(|over| (1..=MAX_OVER).contains(over))
+                    .ok_or_else(|| {
+                        bad(format!(
+                            "{place}.when: a budget needs `over` between 1 and {MAX_OVER}"
+                        ))
+                    })?;
+                parsed.window_ms = when
+                    .get("window_ms")
+                    .and_then(integer)
+                    .filter(|window| (1..=MAX_WINDOW_MS).contains(window))
+                    .ok_or_else(|| {
+                        bad(format!(
+                            "{place}.when: a budget needs `window_ms`, whole, between 1 and {MAX_WINDOW_MS}"
+                        ))
+                    })?;
+            }
+            (None, Some(signal)) => {
+                let name = signal
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| bad(format!("{place}.when.signal: expected a signal name")))?;
+                if when.contains_key("over") || when.contains_key("window_ms") {
+                    return Err(bad(format!(
+                        "{place}.when: `over` and `window_ms` belong to a budget"
+                    )));
+                }
+                parsed.signal = Some(name.to_string());
+            }
+            _ => {
+                return Err(bad(format!(
+                    "{place}.when: give exactly one of `budget` or `signal`"
+                )))
+            }
+        }
+        parsed.level = level(rule.get("level"), &place)?;
+        stops.push(parsed);
+    }
+
+    Ok(Policy {
+        version,
+        schemas,
+        messages,
+        boards,
+        tools,
+        signals,
+        stop_requests,
+        stops,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub code: &'static str,
+    pub text: String,
+}
+
+/// Groups of actors that can message each other in a loop.
+fn message_cycles(policy: &Policy) -> BTreeSet<Names> {
+    let mut edges: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for rule in &policy.messages {
+        for sender in &rule.senders {
+            edges
+                .entry(sender)
+                .or_default()
+                .extend(rule.receivers.iter().map(String::as_str));
+        }
+    }
+    let reach: BTreeMap<&str, BTreeSet<&str>> = edges
+        .keys()
+        .map(|&start| {
+            let mut seen = BTreeSet::new();
+            let mut stack: Vec<&str> = edges[start].iter().copied().collect();
+            while let Some(node) = stack.pop() {
+                if seen.insert(node) {
+                    stack.extend(edges.get(node).into_iter().flatten().copied());
+                }
+            }
+            (start, seen)
+        })
+        .collect();
+    let mut groups = BTreeSet::new();
+    for (&node, seen) in &reach {
+        if seen.contains(node) {
+            let mut group: Names = seen
+                .iter()
+                .filter(|other| reach.get(*other).is_some_and(|r| r.contains(node)))
+                .map(|s| s.to_string())
+                .collect();
+            group.insert(node.to_string());
+            groups.insert(group);
+        }
+    }
+    groups
+}
+
+/// Check a policy against the actors before a run. An empty list means it may run.
+pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
+    let actors: BTreeMap<&str, &ActorManifest> =
+        manifests.iter().map(|m| (m.id.as_str(), m)).collect();
+    let mut found = Vec::new();
+
+    fn known(
+        found: &mut Vec<Finding>,
+        actors: &BTreeMap<&str, &ActorManifest>,
+        ids: &Names,
+        place: &str,
+        all_ok: bool,
+    ) {
+        for id in ids {
+            if !actors.contains_key(id.as_str()) && !(all_ok && id == ALL) {
+                found.push(Finding {
+                    code: "unknown-actor",
+                    text: format!("{place}: no actor named {id:?}"),
+                });
+            }
+        }
+    }
+    let both = |a: &Names, b: &Names| -> Names { a.union(b).cloned().collect() };
+
+    for (i, first) in policy.messages.iter().enumerate() {
+        for (k, later) in policy.messages.iter().enumerate().skip(i + 1) {
+            let same = first.schema == later.schema
+                && !first.senders.is_disjoint(&later.senders)
+                && !first.receivers.is_disjoint(&later.receivers);
+            if same && first.hold != later.hold {
+                found.push(Finding {
+                    code: "shadowed-rule",
+                    text: format!(
+                        "allow.message[{k}]: never applies where allow.message[{i}] matches first"
+                    ),
+                });
+            }
+        }
+    }
+
+    for (i, rule) in policy.messages.iter().enumerate() {
+        let place = format!("allow.message[{i}]");
+        known(
+            &mut found,
+            &actors,
+            &both(&rule.senders, &rule.receivers),
+            &place,
+            false,
+        );
+        if !policy.schemas.contains_key(&rule.schema) {
+            found.push(Finding {
+                code: "unknown-schema",
+                text: format!("{place}: schema {:?} is not defined", rule.schema),
+            });
+        }
+        for sender in &rule.senders {
+            if actors
+                .get(sender.as_str())
+                .is_some_and(|m| !m.emits(&rule.schema))
+            {
+                found.push(Finding {
+                    code: "no-port",
+                    text: format!(
+                        "{place}: {sender:?} has no output port for {:?}",
+                        rule.schema
+                    ),
+                });
+            }
+        }
+        for receiver in &rule.receivers {
+            if actors
+                .get(receiver.as_str())
+                .is_some_and(|m| !m.accepts(&rule.schema))
+            {
+                found.push(Finding {
+                    code: "no-port",
+                    text: format!(
+                        "{place}: {receiver:?} has no input port for {:?}",
+                        rule.schema
+                    ),
+                });
+            }
+        }
+    }
+
+    let mut areas = BTreeSet::new();
+    for (i, rule) in policy.boards.iter().enumerate() {
+        let place = format!("allow.board[{i}]");
+        known(
+            &mut found,
+            &actors,
+            &both(&rule.writers, &rule.readers),
+            &place,
+            false,
+        );
+        if !areas.insert(rule.area.as_str()) {
+            found.push(Finding {
+                code: "duplicate-area",
+                text: format!("{place}: area {:?} is defined twice", rule.area),
+            });
+        }
+    }
+
+    let quarantined = |id: &String| actors.get(id.as_str()).is_some_and(|m| m.reads_untrusted);
+
+    for (i, rule) in policy.tools.iter().enumerate() {
+        let place = format!("allow.tool[{i}]");
+        known(&mut found, &actors, &rule.actors, &place, false);
+        for id in rule.actors.iter().filter(|id| quarantined(id)) {
+            found.push(Finding {
+                code: "quarantine",
+                text: format!("{place}: {id:?} reads untrusted data and may not call tools"),
+            });
+        }
+    }
+
+    for (i, rule) in policy.stop_requests.iter().enumerate() {
+        let place = format!("allow.stop_request[{i}]");
+        known(
+            &mut found,
+            &actors,
+            &both(&rule.requesters, &rule.targets),
+            &place,
+            false,
+        );
+        for id in rule.requesters.iter().filter(|id| quarantined(id)) {
+            found.push(Finding {
+                code: "quarantine",
+                text: format!("{place}: {id:?} reads untrusted data and may not request stops"),
+            });
+        }
+        for id in &rule.targets {
+            if actors.get(id.as_str()).is_some_and(|m| m.cls.protected()) {
+                found.push(Finding {
+                    code: "protected-target",
+                    text: format!("{place}: {id:?} cannot be the target of an actor's request"),
+                });
+            }
+        }
+    }
+
+    let stopping: BTreeSet<&str> = policy
+        .stops
+        .iter()
+        .filter_map(|r| r.signal.as_deref())
+        .collect();
+    for (i, rule) in policy.signals.iter().enumerate() {
+        let place = format!("allow.signal[{i}]");
+        known(&mut found, &actors, &rule.senders, &place, false);
+        if stopping.contains(rule.signal.as_str()) {
+            for id in rule.senders.iter().filter(|id| quarantined(id)) {
+                found.push(Finding {
+                    code: "quarantine",
+                    text: format!(
+                        "{place}: {id:?} reads untrusted data and {:?} stops an actor",
+                        rule.signal
+                    ),
+                });
+            }
+        }
+    }
+
+    // A policy can be built without the parser, so what the parser refuses is
+    // refused here as well: a run does not start on numbers that mean nothing.
+    if policy.version < 0 {
+        found.push(Finding {
+            code: "bad-rule",
+            text: "policy: `version` is not a whole number from zero up".into(),
+        });
+    }
+    for (i, rule) in policy.stops.iter().enumerate() {
+        let sound = match (&rule.budget, &rule.signal) {
+            (Some(budget), None) => {
+                COUNTERS.contains(&budget.as_str())
+                    && (1..=MAX_OVER).contains(&rule.over)
+                    && (1..=MAX_WINDOW_MS).contains(&rule.window_ms)
+            }
+            (None, Some(signal)) => !signal.is_empty(),
+            _ => false,
+        };
+        if !sound {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("stop[{i}]: not a budget within its limits, nor a named signal"),
+            });
+        }
+    }
+
+    for (i, rule) in policy.stops.iter().enumerate() {
+        let place = format!("stop[{i}]");
+        known(
+            &mut found,
+            &actors,
+            &Names::from([rule.target.clone()]),
+            &place,
+            true,
+        );
+        let target = actors.get(rule.target.as_str());
+        if target.is_some_and(|m| m.cls.protected()) {
+            found.push(Finding {
+                code: "protected-target",
+                text: format!("{place}: a fallback or operator actor is never stopped by a rule"),
+            });
+        }
+        if rule.level == StopLevel::Switch && target.is_none_or(|m| m.fallback.is_none()) {
+            found.push(Finding {
+                code: "no-fallback",
+                text: format!("{place}: level \"switch\" needs a target with a fallback actor"),
+            });
+        }
+    }
+
+    for manifest in manifests {
+        if manifest.on_stop == OnStop::Switch || manifest.fallback.is_some() {
+            let fallback = manifest.fallback.as_deref().and_then(|id| actors.get(id));
+            if fallback.is_none_or(|m| m.cls != ActorClass::Fallback) {
+                found.push(Finding {
+                    code: "no-fallback",
+                    text: format!(
+                        "actor {:?}: its fallback must be an existing actor of class fallback",
+                        manifest.id
+                    ),
+                });
+            }
+        }
+    }
+
+    let stoppable: Names = manifests
+        .iter()
+        .filter(|m| !m.cls.protected())
+        .map(|m| m.id.clone())
+        .collect();
+    let budgeted: BTreeSet<&str> = policy
+        .stops
+        .iter()
+        .filter(|r| r.budget.as_deref() == Some("messages"))
+        .map(|r| r.target.as_str())
+        .collect();
+    let bounded: Names = if budgeted.contains(ALL) {
+        stoppable
+    } else {
+        stoppable
+            .into_iter()
+            .filter(|id| budgeted.contains(id.as_str()))
+            .collect()
+    };
+    for group in message_cycles(policy) {
+        if group.is_disjoint(&bounded) {
+            let names: Vec<&str> = group.iter().map(String::as_str).collect();
+            found.push(Finding {
+                code: "unbounded-cycle",
+                text: format!(
+                    "actors {} can message each other in a loop with no \"messages\" budget",
+                    names.join(", ")
+                ),
+            });
+        }
+    }
+
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn policy() -> Policy {
+        parse_policy(&json!({
+            "version": 1,
+            "stop": [
+                {"when": {"budget": "messages", "over": 3, "window_ms": 60000}, "target": "@all", "level": "pause"},
+                {"when": {"signal": "s"}, "target": "@all", "level": "pause"},
+            ],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_policy_built_without_the_parser_is_held_to_the_same_limits() {
+        assert!(check(&policy(), &[]).is_empty());
+        let spoil: [fn(&mut Policy); 10] = [
+            |p| p.version = -7,
+            |p| p.stops[0].window_ms = 0,
+            |p| p.stops[0].window_ms = -1,
+            |p| p.stops[0].window_ms = MAX_WINDOW_MS + 1,
+            |p| p.stops[0].over = 0,
+            |p| p.stops[0].over = MAX_OVER + 1,
+            |p| p.stops[0].budget = Some("typo".into()),
+            |p| p.stops[0].signal = Some("s".into()),
+            |p| p.stops[1].signal = Some(String::new()),
+            |p| p.stops[1].signal = None,
+        ];
+        for (n, spoil) in spoil.iter().enumerate() {
+            let mut policy = policy();
+            spoil(&mut policy);
+            let codes: Vec<_> = check(&policy, &[]).iter().map(|f| f.code).collect();
+            assert_eq!(codes, ["bad-rule"], "case {n}");
+        }
+    }
+
+    #[test]
+    fn the_largest_window_does_not_overflow() {
+        let mut policy = policy();
+        policy.stops[0].window_ms = MAX_WINDOW_MS;
+        assert_eq!(policy.stops[0].window_ns(), MAX_WINDOW_MS * 1_000_000);
+        policy.stops[0].window_ms = i64::MAX;
+        assert_eq!(policy.stops[0].window_ns(), i64::MAX);
+    }
+}
