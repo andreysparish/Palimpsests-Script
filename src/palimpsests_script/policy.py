@@ -12,7 +12,6 @@ when the check finds an error.
 from __future__ import annotations
 
 import enum
-import math
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -28,8 +27,8 @@ COUNTERS = frozenset({"messages", "tool_calls", "board_patches", "board_reads", 
 
 # A budget that could never fire would bound nothing, so its numbers are kept sane.
 MAX_OVER = 1_000_000
-MIN_WINDOW_S = 0.001
-MAX_WINDOW_S = 366 * 24 * 3600.0
+MAX_WINDOW_MS = 366 * 24 * 3600 * 1000
+_INT_MAX = 2**63 - 1
 
 
 class StopLevel(enum.Enum):
@@ -83,7 +82,7 @@ class StopRule:
     level: StopLevel
     budget: str | None = None  # counter name, e.g. "messages" or "tool_calls"
     over: int = 0
-    window_s: float = 0.0
+    window_ms: int = 0  # whole milliseconds: a fraction has no single agreed text form
     signal: str | None = None
 
 
@@ -112,7 +111,7 @@ class Policy:
                     [sorted(r.requesters), sorted(r.targets), sorted(level.value for level in r.levels)]
                     for r in self.stop_requests
                 ],
-                "stops": [[r.target, r.level.value, r.budget, r.over, r.window_s, r.signal] for r in self.stops],
+                "stops": [[r.target, r.level.value, r.budget, r.over, r.window_ms, r.signal] for r in self.stops],
             }
         )
 
@@ -191,8 +190,8 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     """Build a policy from parsed TOML. Unknown keys are an error."""
     _only(data, {"version", "schema", "allow", "stop"}, "policy")
     version = data.get("version")
-    if not isinstance(version, int) or isinstance(version, bool):
-        raise PolicyError("policy: an integer `version` is required")
+    if type(version) is not int or not 0 <= version <= _INT_MAX:
+        raise PolicyError("policy: an integer `version`, zero or more, is required")
 
     schemas: dict[str, Schema] = {}
     raw_schemas = data.get("schema", {})
@@ -289,35 +288,29 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
         target = rule.get("target")
         if not isinstance(when, Mapping) or not isinstance(target, str):
             raise PolicyError(f"{where}: `when` and `target` are required")
-        _only(when, {"budget", "over", "window_s", "signal"}, f"{where}.when")
+        _only(when, {"budget", "over", "window_ms", "signal"}, f"{where}.when")
         budget, signal = when.get("budget"), when.get("signal")
         if (budget is None) == (signal is None):
             raise PolicyError(f"{where}.when: give exactly one of `budget` or `signal`")
-        over, window = when.get("over", 0), when.get("window_s", 0.0)
+        over, window = when.get("over", 0), when.get("window_ms", 0)
         if budget is not None:
             if not isinstance(budget, str) or budget not in COUNTERS:
                 raise PolicyError(f"{where}.when.budget: expected one of {sorted(COUNTERS)}")
-            if not isinstance(over, int) or isinstance(over, bool) or not 1 <= over <= MAX_OVER:
+            if type(over) is not int or not 1 <= over <= MAX_OVER:
                 raise PolicyError(f"{where}.when: a budget needs `over` between 1 and {MAX_OVER}")
-            if not isinstance(window, (int, float)) or isinstance(window, bool):
-                raise PolicyError(f"{where}.when: a budget needs a numeric `window_s`")
-            try:
-                window = float(window)
-            except OverflowError as exc:
-                raise PolicyError(f"{where}.when.window_s: out of range") from exc
-            if not math.isfinite(window) or not MIN_WINDOW_S <= window <= MAX_WINDOW_S:
-                raise PolicyError(f"{where}.when: `window_s` must be between {MIN_WINDOW_S} and {MAX_WINDOW_S:.0f}")
-        elif not isinstance(signal, str):
+            if type(window) is not int or not 1 <= window <= MAX_WINDOW_MS:
+                raise PolicyError(f"{where}.when: a budget needs `window_ms`, whole, between 1 and {MAX_WINDOW_MS}")
+        elif not isinstance(signal, str) or not signal:
             raise PolicyError(f"{where}.when.signal: expected a signal name")
-        elif "over" in when or "window_s" in when:
-            raise PolicyError(f"{where}.when: `over` and `window_s` belong to a budget, not a signal")
+        elif "over" in when or "window_ms" in when:
+            raise PolicyError(f"{where}.when: `over` and `window_ms` belong to a budget, not a signal")
         stops.append(
             StopRule(
                 target=target,
                 level=_level(rule.get("level"), f"{where}.level"),
                 budget=budget,
-                over=int(over),
-                window_s=float(window),
+                over=over,
+                window_ms=window,
                 signal=signal,
             )
         )
@@ -448,6 +441,24 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
                             f"{where}: {actor_id!r} reads untrusted data and {rule.signal!r} stops an actor",
                         )
                     )
+
+    # A policy can be built without the parser, so what the parser refuses is
+    # refused here as well: a run does not start on numbers that mean nothing.
+    if type(policy.version) is not int or not 0 <= policy.version <= _INT_MAX:
+        found.append(Finding("bad-rule", "policy: `version` is not a whole number from zero up"))
+    for i, rule in enumerate(policy.stops):
+        if rule.budget is not None and rule.signal is None:
+            sound = (
+                rule.budget in COUNTERS
+                and type(rule.over) is int
+                and 1 <= rule.over <= MAX_OVER
+                and type(rule.window_ms) is int
+                and 1 <= rule.window_ms <= MAX_WINDOW_MS
+            )
+        else:
+            sound = rule.budget is None and isinstance(rule.signal, str) and rule.signal != ""
+        if not sound:
+            found.append(Finding("bad-rule", f"stop[{i}]: not a budget within its limits, nor a named signal"))
 
     for i, rule in enumerate(policy.stops):
         where = f"stop[{i}]"
