@@ -6,12 +6,23 @@ in for one is described here.
 ## Gates every change passes
 
 - `ruff check` and `ruff format --check`
-- the test suite on Linux and Windows, with a coverage floor of 90 %
+- the Python test suite on Linux and Windows, with a coverage floor of 90 %
 - `bandit` over `src`
+- `cargo fmt --check`, `cargo clippy` with warnings as errors, and `cargo test`
+  on Linux and Windows
+- the vectors the reference kernel writes today are the ones the manifest pins
+- random scripts through both kernels give the same journals
 - a clean-room job: build the wheel, install it into an empty environment, run
   the demo exactly as the README says
 
 A change that fails any of these does not count as done.
+
+## Changing a rule of the kernel
+
+The rule is changed in the Python reference first, with its tests. Then
+`python tools/gen_vectors.py` rewrites the vectors and their manifest, and the Rust kernel is
+changed until `cargo test` agrees. A new rule gets a script in
+`tools/gen_vectors.py` that a kernel without the rule would fail.
 
 ## The second look
 
