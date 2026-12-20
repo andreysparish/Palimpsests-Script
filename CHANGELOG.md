@@ -23,3 +23,7 @@
 - What a full stop cut short during a journal outage is recorded when the
   next run starts.
 - A full stop is never refused over a name that cannot be recorded.
+- A journal that writes PALA-1 records (`kernel/src/pala.rs`): one chain per
+  file, a `BOOT` record at each opening, the file locked while in use, a
+  reader that checks the chain and the bodies and tells a torn tail from
+  damage.
