@@ -1,0 +1,212 @@
+"""Run random scripts through both kernels and fail on the first difference.
+
+The scripts are made from a seed, so a failure can be run again. The Rust
+kernel is reached through its `pscript-replay` program:
+
+    cargo build --release --features harness --manifest-path kernel/Cargo.toml
+    python tools/fuzz_kernels.py --count 500 --seed 1
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from gen_vectors import ACTORS, HELD, POLICY, changed
+from palimpsests_script.script import run_script
+
+ROOT = Path(__file__).resolve().parent.parent
+REPLAY = ROOT / "kernel" / "target" / "release" / "pscript-replay"
+
+IDS = [a["actor"]["id"] for a in ACTORS]
+NAMES = [*IDS, "nobody", "@all", ""]
+SCHEMAS = ["task/1", "report/1", "nope/1"]
+AREAS = ["notes", "setpoint", "nowhere"]
+TOOLS = ["search", "add", "rm"]
+SIGNALS = ["divergence", "note", "other"]
+LEVELS = ["pause", "stop", "switch", "emergency"]
+KINDS = [
+    "stop_effect",
+    "message",
+    "denied",
+    "actor_started",
+    "full_stop",
+    "stop_request",
+    "resumed",
+    "delivered",
+    "stop_refused",
+    "policy_loaded",
+    "full_stop_reset",
+    "journal_recovered",
+    "board_read",
+    "tool_call",
+]
+VALUES = [0, 1, -1, "x", "ю", True, None, [], [1, {"a": None}], {"k": "v"}, 0.5, 2**63, -(2**63), '\u0001"\\']
+
+POLICIES = [
+    POLICY,
+    HELD,
+    changed(
+        stop=[
+            *POLICY["stop"],
+            {"when": {"budget": "denials", "over": 3, "window_ms": 5}, "target": "@all", "level": "stop"},
+            {"when": {"budget": "tool_calls", "over": 2, "window_ms": 1000}, "target": "worker", "level": "emergency"},
+            {"when": {"budget": "board_reads", "over": 2, "window_ms": 2}, "target": "@all", "level": "pause"},
+            {"when": {"budget": "board_patches", "over": 2, "window_ms": 3000}, "target": "reader", "level": "stop"},
+            {"when": {"budget": "messages", "over": 6, "window_ms": 2000}, "target": "reflex", "level": "switch"},
+            {"when": {"budget": "stop_requests", "over": 1, "window_ms": 3000}, "target": "planner", "level": "pause"},
+            {"when": {"budget": "signals", "over": 1, "window_ms": 3000}, "target": "reflex", "level": "stop"},
+            {"when": {"signal": "note"}, "target": "@all", "level": "pause"},
+        ],
+        allow__stop_request=[
+            {"from": ["planner", "worker", "holder"], "target": ["worker", "planner", "reflex"], "level": LEVELS}
+        ],
+        allow__message__0={"from": "planner", "to": "worker", "schema": "task/1", "hold": True},
+    ),
+]
+
+
+def body(rng: random.Random) -> dict:
+    roll = rng.random()
+    if roll < 0.75:
+        return {"text": rng.choice(["go", "ю", ""])}
+    if roll < 0.85:
+        return {"text": rng.choice(VALUES)}
+    return {rng.choice(["text", "more"]): rng.choice(VALUES) for _ in range(rng.randrange(3))}
+
+
+def table(rng: random.Random) -> dict:
+    return {rng.choice(["value", "a", "b"]): rng.choice(VALUES) for _ in range(rng.randrange(3))}
+
+
+def one_op(rng: random.Random) -> dict:
+    pick = rng.choice
+    actor = pick(IDS) if rng.random() < 0.9 else pick(NAMES)
+    roll = rng.random()
+    if roll < 0.22:
+        pair = pick([("planner", "worker", "task/1"), ("worker", "planner", "report/1")])
+        if rng.random() < 0.25:
+            pair = (actor, pick(NAMES), pick(SCHEMAS))
+        op = {"op": "send", "from": pair[0], "to": pair[1], "schema": pair[2], "body": body(rng)}
+        if rng.random() < 0.1:
+            op["labels"] = [pick(["mark", "untrusted:hand"])]
+        return op
+    if roll < 0.34:
+        return {"op": "recv", "actor": actor}
+    if roll < 0.42:
+        return {
+            "op": "board_patch",
+            "actor": pick(["reader", "planner", actor]),
+            "area": pick(AREAS),
+            "patch": table(rng),
+        }
+    if roll < 0.50:
+        return {"op": "board_read", "actor": actor, "area": pick(AREAS), "key": pick(["value", "a", "b"])}
+    if roll < 0.57:
+        return {"op": "tool_call", "actor": pick(["worker", actor]), "tool": pick(TOOLS), "args": table(rng)}
+    if roll < 0.62:
+        return {"op": "tool_result", "actor": pick(["worker", actor]), "call": rng.randrange(6), "result": pick(VALUES)}
+    if roll < 0.68:
+        return {"op": "request_stop", "by": actor, "target": pick(NAMES), "level": pick(LEVELS), "why": "w"}
+    if roll < 0.72:
+        return {"op": "signal", "actor": pick(["reflex", "worker", actor]), "signal": pick(SIGNALS)}
+    if roll < 0.77:
+        return {"op": "operator_stop", "operator": "op", "target": pick(NAMES), "level": pick(LEVELS)}
+    if roll < 0.83:
+        return {"op": "operator_resume", "operator": "op", "target": pick(NAMES)}
+    if roll < 0.88:
+        return {
+            "op": pick(["approve", "reject", "replace"]),
+            "hold": rng.randrange(6),
+            "operator": "op",
+            "body": body(rng),
+        }
+    if roll < 0.895:
+        if rng.random() < 0.5:
+            return {"op": "journal", "broken": True}
+        return {"op": "journal", "fail_kind": pick(KINDS)}
+    if roll < 0.93:
+        return {"op": "journal", "broken": False}
+    if roll < 0.96:
+        return {"op": "recover_journal", "operator": "op"}
+    if roll < 0.966:
+        return {"op": pick(["full_stop", "watchdog_stop"]), "operator": "op"}
+    if roll < 0.985:
+        return {"op": pick(["reset_full_stop", "watchdog_reset"]), "operator": "op"}
+    return {"op": "start"}
+
+
+# What an operator does after trouble, in the order that gets a run going again.
+REPAIR = [
+    {"op": "journal", "broken": False},
+    {"op": "recover_journal", "operator": "op"},
+    {"op": "reset_full_stop", "operator": "op"},
+    {"op": "start"},
+    {"op": "operator_resume", "operator": "op", "target": "@all"},
+]
+
+
+def one_script(rng: random.Random, number: int) -> dict:
+    ops, now = [{"op": "start", "t": 0}], 0
+    for _ in range(rng.randrange(5, 80)):
+        now += rng.choice([0, 1, 1_000, 1_000_000, 1_000_000, 700_000_000, 4_000_000_000])
+        if rng.random() < 0.04:
+            ops.extend({**op, "t": now} for op in REPAIR[rng.randrange(3) :])
+        else:
+            ops.append({**one_op(rng), "t": now})
+    return {"name": f"random {number}", "policy": rng.choice(POLICIES), "actors": ACTORS, "ops": ops}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--count", type=int, default=300)
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+    if not REPLAY.exists() and not REPLAY.with_suffix(".exe").exists():
+        print(f"build the Rust kernel first: {REPLAY} is missing")
+        return 2
+    rng = random.Random(args.seed)
+    scripts = [one_script(rng, number) for number in range(args.count)]
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "scripts.json"
+        path.write_text(json.dumps(scripts, ensure_ascii=False), encoding="utf-8")
+        done = subprocess.run([str(REPLAY), str(path)], capture_output=True, check=True)
+    theirs = json.loads(done.stdout.decode("utf-8"))
+
+    def exact(value: object) -> str:
+        # Compared as text: to Python, True equals 1 and 1 equals 1.0.
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+    events = calls = 0
+    for script, got in zip(scripts, theirs, strict=True):
+        want = run_script(script)
+        if exact(got) != exact(want):
+            print(f"{script['name']} (seed {args.seed}): the kernels disagree")
+            for key in want:
+                if exact(got.get(key)) != exact(want[key]):
+                    print(f"  first difference in `{key}`")
+                    a, b = want[key], got.get(key)
+                    if isinstance(a, list) and isinstance(b, list):
+                        at = next(
+                            (i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b))
+                        )
+                        print(
+                            f"  at {at}:\n   python: {a[at] if at < len(a) else None}\n   rust:   {b[at] if at < len(b) else None}"
+                        )
+                    break
+            Path("fuzz-failure.json").write_text(json.dumps(script, ensure_ascii=False, indent=1), encoding="utf-8")
+            print("  the script is in fuzz-failure.json", flush=True)
+            return 1
+        events += len(want["events"])
+        calls += len(want["outcomes"])
+    print(f"{len(scripts)} random scripts, {calls} calls, {events} events: the kernels agree")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
