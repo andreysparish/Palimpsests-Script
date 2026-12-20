@@ -54,7 +54,7 @@ fn shape(name: &str) -> Option<Shape> {
             ],
             &[("labels", Texts)],
         ),
-        "recv" => (&[("actor", Text)], &[]),
+        "recv" | "bad_request" => (&[("actor", Text)], &[]),
         "approve" | "reject" => (&[("hold", Id), ("operator", Text)], &[]),
         "replace" => (&[("hold", Id), ("operator", Text), ("body", Table)], &[]),
         "board_patch" => (&[("actor", Text), ("area", Text), ("patch", Table)], &[]),
@@ -185,6 +185,7 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                     json!({"from": message.sender, "body": message.body, "labels": message.labels})
                 }
             }),
+        "bad_request" => Err(kernel.refuse_call(text(op, "actor")?)),
         "approve" => kernel
             .approve(id(op, "hold")?, text(op, "operator")?)
             .map(done),
