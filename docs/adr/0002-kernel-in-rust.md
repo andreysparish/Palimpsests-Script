@@ -15,6 +15,8 @@ Python first would mean writing them twice.
 The kernel is written in Rust, in the crate `kernel/` (`pscript-kernel`).
 
 - `unsafe` is forbidden in the crate.
+- The crate needs Rust 1.89 or later: the journal file is locked with the
+  standard library's file lock.
 - Dependencies are kept to what the rules need: `serde`, `serde_json` for
   plain data and its canonical text, `sha2` for digests.
 - The Python kernel is kept as the reference. It is not a second product: it
