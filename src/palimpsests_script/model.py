@@ -42,7 +42,6 @@ _ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "str": str,
     "int": int,
-    "float": (int, float),
     "bool": bool,
     "list": list,
     "dict": dict,
@@ -167,17 +166,23 @@ def parse_manifest(data: Mapping[str, object]) -> ActorManifest:
     if fallback is not None and not isinstance(fallback, str):
         raise ManifestError("[actor].fallback: expected an actor id")
 
+    # Free text is text. Anything else would be turned into text differently
+    # by different kernels, and the role is part of the manifest's digest.
+    role, can, cannot = actor.get("role", ""), about.get("can", ""), about.get("cannot", "")
+    if not all(isinstance(text, str) for text in (role, can, cannot)):
+        raise ManifestError("[actor].role, [about].can and [about].cannot: expected text")
+
     return ActorManifest(
         id=actor_id,
         cls=cls,
-        role=str(actor.get("role", "")),
+        role=role,
         reads_untrusted=untrusted,
         ports_in=_str_map(ports.get("in", {}), "[ports.in]"),
         ports_out=_str_map(ports.get("out", {}), "[ports.out]"),
         on_stop=on_stop,
         fallback=fallback,
-        can=str(about.get("can", "")),
-        cannot=str(about.get("cannot", "")),
+        can=can,
+        cannot=cannot,
     )
 
 
