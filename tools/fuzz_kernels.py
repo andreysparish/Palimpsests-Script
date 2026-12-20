@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 from gen_vectors import ACTORS, HELD, POLICY, changed
-from palimpsests_script.script import run_script
+from palimpsests_script.script import run_script  # found through gen_vectors, with or without an install
 
 ROOT = Path(__file__).resolve().parent.parent
 REPLAY = ROOT / "kernel" / "target" / "release" / "pscript-replay"
