@@ -30,12 +30,13 @@ after the fact.
 - For the PALA-1 journal: where the boot id comes from, an anchor for the
   head, encryption of bodies. The writer itself is there; decision 3 decides
   only what the event bodies are called in a profile.
-- The process boundary, in Rust: one channel per actor, so a caller's identity
-  is given by the channel and not by what it says.
+- For the process boundary: confinement of an actor's process by the
+  operating system; an actor's exit on the journal; restarting actors for a
+  new run; ending what a process started, on Windows.
 - The watchdog as its own process.
 - Loops through the board in the pre-run cycle check.
-- An independent pass over the fixes of reviews 0004 and 0005, with the next
-  change to the kernel or the journal.
+- An independent pass over the fixes of reviews 0004, 0005 and 0006, with the
+  next change to the kernel, the journal or the boundary.
 
 ## Not started on purpose
 
