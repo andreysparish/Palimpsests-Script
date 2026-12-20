@@ -41,7 +41,7 @@ POLICY = {
         "stop_request": [{"from": "planner", "target": "worker", "level": ["pause", "stop"]}],
     },
     "stop": [
-        {"when": {"budget": "messages", "over": 3, "window_s": 60}, "target": "worker", "level": "pause"},
+        {"when": {"budget": "messages", "over": 3, "window_ms": 60000}, "target": "worker", "level": "pause"},
         {"when": {"signal": "divergence"}, "target": "reflex", "level": "switch"},
     ],
 }
