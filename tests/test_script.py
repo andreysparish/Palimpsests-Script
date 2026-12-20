@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,9 +11,14 @@ import pytest
 from palimpsests_script.script import MAX_FILE_DEPTH, load_scripts, run_script
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import gen_vectors  # noqa: E402
+
+FILES = gen_vectors.files()
 VECTORS: dict = {"scripts": []}
-for _path in sorted((ROOT / "vectors").glob("kernel-*.json")):
-    _part = json.loads(_path.read_text(encoding="utf-8"))
+for _name in sorted(FILES):
+    _part = json.loads(FILES[_name])
     VECTORS["scripts"] += _part.pop("scripts", [])
     VECTORS.update(_part)
 
@@ -37,15 +43,10 @@ def test_malformed_policies_and_actors_are_refused():
         assert run_script(script) == {"script": "invalid"}
 
 
-def test_the_vectors_on_disk_are_what_the_generator_writes(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "tools"))
-    import gen_vectors
-
-    wanted = gen_vectors.files()
-    on_disk = {path.name: path.read_text(encoding="utf-8") for path in (ROOT / "vectors").glob("kernel-*.json")}
-    assert on_disk == wanted, "run tools/gen_vectors.py"
-    assert all(len(text.encode("utf-8")) < 64_000 for text in wanted.values())
-    assert gen_vectors.read_vectors() == VECTORS
+def test_the_vectors_are_what_the_manifest_pins():
+    pinned = (ROOT / "vectors" / "MANIFEST.sha256").read_text(encoding="utf-8")
+    assert gen_vectors.manifest(FILES) == pinned, "run tools/gen_vectors.py and commit the manifest"
+    assert all(len(text.encode("utf-8")) < 64_000 for text in FILES.values())
 
 
 def test_the_vectors_reach_every_kind_of_event_and_outcome():
@@ -90,8 +91,8 @@ def test_a_file_of_scripts_is_read_strictly():
 
 
 def test_the_vector_files_pass_the_strict_reader():
-    for path in (ROOT / "vectors").glob("kernel-*.json"):
-        assert load_scripts("[" + path.read_text(encoding="utf-8") + "]")
+    for text in FILES.values():
+        assert load_scripts("[" + text + "]")
 
 
 def test_the_reader_refuses_and_reads_what_the_vectors_say():
