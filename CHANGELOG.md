@@ -11,3 +11,15 @@
 - Stops that only escalate; signals gated by the policy; budgets counted
   before the action they bound.
 - `pscript check` and `pscript demo`.
+- The kernel in Rust (`kernel/`), with `unsafe` forbidden. The Python kernel
+  stays as the reference.
+- Scripts of kernel calls as shared vectors: both kernels must give the same
+  outcomes, journal and final states. Random scripts are run through both.
+- Numbers in data crossing the kernel are 64-bit integers; nesting is bounded;
+  the words of a refusal are fixed; the `float` schema type is gone. All so
+  that a record and a digest are the same in every language.
+- A budget's window is whole milliseconds: `window_ms` replaces `window_s`.
+- The first call of an actor that is not running is recorded.
+- What a full stop cut short during a journal outage is recorded when the
+  next run starts.
+- A full stop is never refused over a name that cannot be recorded.
