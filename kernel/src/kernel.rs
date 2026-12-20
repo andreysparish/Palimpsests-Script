@@ -290,6 +290,18 @@ impl<J: Journal> Kernel<J> {
         self.index.get(actor).and_then(|&i| self.states[i])
     }
 
+    /// Whether the kernel has an actor of this name.
+    pub fn is_actor(&self, actor: &str) -> bool {
+        self.index.contains_key(actor)
+    }
+
+    /// Whether an actor is one a stop never ends: a fallback or an operator.
+    pub fn is_protected(&self, actor: &str) -> bool {
+        self.index
+            .get(actor)
+            .is_some_and(|&i| self.actors[i].cls.protected())
+    }
+
     pub fn journal(&self) -> &J {
         &self.journal
     }
@@ -616,6 +628,20 @@ impl<J: Journal> Kernel<J> {
             .filter(|label| label.starts_with(UNTRUSTED_PREFIX))
             .cloned()
             .collect()
+    }
+
+    /// Put on record a request from an actor that was not written the way
+    /// requests are written.
+    ///
+    /// The channel an actor reaches the kernel over calls this when what
+    /// arrived could not be read as a call. It counts as a denial, so an
+    /// actor that keeps sending such requests is bounded like any other.
+    /// Always gives an error: the refusal, or why it could not be recorded.
+    pub fn refuse_call(&mut self, actor: &str) -> Error {
+        match self.running(actor) {
+            Ok(_) => self.deny(actor, "call", "request is not well written", json!({})),
+            Err(error) => error,
+        }
     }
 
     // ---- budgets --------------------------------------------------------------
