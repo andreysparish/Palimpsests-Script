@@ -12,7 +12,6 @@ Nothing here blocks work on the code.
 | 3 | Journal events: a profile of their own, or a revision of an existing one | Events are named, not numbered, behind a seam |
 | 4 | Whether message bodies are always stored | Only digests are recorded |
 | 5 | What the full stop's safe state is for a software-only run | No new outputs or actions |
-| 6 | Language of the hardened kernel | Python reference kernel, see `docs/adr/0001` |
 
 ## Repository settings
 
@@ -28,10 +27,14 @@ after the fact.
 
 ## Next in the code, no decision needed
 
-- The process boundary: one channel per actor, so a caller's identity is
-  given by the channel and not by what it says.
+- The journal writer for PALA-1 records, in Rust (waits on decision 3 only for
+  the numbering of events, not for the writer).
+- The process boundary, in Rust: one channel per actor, so a caller's identity
+  is given by the channel and not by what it says.
+- The watchdog as its own process.
 - Loops through the board in the pre-run cycle check.
-- Review 0003 of the kernel, due before its next change.
+- An independent pass over the fixes of review 0004, with the next change to
+  the kernel.
 
 ## Not started on purpose
 
