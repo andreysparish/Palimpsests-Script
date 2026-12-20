@@ -95,16 +95,77 @@ class _OpenCall:
 
 _PROTECTED = (ActorClass.FALLBACK, ActorClass.OPERATOR)  # never stopped by a rule, a request or an outage
 _MAX_TEXT = 1024
+_NOT_TEXT = "(not text)"
+
+
+_MAX_DEPTH = 64
+_INT_MIN, _INT_MAX = -(2**63), 2**63 - 1
+
+
+def _check_plain(value: object, depth: int = 0) -> None:
+    """Numbers are 64-bit integers and nesting is bounded.
+
+    A fraction has no single agreed text form across languages, so a digest
+    over one would not be the same everywhere. Quantities travel as integers
+    in a stated unit.
+    """
+    if depth > _MAX_DEPTH:
+        raise ValueError("nested too deeply")
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return
+    if isinstance(value, int):
+        if not _INT_MIN <= value <= _INT_MAX:
+            raise ValueError("integer out of range")
+        return
+    if isinstance(value, float):
+        raise ValueError("numbers must be integers")
+    if isinstance(value, list):
+        for item in value:
+            _check_plain(item, depth + 1)
+        return
+    for item in value.values():  # a dict; json.loads returns nothing else
+        _check_plain(item, depth + 1)
+
+
+def _keys_are_text(value: object, depth: int = 0) -> None:
+    """A table's keys are text. Anything else would be turned into text on the way, and two keys could become one."""
+    if depth > _MAX_DEPTH + 1:
+        return  # deeper than plain data goes; refused for that just after
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError("a key is not text")
+            _keys_are_text(item, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _keys_are_text(item, depth + 1)
 
 
 def _plain(value: object) -> object:
     """A deep copy made of plain data only. Raises TypeError or ValueError otherwise."""
+    _keys_are_text(value)
     try:
         text = json.dumps(value, allow_nan=False, ensure_ascii=False)
         text.encode("utf-8")  # a lone surrogate would fail later, inside a digest or the journal
-        return json.loads(text)
+        copy = json.loads(text)
     except RecursionError as exc:
         raise ValueError("nested too deeply") from exc
+    _check_plain(copy)
+    return copy
+
+
+def _why(exc: Exception) -> str:
+    """A fixed word for why data was refused, so the record reads the same in every kernel."""
+    if isinstance(exc, KeyError):
+        return "unknown schema"
+    if isinstance(exc, SchemaError):
+        return "schema mismatch"
+    return "not plain data"
+
+
+def _is_id(value: object) -> bool:
+    """Whether a value can name a held message or an open call: a whole number, not a flag."""
+    return type(value) is int and 0 <= value <= _INT_MAX
 
 
 def _is_text(value: object) -> bool:
@@ -135,12 +196,16 @@ class Kernel:
             self.actors[manifest.id] = manifest
         self._journal = journal
         self._clock = clock
-        self.watchdog = watchdog or Watchdog(clock)
+        self.watchdog = watchdog or Watchdog(self._now)
         self.system = SystemState.READY
         self.states: dict[str, ActorState] = {}
         self._run = 0
         self._generation = self.watchdog.generation
         self._tracked = frozenset(rule.budget for rule in policy.stops if rule.budget)
+        # What a full stop cut short: moves and stops of the run before that
+        # were never recorded. They are written when the next run starts.
+        self._late_moves: list[tuple[str, ActorState, ActorState]] = []
+        self._late_stops: list[tuple[str, StopLevel, str, int | None]] = []
         self._reset_run()
 
     def _reset_run(self) -> None:
@@ -157,6 +222,7 @@ class Kernel:
         self._counters: dict[tuple[str, str], deque[int]] = {}
         self._down_moves: list[tuple[str, ActorState, ActorState]] = []
         self._owed: list[tuple[str, StopLevel, str, int | None]] = []
+        self._refused: set[str] = set()
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -170,8 +236,22 @@ class Kernel:
         if findings:
             raise PolicyError("policy check failed: " + "; ".join(f.text for f in findings))
         self.states = {}
+        self._late_moves += self._down_moves
+        self._late_stops += self._owed
         self._reset_run()
         try:
+            # Safe-state moves of an outage that ended in a full stop, and stops
+            # decided then but never applied, are recorded before anything else.
+            while self._late_moves:
+                actor_id, was, now = self._late_moves[0]
+                fields = {"actor": actor_id, "state": now.value, "was": was.value, "cause": "journal_down"}
+                self._record(j.STOP_EFFECT, {**fields, "rule": None})
+                self._late_moves.pop(0)
+            while self._late_stops:
+                actor_id, level, cause, _ = self._late_stops[0]
+                fields = {"by": cause, "target": actor_id, "level": level.value}
+                self._record(j.STOP_REFUSED, {**fields, "reason": "a full stop ended the run first"})
+                self._late_stops.pop(0)
             # A full stop that could not be recorded when it happened is recorded now.
             while self.watchdog.pending:
                 self._record(j.FULL_STOP, self.watchdog.pending[0].as_fields())
@@ -230,9 +310,13 @@ class Kernel:
 
     # ---- journal ---------------------------------------------------------
 
+    def _now(self) -> int:
+        """The clock, kept within what every kernel can count with: zero to 2**63 - 1."""
+        return max(0, min(int(self._clock()), _INT_MAX))
+
     def _record(self, kind: str, fields: Mapping[str, object]) -> j.Event:
         try:
-            return self._journal.append(self._clock(), kind, fields)
+            return self._journal.append(self._now(), kind, fields)
         except Exception as exc:
             self._journal_down()
             raise JournalUnavailable(f"could not record {kind}: {exc}") from exc
@@ -252,25 +336,47 @@ class Kernel:
         any stop that had been decided but could not be recorded is applied.
         Actors stay where they are until an operator resumes them.
         """
+        self._operator(operator)
         if self.system is not SystemState.JOURNAL_DOWN:
             return
+        if self.watchdog.latched or self.watchdog.generation != self._generation:
+            # A full stop came during the outage. The run is over; what the
+            # outage left unrecorded is written when the next run starts.
+            self.system = SystemState.FULL_STOP
+            raise StopLatched("a full stop ended this run; reset and start again")
         if journal is not None:
             self._journal = journal
         try:
             while self._down_moves:
                 actor_id, was, now = self._down_moves[0]
                 self._journal.append(
-                    self._clock(),
+                    self._now(),
                     j.STOP_EFFECT,
                     {"actor": actor_id, "state": now.value, "was": was.value, "cause": "journal_down", "rule": None},
                 )
                 self._down_moves.pop(0)
-            self._journal.append(self._clock(), j.JOURNAL_RECOVERED, {"operator": operator})
+            self._journal.append(self._now(), j.JOURNAL_RECOVERED, {"operator": operator})
         except Exception as exc:
             raise JournalUnavailable(f"journal is still unavailable: {exc}") from exc
         self.system = SystemState.RUNNING
         owed, self._owed = self._owed, []
-        self._stop_many(owed)
+        for position, stop in enumerate(owed):
+            actor_id, level, cause, _ = stop
+            try:
+                applied = self._apply_stop(*stop)
+            except JournalUnavailable:
+                self._owed.extend(owed[position + 1 :])
+                raise
+            if applied:
+                continue
+            # The outage already stopped the actor at least as firmly. The
+            # stop that was decided is still put on the record.
+            reason = f"target is already {self.states[actor_id].value}"
+            try:
+                self._record(j.STOP_REFUSED, {"by": cause, "target": actor_id, "level": level.value, "reason": reason})
+            except JournalUnavailable:
+                self._owed.extend(owed[position:])
+                raise
 
     # ---- guards ----------------------------------------------------------
 
@@ -294,7 +400,14 @@ class Kernel:
             self._record(j.DENIED, {"actor": actor_id, "what": "call", "reason": "unknown actor"})
             raise PolicyDenied("call", f"no actor named {actor_id!r}")
         if self.states[actor_id] is not ActorState.RUNNING:
-            raise ActorNotRunning(f"{actor_id!r} is {self.states[actor_id].value}")
+            state = self.states[actor_id].value
+            if actor_id not in self._refused:
+                # The first call of an actor that is not running is recorded.
+                # Its repeats are not: a stopped actor must not be able to
+                # fill the journal.
+                self._record(j.DENIED, {"actor": actor_id, "what": "call", "reason": f"actor is {state}"})
+                self._refused.add(actor_id)
+            raise ActorNotRunning(f"{actor_id!r} is {state}")
         return self.actors[actor_id]
 
     def _deny(self, actor_id: str, what: str, reason: str, **fields: object) -> PolicyDenied:
@@ -323,18 +436,18 @@ class Kernel:
         """Count one attempt. Stops the actor when a budget on that counter is exceeded."""
         if counter not in self._tracked:
             return
-        now = self._clock()
+        now = self._now()
         events = self._counters.setdefault((actor_id, counter), deque())
         events.append(now)
         rules = [(index, rule) for index, rule in enumerate(self.policy.stops) if rule.budget == counter]
-        longest = now - int(max(rule.window_s for _, rule in rules) * 1_000_000_000)
+        longest = now - max(rule.window_ms for _, rule in rules) * 1_000_000
         while events and events[0] < longest:
             events.popleft()
         due = []
         for index, rule in rules:
             if rule.target not in (actor_id, ALL):
                 continue
-            horizon = now - int(rule.window_s * 1_000_000_000)
+            horizon = now - rule.window_ms * 1_000_000
             if sum(1 for ts in events if ts >= horizon) > rule.over:
                 due.append((actor_id, rule.level, f"budget:{counter}", index))
         self._stop_many(due)
@@ -355,9 +468,10 @@ class Kernel:
         self._running(message.sender)
         self._spend(message.sender, "messages")
         self._texts(message.sender, "message", to=message.to, schema=message.schema)
+        labelled = isinstance(message.labels, (set, frozenset, list, tuple))
         try:
-            extra = frozenset(message.labels)
-            labelled = all(_is_text(label) for label in extra)
+            extra = frozenset(message.labels) if labelled else frozenset()
+            labelled = labelled and all(_is_text(label) for label in extra)
         except TypeError:
             labelled = False
         if not labelled:
@@ -376,7 +490,7 @@ class Kernel:
                 raise TypeError("a body is a table of fields")
             self.policy.schemas[message.schema].validate(body)
         except (KeyError, TypeError, ValueError, SchemaError) as exc:
-            raise self._deny(message.sender, "message", f"body rejected: {exc}", to=message.to) from exc
+            raise self._deny(message.sender, "message", f"body rejected: {_why(exc)}", to=message.to) from exc
 
         labels = frozenset(self._taint[message.sender] | extra)
         stamped = Message(message.sender, message.to, message.schema, body, labels)
@@ -418,7 +532,7 @@ class Kernel:
     def _take_held(self, hold_id: int, operator: str) -> _Held:
         self._serving()
         self._operator(operator)
-        if not isinstance(hold_id, int) or hold_id not in self._held:
+        if not _is_id(hold_id) or hold_id not in self._held:
             raise ScriptError(f"no held message {hold_id}")
         held = self._held[hold_id]
         if not self._deliverable(held.message.to):
@@ -437,7 +551,7 @@ class Kernel:
     def reject(self, hold_id: int, operator: str) -> None:
         self._serving()
         self._operator(operator)
-        if not isinstance(hold_id, int) or hold_id not in self._held:
+        if not _is_id(hold_id) or hold_id not in self._held:
             raise ScriptError(f"no held message {hold_id}")
         self._record(j.MESSAGE_REJECTED, {"hold": hold_id, "operator": operator, "reason": "operator"})
         del self._held[hold_id]
@@ -452,7 +566,7 @@ class Kernel:
                 raise TypeError("a body is a table of fields")
             self.policy.schemas[original.schema].validate(copy)
         except (TypeError, ValueError, SchemaError) as exc:
-            raise self._deny(f"operator:{operator}", "replace", f"body rejected: {exc}", hold=hold_id) from exc
+            raise self._deny(f"operator:{operator}", "replace", f"body rejected: {_why(exc)}", hold=hold_id) from exc
         replaced = Message(original.sender, original.to, original.schema, copy, original.labels)
         self._record(
             j.MESSAGE_REPLACED,
@@ -472,11 +586,11 @@ class Kernel:
         if rule is None or actor_id not in rule.writers:
             raise self._deny(actor_id, "board_patch", "no rule allows it", area=area)
         try:
-            copy = _plain(dict(patch))
-            if not isinstance(copy, dict):
+            if not isinstance(patch, Mapping):
                 raise TypeError("a patch is a table of keys")
+            copy = _plain(dict(patch))
         except (TypeError, ValueError) as exc:
-            raise self._deny(actor_id, "board_patch", f"patch rejected: {exc}", area=area) from exc
+            raise self._deny(actor_id, "board_patch", f"patch rejected: {_why(exc)}", area=area) from exc
         if rule.mode == "latest" and set(copy) != {"value"}:
             raise self._deny(actor_id, "board_patch", 'a "latest" area holds one key named "value"', area=area)
         labels = sorted(self._taint[actor_id])
@@ -487,7 +601,7 @@ class Kernel:
         # Labels belong to the area, not the key: removing a key says something
         # too, so everything a writer brought stays with the area for the run.
         self._area_labels.setdefault(area, set()).update(labels)
-        now = self._clock()
+        now = self._now()
         store = self._board.setdefault(area, {})
         for key, value in copy.items():
             if value is None:
@@ -505,7 +619,7 @@ class Kernel:
             raise self._deny(actor_id, "board_read", "no rule allows it", area=area)
         entry = self._board.get(area, {}).get(key)
         labels = self._area_labels.get(area, set())
-        age = None if entry is None else self._clock() - entry[1]
+        age = None if entry is None else self._now() - entry[1]
         self._record(
             j.BOARD_READ,
             {
@@ -538,9 +652,11 @@ class Kernel:
                 actor_id, "tool_call", "arguments may derive from untrusted data", tool=tool, labels=tainted
             )
         try:
+            if not isinstance(args, Mapping):
+                raise TypeError("arguments are a table")
             digest = canonical_digest(_plain(dict(args)))
         except (TypeError, ValueError) as exc:
-            raise self._deny(actor_id, "tool_call", f"arguments rejected: {exc}", tool=tool) from exc
+            raise self._deny(actor_id, "tool_call", f"arguments rejected: {_why(exc)}", tool=tool) from exc
         # The label is given when the call is authorised, not when a result is
         # reported: the actor may read the result without ever telling the kernel.
         labels = [f"{UNTRUSTED_PREFIX}tool:{tool}"] if self.policy.tools[rule].returns_untrusted else []
@@ -561,13 +677,15 @@ class Kernel:
         actor has carried that label since the call was authorised.
         """
         self._running(actor_id)
-        call = self._calls.get(call_id) if isinstance(call_id, int) else None
+        call = self._calls.get(call_id) if _is_id(call_id) else None
         if call is None or call.actor != actor_id:
-            raise self._deny(actor_id, "tool_result", "no such open call of this actor", call=call_id)
+            # A value that cannot name a call is not put on the record as if it could.
+            named = call_id if _is_id(call_id) else None
+            raise self._deny(actor_id, "tool_result", "no such open call of this actor", call=named)
         try:
             digest = canonical_digest(_plain(result))
         except (TypeError, ValueError) as exc:
-            raise self._deny(actor_id, "tool_result", f"result rejected: {exc}", call=call_id) from exc
+            raise self._deny(actor_id, "tool_result", f"result rejected: {_why(exc)}", call=call_id) from exc
         untrusted = self.policy.tools[call.rule].returns_untrusted
         labels = [f"{UNTRUSTED_PREFIX}tool:{call.tool}"] if untrusted else []
         self._record(j.TOOL_RESULT, {"actor": actor_id, "call": call_id, "digest": digest, "labels": labels})
@@ -628,6 +746,7 @@ class Kernel:
             if was in _RESUMABLE:
                 self._record(j.RESUMED, {"actor": actor_id, "operator": operator, "was": was.value})
                 self.states[actor_id] = ActorState.RUNNING
+                self._refused.discard(actor_id)
                 # A resumed actor starts its budgets afresh; otherwise the same
                 # old attempts would pause it again on its next call.
                 for key in [key for key in self._counters if key[0] == actor_id]:
@@ -676,14 +795,16 @@ class Kernel:
         if manifest.cls in _PROTECTED:
             return False
         before = self.states[actor_id]
-        if level is StopLevel.SWITCH and manifest.fallback is None:
-            level = StopLevel.PAUSE  # nothing to switch to; freezing is the safe reading
         after = {
             StopLevel.PAUSE: ActorState.PAUSED,
             StopLevel.STOP: ActorState.STOPPED,
             StopLevel.SWITCH: ActorState.SWITCHED,
             StopLevel.EMERGENCY: ActorState.KILLED,
         }[level]
+        if after is ActorState.SWITCHED and manifest.fallback is None:
+            # Nothing to switch to; freezing is the safe reading. The level
+            # asked for is kept as it was asked, in case the stop is owed.
+            after = ActorState.PAUSED
         if _RANK[after] <= _RANK[before]:
             return False
         try:
@@ -710,10 +831,14 @@ class Kernel:
 
     def full_stop(self, operator: str, via: str = "interface") -> None:
         """Stop everything now. Does not wait for the journal and cannot be refused."""
+        # The stop is never refused over how it was asked for: a name that
+        # cannot be recorded is replaced, and the stop goes ahead.
+        operator = operator if _is_text(operator) else _NOT_TEXT
+        via = via if _is_text(via) else _NOT_TEXT
         self.watchdog.full_stop(operator, via)
         self.system = SystemState.FULL_STOP
         try:
-            self._journal.append(self._clock(), j.FULL_STOP, self.watchdog.pending[-1].as_fields())
+            self._journal.append(self._now(), j.FULL_STOP, self.watchdog.pending[-1].as_fields())
         except Exception:
             return  # the stop has happened; its record waits in watchdog.pending
         self.watchdog.pending.pop()
@@ -729,7 +854,7 @@ class Kernel:
         if journal is not None:
             self._journal = journal
         try:
-            self._journal.append(self._clock(), j.FULL_STOP_RESET, {"operator": operator})
+            self._journal.append(self._now(), j.FULL_STOP_RESET, {"operator": operator})
         except Exception as exc:
             raise JournalUnavailable(f"could not record the reset; the stop stays in effect: {exc}") from exc
         self.watchdog.reset()
