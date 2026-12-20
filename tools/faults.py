@@ -314,6 +314,49 @@ FAULTS = [
         'bad("cannot read", error))? != tail {',
     ),
     ("pala", "    file.set_len(at)", "    file.set_len(at + 1)"),
+    # --- the wire: who is calling, and what may be asked
+    ("wire", "    if length > limit {", "    if length > limit * 4000 {"),
+    ("wire", ".filter(|_| bytes.len() <= limit);", ";"),
+    ("wire", "Ok(0) if have == 0 => return Ok(None),", "Ok(0) => return Ok(None),"),
+    ("wire", '"recv" => (&[], &[]),', '"recv" => (&[], &["actor"]),'),
+    ("wire", '"send" => (&["to", "schema", "body"], &[]),', '"send" => (&["to", "schema", "body"], &["labels"]),'),
+    ("wire", "value.as_i64().filter(|id| *id >= 0)", "value.as_i64()"),
+    ("wire", 'r.text_or("key", "value")?', 'r.text_or("key", "other")?'),
+    ("wire", 'r.text_or("why", "")?', 'r.text_or("why", "x")?'),
+    ("wire", 'r.text_or("detail", "")?', 'r.text_or("detail", "x")?'),
+    (
+        "wire",
+        "Ok(Value::Object(request)) if canon::is_plain_table(&request) => Some(request),",
+        "Ok(Value::Object(request)) => Some(request),",
+    ),
+    ("wire", "sender: actor.to_string(),", 'sender: r.text("to")?.to_string(),'),
+    # --- the broker: processes follow the kernel
+    ("broker", "        self.enforce();\n        Step::Answered", "        Step::Answered"),
+    ("broker", "Some(ActorState::Stopped | ActorState::Killed) => true,", "Some(ActorState::Stopped) => true,"),
+    ("broker", "Some(ActorState::Stopped | ActorState::Killed) => true,", "Some(ActorState::Killed) => true,"),
+    ("broker", "_ => ended && !self.kernel.is_protected(&channel.actor),", "_ => ended,"),
+    ("broker", "_ => ended && !self.kernel.is_protected(&channel.actor),", "_ => false,"),
+    (
+        "broker",
+        "        self.kernel.full_stop(operator, via);\n        self.enforce();",
+        "        self.kernel.full_stop(operator, via);",
+    ),
+    (
+        "broker",
+        "        let done = self.kernel.operator_stop(operator, target, level, why);\n        self.enforce();",
+        "        let done = self.kernel.operator_stop(operator, target, level, why);",
+    ),
+    ("broker", "    fn drop(&mut self) {\n        self.close();", "    fn drop(&mut self) {"),
+    ("broker", 'Command::new("kill")', 'Command::new("true")'),
+    ("broker", "if !kernel.is_actor(&spawn.actor) {", "if false {"),
+    ("broker", ".any(|earlier| earlier.actor == spawn.actor)", ".any(|_| false)"),
+    ("broker", "command.args(&spawn.args).env_clear();", "command.args(&spawn.args);"),
+    ("broker", "const IN_FLIGHT: usize = 16;", "const IN_FLIGHT: usize = 100_000;"),
+    (
+        "broker",
+        "        if let Some(channel) = self.channels.iter().find(|channel| !channel.open) {",
+        "        if let Some(channel) = self.channels.iter().find(|_| false) {",
+    ),
 ]
 
 
