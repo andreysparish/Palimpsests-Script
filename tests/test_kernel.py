@@ -98,9 +98,9 @@ def test_untrusted_labels_follow_the_data_and_block_tools(started):
 def test_latest_area_reports_the_age_of_its_value(started):
     kernel, _ = started
     assert kernel.board_read("reflex", "setpoint") is None
-    kernel.board_patch("planner", "setpoint", {"value": 0.5})
+    kernel.board_patch("planner", "setpoint", {"value": 500})
     value, age = kernel.board_read("reflex", "setpoint")
-    assert value == 0.5 and age > 0
+    assert value == 500 and age > 0
     with pytest.raises(PolicyDenied):
         kernel.board_patch("planner", "setpoint", {"other": 1})
 
@@ -364,6 +364,8 @@ def test_what_is_not_plain_data_is_denied_and_recorded(started):
         lambda: kernel.send(Message("planner", "worker", "task/1", ["text"])),
         lambda: kernel.board_patch("reader", "notes", {"k": {1, 2}}),
         lambda: kernel.tool_call("worker", "search", {"q": float("nan")}),
+        lambda: kernel.tool_call("worker", "search", {"q": 0.5}),
+        lambda: kernel.tool_call("worker", "search", {"q": 2**63}),
         lambda: kernel.send(Message("planner", "worker", "task/1", {"text": "\ud800"})),
         lambda: kernel.board_patch("reader", "notes", {"k": "\ud800"}),
         lambda: kernel.board_patch("reader", "notes", ["k"]),
@@ -472,7 +474,9 @@ def test_a_tool_result_is_outside_data_unless_the_rule_says_otherwise(started):
 def test_denials_and_held_messages_count_against_budgets():
     policy = copy.deepcopy(POLICY)
     policy["allow"]["message"][1]["hold"] = True
-    policy["stop"].append({"when": {"budget": "denials", "over": 2, "window_s": 60}, "target": "@all", "level": "stop"})
+    policy["stop"].append(
+        {"when": {"budget": "denials", "over": 2, "window_ms": 60000}, "target": "@all", "level": "stop"}
+    )
     kernel, _ = build(policy)
     kernel.start()
 
@@ -592,9 +596,9 @@ def test_the_policy_digest_covers_the_rules_enforced():
 def test_refused_requests_and_idle_calls_are_bounded():
     policy = copy.deepcopy(POLICY)
     policy["stop"] += [
-        {"when": {"budget": "denials", "over": 2, "window_s": 60}, "target": "@all", "level": "pause"},
-        {"when": {"budget": "signals", "over": 2, "window_s": 60}, "target": "worker", "level": "pause"},
-        {"when": {"budget": "board_reads", "over": 2, "window_s": 60}, "target": "planner", "level": "pause"},
+        {"when": {"budget": "denials", "over": 2, "window_ms": 60000}, "target": "@all", "level": "pause"},
+        {"when": {"budget": "signals", "over": 2, "window_ms": 60000}, "target": "worker", "level": "pause"},
+        {"when": {"budget": "board_reads", "over": 2, "window_ms": 60000}, "target": "planner", "level": "pause"},
     ]
     kernel, _ = build(policy)
     kernel.start()
@@ -656,3 +660,69 @@ def test_an_operator_actor_is_not_stopped_by_rules_or_all():
     assert kernel.states["human"] is ActorState.RUNNING
     kernel.operator_stop("op-1", "human", StopLevel.STOP)
     assert kernel.states["human"] is ActorState.RUNNING and journal.events[-1].kind == j.STOP_REFUSED
+
+
+def test_what_cannot_name_a_call_or_a_hold_is_not_taken_for_one(started):
+    kernel, journal = started
+    kernel.tool_call("worker", "add", {"a": 1})
+    kernel.tool_call("worker", "add", {"a": 1})
+    for bad in (True, 1.0, -1, 2**63, "1", None):
+        with pytest.raises(PolicyDenied):
+            kernel.tool_result("worker", bad, 1)
+        assert journal.events[-1].fields["call"] is None
+    with pytest.raises(PolicyDenied):
+        kernel.tool_result("worker", 7, 1)
+    assert journal.events[-1].fields["call"] == 7
+    for bad in (True, False, 0.0, "0", None):
+        with pytest.raises(ScriptError):
+            kernel.approve(bad, "op")
+        with pytest.raises(ScriptError):
+            kernel.reject(bad, "op")
+
+
+def test_a_full_stop_is_not_refused_over_a_name_that_cannot_be_recorded(started):
+    kernel, journal = started
+    kernel.full_stop("\ud800", 7)
+    assert kernel.watchdog.latched
+    assert journal.events[-1].fields["operator"] == "(not text)"
+    assert journal.events[-1].fields["via"] == "(not text)"
+    with pytest.raises(ScriptError):
+        kernel.recover_journal(5)
+
+
+def test_labels_and_tables_must_be_what_they_are_called(started):
+    kernel, journal = started
+    with pytest.raises(PolicyDenied):
+        kernel.send(Message("planner", "worker", "task/1", {"text": "x"}, "ab"))
+    assert journal.events[-1].fields["reason"] == "labels are not a set of text"
+    with pytest.raises(PolicyDenied):
+        kernel.board_patch("reader", "notes", [("k", 1)])
+    assert journal.events[-1].fields["reason"] == "patch rejected: not plain data"
+    with pytest.raises(PolicyDenied):
+        kernel.tool_call("worker", "add", [("a", 1)])
+    assert journal.events[-1].fields["reason"] == "arguments rejected: not plain data"
+
+
+def test_a_clock_out_of_range_is_brought_into_it():
+    reading = [-5]
+    kernel, _ = build()
+    kernel._clock = lambda: reading[0]
+    assert kernel._now() == 0
+    reading[0] = 2**70
+    assert kernel._now() == 2**63 - 1
+
+
+def test_a_table_with_a_key_that_is_not_text_is_not_plain_data(started):
+    kernel, journal = started
+    with pytest.raises(PolicyDenied):
+        kernel.board_patch("reader", "notes", {1: "x", "1": "y"})
+    assert journal.events[-1].fields["reason"] == "patch rejected: not plain data"
+    with pytest.raises(PolicyDenied):
+        kernel.tool_call("worker", "add", {"a": [{None: 1}]})
+    with pytest.raises(PolicyDenied):
+        kernel.send(Message("planner", "worker", "task/1", {"text": "x", True: 1}))
+    deep: object = {}
+    for _ in range(200):
+        deep = [deep]
+    with pytest.raises(PolicyDenied):
+        kernel.tool_result("worker", kernel.tool_call("worker", "add", {}), deep)
