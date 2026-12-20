@@ -12,6 +12,19 @@ under it yet, and the journal is a development sink, not a tamper-evident log.
 
 ## What is here
 
+The kernel exists twice, on purpose.
+
+| Where | What it is |
+|---|---|
+| `kernel/` | The kernel, in Rust (`pscript-kernel`). `unsafe` is forbidden. This is the one that will run |
+| `src/palimpsests_script/` | The reference kernel, in Python. The rules as they are quickest to read and to change |
+| `vectors/` | Scripts of kernel calls with what the reference did; made by `tools/gen_vectors.py`, pinned by a manifest. The Rust kernel must write the same journal |
+| `tools/` | `gen_vectors.py` writes the vectors; `fuzz_kernels.py` runs random scripts through both kernels; `faults.py` checks that the tests catch a wrong kernel |
+
+Why two, and how they are kept the same: [docs/adr/0002](docs/adr/0002-kernel-in-rust.md).
+
+Both have the same parts:
+
 | Part | What it does |
 |---|---|
 | `kernel` | The single point of passage. Checks, records, then delivers |
@@ -20,6 +33,7 @@ under it yet, and the journal is a development sink, not a tamper-evident log.
 | `watchdog` | The full manual stop: always available, latching, independent of the journal |
 | `journal` | The seam every decision is written through before it takes effect |
 | `model` | Actor manifests, typed messages, schemas |
+| `script` | Runs a script of calls and reports outcomes, journal and final states |
 
 ## Rules the kernel keeps
 
@@ -27,6 +41,8 @@ under it yet, and the journal is a development sink, not a tamper-evident log.
 2. The record comes before the effect. If the journal cannot be written, the
    kernel puts every actor in its safe state and stops serving.
 3. Whatever the policy does not allow is denied, and the denial is recorded.
+   An actor that is not running has its first call recorded and its repeats
+   not, so that a stopped actor cannot fill the journal.
 4. Only the kernel stops actors. An actor can ask; the kernel decides, and a
    refusal is recorded too. Stops only escalate: a weaker one never loosens a
    stronger one.
@@ -38,6 +54,9 @@ under it yet, and the journal is a development sink, not a tamper-evident log.
 7. Data crosses the kernel by value. What a receiver gets is a copy the sender
    can no longer change.
 8. There are no models in the kernel, the watchdog or a fallback actor.
+9. The kernel is deterministic: the same calls at the same times give the same
+   journal, in either kernel. Numbers in data are 64-bit integers, so that a
+   digest is the same in every language.
 
 ## What it does not do yet
 
@@ -66,10 +85,36 @@ checks a policy against actor manifests and lists what is wrong with it.
 
 ## Develop
 
+The reference kernel:
+
 ```
 ruff check . && ruff format --check .
 pytest --cov
 bandit -q -c pyproject.toml -r src
+```
+
+The Rust kernel:
+
+```
+python tools/gen_vectors.py --files
+cd kernel
+cargo fmt --check && cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+The two against each other:
+
+```
+python tools/gen_vectors.py --check
+cargo build --release --features harness --manifest-path kernel/Cargo.toml
+python tools/fuzz_kernels.py --count 3000 --seed 1
+```
+
+And the tests against themselves — 72 deliberate faults put into the Rust
+kernel one at a time, each of which the tests must catch:
+
+```
+python tools/faults.py
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes are made and reviewed.
