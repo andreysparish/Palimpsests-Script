@@ -1,0 +1,14 @@
+[actor]
+id = "worker"
+class = "deliberative"
+role = "worker"
+
+[ports.in]
+tasks = "task/1"
+
+[ports.out]
+reports = "report/1"
+
+[about]
+can = "carries out one task with the search tool"
+cannot = "does not decide what to do next"
