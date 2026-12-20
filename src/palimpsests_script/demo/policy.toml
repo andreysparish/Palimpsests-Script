@@ -1,0 +1,40 @@
+version = 1
+
+[schema."task/1"]
+text = "str"
+
+[schema."report/1"]
+text = "str"
+
+# Hierarchy: the planner hands out tasks, the worker reports back.
+[[allow.message]]
+from = "planner"
+to = "worker"
+schema = "task/1"
+
+[[allow.message]]
+from = "worker"
+to = "planner"
+schema = "report/1"
+
+# The reader publishes what it saw; the worker and planner may read it.
+[[allow.board]]
+area = "notes"
+write = "reader"
+read = ["planner", "worker"]
+
+[[allow.tool]]
+actor = "worker"
+tool = "search"
+
+# Only the planner's requests about the worker are honoured.
+[[allow.stop_request]]
+from = "planner"
+target = "worker"
+level = ["pause", "stop"]
+
+# The planner and worker can message each other in a loop, so the loop is bounded.
+[[stop]]
+when = { budget = "messages", over = 50, window_s = 60 }
+target = "worker"
+level = "pause"
