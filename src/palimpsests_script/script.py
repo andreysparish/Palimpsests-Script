@@ -60,6 +60,7 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "start": ({}, {}),
     "send": ({"from": "s", "to": "s", "schema": "s", "body": "t"}, {"labels": "l"}),
     "recv": ({"actor": "s"}, {}),
+    "bad_request": ({"actor": "s"}, {}),
     "approve": ({"hold": "i", "operator": "s"}, {}),
     "reject": ({"hold": "i", "operator": "s"}, {}),
     "replace": ({"hold": "i", "operator": "s", "body": "t"}, {}),
@@ -127,6 +128,8 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         if message is None:
             return None
         return {"from": message.sender, "body": message.body, "labels": sorted(message.labels)}
+    if name == "bad_request":
+        return kernel.refuse_call(op["actor"])
     if name == "approve":
         return kernel.approve(op["hold"], op["operator"])
     if name == "reject":
