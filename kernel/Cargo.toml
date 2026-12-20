@@ -23,6 +23,10 @@ pscript-kernel = { path = ".", features = ["harness"] }
 name = "pscript-replay"
 required-features = ["harness"]
 
+[[bin]]
+name = "pscript-stub-actor"
+required-features = ["harness"]
+
 [lints.rust]
 unsafe_code = "forbid"
 
