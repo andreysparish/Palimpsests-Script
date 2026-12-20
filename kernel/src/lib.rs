@@ -1,0 +1,24 @@
+//! The Palimpsests Script kernel: the single point every actor interaction
+//! passes through.
+//!
+//! This crate keeps the same rules as the Python reference kernel in
+//! `src/palimpsests_script`. The two are held together by the scripts in
+//! the files in `vectors/`: each kernel runs them and must write the
+//! same journal.
+
+pub mod canon;
+pub mod error;
+pub mod journal;
+pub mod kernel;
+pub mod model;
+pub mod policy;
+#[cfg(feature = "harness")]
+pub mod script;
+pub mod watchdog;
+
+pub use error::Error;
+pub use journal::{Event, Journal, MemoryJournal};
+pub use kernel::{ActorState, Kernel, SystemState};
+pub use model::{parse_manifest, ActorClass, ActorManifest, Message, OnStop, Schema};
+pub use policy::{check, parse_policy, Finding, Policy, StopLevel};
+pub use watchdog::{FullStopReport, Watchdog};
