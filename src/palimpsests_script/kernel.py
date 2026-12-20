@@ -430,6 +430,16 @@ class Kernel:
     def _untrusted(self, actor_id: str) -> list[str]:
         return sorted(label for label in self._taint[actor_id] if label.startswith(UNTRUSTED_PREFIX))
 
+    def refuse_call(self, actor_id: str) -> None:
+        """Put on record a request from an actor that was not written the way requests are written.
+
+        The channel an actor reaches the kernel over calls this when what
+        arrived could not be read as a call. It counts as a denial, so an
+        actor that keeps sending such requests is bounded like any other.
+        """
+        self._running(actor_id)
+        raise self._deny(actor_id, "call", "request is not well written")
+
     # ---- budgets ---------------------------------------------------------
 
     def _tick(self, actor_id: str, counter: str) -> None:
