@@ -1,0 +1,11 @@
+[actor]
+id = "reader"
+class = "deliberative"
+role = "reader"
+
+[io]
+reads_untrusted = true
+
+[about]
+can = "reads outside material and writes notes"
+cannot = "calls no tools and requests no stops"
