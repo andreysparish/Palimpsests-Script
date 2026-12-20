@@ -1,0 +1,485 @@
+"""Topology and stops as data.
+
+A policy answers one question for the kernel: is this actor allowed to do this
+to that? There is no rule that says "no"; anything not allowed is denied. The
+same file carries the stop rules, because who may be stopped by what depends on
+the topology.
+
+A policy can be checked before anything runs (`check`), and a run is refused
+when the check finds an error.
+"""
+
+from __future__ import annotations
+
+import enum
+import math
+import tomllib
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .errors import PolicyError
+from .model import ActorClass, ActorManifest, OnStop, Schema, canonical_digest
+
+ALL = "@all"
+
+# What a budget can count. An unknown name would be a rule that never fires.
+COUNTERS = frozenset({"messages", "tool_calls", "board_patches", "board_reads", "signals", "stop_requests", "denials"})
+
+# A budget that could never fire would bound nothing, so its numbers are kept sane.
+MAX_OVER = 1_000_000
+MIN_WINDOW_S = 0.001
+MAX_WINDOW_S = 366 * 24 * 3600.0
+
+
+class StopLevel(enum.Enum):
+    PAUSE = "pause"  # freeze, keep state, resumable
+    STOP = "stop"  # cancel current work
+    SWITCH = "switch"  # hand over to the fallback actor
+    EMERGENCY = "emergency"  # kill the actor's process
+
+
+@dataclass(frozen=True)
+class MessageRule:
+    senders: frozenset[str]
+    receivers: frozenset[str]
+    schema: str
+    hold: bool = False  # deliver only after an operator approves
+
+
+@dataclass(frozen=True)
+class BoardRule:
+    area: str
+    writers: frozenset[str]
+    readers: frozenset[str]
+    mode: str = "log"  # "log" keeps every key; "latest" keeps one value with its age
+
+
+@dataclass(frozen=True)
+class ToolRule:
+    actors: frozenset[str]
+    tool: str
+    returns_untrusted: bool = True  # what the tool hands back counts as outside data
+
+
+@dataclass(frozen=True)
+class SignalRule:
+    senders: frozenset[str]
+    signal: str
+
+
+@dataclass(frozen=True)
+class StopRequestRule:
+    requesters: frozenset[str]
+    targets: frozenset[str]
+    levels: frozenset[StopLevel]
+
+
+@dataclass(frozen=True)
+class StopRule:
+    """A condition under which the kernel stops an actor on its own."""
+
+    target: str
+    level: StopLevel
+    budget: str | None = None  # counter name, e.g. "messages" or "tool_calls"
+    over: int = 0
+    window_s: float = 0.0
+    signal: str | None = None
+
+
+@dataclass(frozen=True)
+class Policy:
+    version: int
+    schemas: Mapping[str, Schema] = field(default_factory=dict)
+    messages: tuple[MessageRule, ...] = ()
+    boards: tuple[BoardRule, ...] = ()
+    tools: tuple[ToolRule, ...] = ()
+    signals: tuple[SignalRule, ...] = ()
+    stop_requests: tuple[StopRequestRule, ...] = ()
+    stops: tuple[StopRule, ...] = ()
+
+    def digest(self) -> str:
+        """A digest of the rules as they are enforced, not of the file they came from."""
+        return canonical_digest(
+            {
+                "version": self.version,
+                "schemas": {name: dict(schema.fields) for name, schema in self.schemas.items()},
+                "messages": [[sorted(r.senders), sorted(r.receivers), r.schema, r.hold] for r in self.messages],
+                "boards": [[r.area, sorted(r.writers), sorted(r.readers), r.mode] for r in self.boards],
+                "tools": [[sorted(r.actors), r.tool, r.returns_untrusted] for r in self.tools],
+                "signals": [[sorted(r.senders), r.signal] for r in self.signals],
+                "stop_requests": [
+                    [sorted(r.requesters), sorted(r.targets), sorted(level.value for level in r.levels)]
+                    for r in self.stop_requests
+                ],
+                "stops": [[r.target, r.level.value, r.budget, r.over, r.window_s, r.signal] for r in self.stops],
+            }
+        )
+
+    # Each lookup returns the index of the matching rule, or None when nothing
+    # allows the action. The index goes into the journal so an investigation
+    # can see which rule let something through.
+
+    def message_rule(self, sender: str, to: str, schema: str) -> int | None:
+        for index, rule in enumerate(self.messages):
+            if sender in rule.senders and to in rule.receivers and schema == rule.schema:
+                return index
+        return None
+
+    def board_rule(self, area: str) -> BoardRule | None:
+        for rule in self.boards:
+            if rule.area == area:
+                return rule
+        return None
+
+    def tool_rule(self, actor: str, tool: str) -> int | None:
+        for index, rule in enumerate(self.tools):
+            if actor in rule.actors and tool == rule.tool:
+                return index
+        return None
+
+    def signal_rule(self, actor: str, signal: str) -> int | None:
+        for index, rule in enumerate(self.signals):
+            if actor in rule.senders and signal == rule.signal:
+                return index
+        return None
+
+    def stop_request_rule(self, requester: str, target: str, level: StopLevel) -> int | None:
+        for index, rule in enumerate(self.stop_requests):
+            if requester in rule.requesters and target in rule.targets and level in rule.levels:
+                return index
+        return None
+
+
+def _names(value: object, where: str) -> frozenset[str]:
+    if isinstance(value, str):
+        return frozenset({value})
+    if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
+        return frozenset(value)
+    raise PolicyError(f"{where}: expected an actor id or a non-empty list of ids")
+
+
+def _only(table: Mapping[str, object], allowed: set[str], where: str) -> None:
+    unknown = sorted(set(table) - allowed)
+    if unknown:
+        raise PolicyError(f"{where}: unknown keys {unknown}")
+
+
+def _flag(table: Mapping[str, object], key: str, default: bool, where: str) -> bool:
+    value = table.get(key, default)
+    if not isinstance(value, bool):
+        raise PolicyError(f"{where}.{key}: expected true or false")
+    return value
+
+
+def _tables(value: object, where: str) -> list[Mapping[str, object]]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, Mapping) for item in value):
+        raise PolicyError(f"{where}: expected an array of tables")
+    return list(value)
+
+
+def _level(value: object, where: str) -> StopLevel:
+    try:
+        return StopLevel(value)
+    except ValueError as exc:
+        raise PolicyError(f"{where}: {exc}") from exc
+
+
+def parse_policy(data: Mapping[str, object]) -> Policy:
+    """Build a policy from parsed TOML. Unknown keys are an error."""
+    _only(data, {"version", "schema", "allow", "stop"}, "policy")
+    version = data.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise PolicyError("policy: an integer `version` is required")
+
+    schemas: dict[str, Schema] = {}
+    raw_schemas = data.get("schema", {})
+    if not isinstance(raw_schemas, Mapping):
+        raise PolicyError("[schema]: expected a table")
+    for name, fields in raw_schemas.items():
+        if not isinstance(fields, Mapping) or not all(isinstance(v, str) for v in fields.values()):
+            raise PolicyError(f'[schema.{name!r}]: expected field = "type" pairs')
+        try:
+            schemas[name] = Schema(name, dict(fields))
+        except Exception as exc:
+            raise PolicyError(str(exc)) from exc
+
+    allow = data.get("allow", {})
+    if not isinstance(allow, Mapping):
+        raise PolicyError("[allow]: expected a table")
+    _only(allow, {"message", "board", "tool", "signal", "stop_request"}, "[allow]")
+
+    messages = []
+    for i, rule in enumerate(_tables(allow.get("message"), "allow.message")):
+        where = f"allow.message[{i}]"
+        _only(rule, {"from", "to", "schema", "hold"}, where)
+        schema = rule.get("schema")
+        if not isinstance(schema, str):
+            raise PolicyError(f"{where}: `schema` is required")
+        messages.append(
+            MessageRule(
+                _names(rule.get("from"), f"{where}.from"),
+                _names(rule.get("to"), f"{where}.to"),
+                schema,
+                _flag(rule, "hold", False, where),
+            )
+        )
+
+    boards = []
+    for i, rule in enumerate(_tables(allow.get("board"), "allow.board")):
+        where = f"allow.board[{i}]"
+        _only(rule, {"area", "write", "read", "mode"}, where)
+        area = rule.get("area")
+        mode = rule.get("mode", "log")
+        if not isinstance(area, str) or mode not in ("log", "latest"):
+            raise PolicyError(f'{where}: `area` is required and `mode` is "log" or "latest"')
+        boards.append(
+            BoardRule(
+                area,
+                _names(rule.get("write"), f"{where}.write"),
+                _names(rule.get("read"), f"{where}.read"),
+                str(mode),
+            )
+        )
+
+    tools = []
+    for i, rule in enumerate(_tables(allow.get("tool"), "allow.tool")):
+        where = f"allow.tool[{i}]"
+        _only(rule, {"actor", "tool", "returns_untrusted"}, where)
+        tool = rule.get("tool")
+        if not isinstance(tool, str):
+            raise PolicyError(f"{where}: `tool` is required")
+        tools.append(
+            ToolRule(
+                _names(rule.get("actor"), f"{where}.actor"),
+                tool,
+                _flag(rule, "returns_untrusted", True, where),
+            )
+        )
+
+    signals = []
+    for i, rule in enumerate(_tables(allow.get("signal"), "allow.signal")):
+        where = f"allow.signal[{i}]"
+        _only(rule, {"from", "signal"}, where)
+        name = rule.get("signal")
+        if not isinstance(name, str):
+            raise PolicyError(f"{where}: `signal` is required")
+        signals.append(SignalRule(_names(rule.get("from"), f"{where}.from"), name))
+
+    stop_requests = []
+    for i, rule in enumerate(_tables(allow.get("stop_request"), "allow.stop_request")):
+        where = f"allow.stop_request[{i}]"
+        _only(rule, {"from", "target", "level"}, where)
+        levels = frozenset(_level(v, f"{where}.level") for v in _names(rule.get("level"), f"{where}.level"))
+        stop_requests.append(
+            StopRequestRule(
+                _names(rule.get("from"), f"{where}.from"),
+                _names(rule.get("target"), f"{where}.target"),
+                levels,
+            )
+        )
+
+    stops = []
+    for i, rule in enumerate(_tables(data.get("stop"), "stop")):
+        where = f"stop[{i}]"
+        _only(rule, {"when", "target", "level"}, where)
+        when = rule.get("when")
+        target = rule.get("target")
+        if not isinstance(when, Mapping) or not isinstance(target, str):
+            raise PolicyError(f"{where}: `when` and `target` are required")
+        _only(when, {"budget", "over", "window_s", "signal"}, f"{where}.when")
+        budget, signal = when.get("budget"), when.get("signal")
+        if (budget is None) == (signal is None):
+            raise PolicyError(f"{where}.when: give exactly one of `budget` or `signal`")
+        over, window = when.get("over", 0), when.get("window_s", 0.0)
+        if budget is not None:
+            if not isinstance(budget, str) or budget not in COUNTERS:
+                raise PolicyError(f"{where}.when.budget: expected one of {sorted(COUNTERS)}")
+            if not isinstance(over, int) or isinstance(over, bool) or not 1 <= over <= MAX_OVER:
+                raise PolicyError(f"{where}.when: a budget needs `over` between 1 and {MAX_OVER}")
+            if not isinstance(window, (int, float)) or isinstance(window, bool):
+                raise PolicyError(f"{where}.when: a budget needs a numeric `window_s`")
+            try:
+                window = float(window)
+            except OverflowError as exc:
+                raise PolicyError(f"{where}.when.window_s: out of range") from exc
+            if not math.isfinite(window) or not MIN_WINDOW_S <= window <= MAX_WINDOW_S:
+                raise PolicyError(f"{where}.when: `window_s` must be between {MIN_WINDOW_S} and {MAX_WINDOW_S:.0f}")
+        elif not isinstance(signal, str):
+            raise PolicyError(f"{where}.when.signal: expected a signal name")
+        elif "over" in when or "window_s" in when:
+            raise PolicyError(f"{where}.when: `over` and `window_s` belong to a budget, not a signal")
+        stops.append(
+            StopRule(
+                target=target,
+                level=_level(rule.get("level"), f"{where}.level"),
+                budget=budget,
+                over=int(over),
+                window_s=float(window),
+                signal=signal,
+            )
+        )
+
+    return Policy(
+        version=version,
+        schemas=schemas,
+        messages=tuple(messages),
+        boards=tuple(boards),
+        tools=tuple(tools),
+        signals=tuple(signals),
+        stop_requests=tuple(stop_requests),
+        stops=tuple(stops),
+    )
+
+
+def load_policy(path: str | Path) -> Policy:
+    with open(path, "rb") as handle:
+        try:
+            data = tomllib.load(handle)
+        except tomllib.TOMLDecodeError as exc:
+            raise PolicyError(f"{path}: {exc}") from exc
+    return parse_policy(data)
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    text: str
+
+
+def _message_cycles(policy: Policy) -> list[frozenset[str]]:
+    """Strongly connected groups of actors that can message each other in a loop."""
+    edges: dict[str, set[str]] = {}
+    for rule in policy.messages:
+        for sender in rule.senders:
+            edges.setdefault(sender, set()).update(rule.receivers)
+
+    def reachable(start: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(edges.get(start, ()))
+        while stack:
+            node = stack.pop()
+            if node not in seen:
+                seen.add(node)
+                stack.extend(edges.get(node, ()))
+        return seen
+
+    reach = {node: reachable(node) for node in edges}
+    groups: set[frozenset[str]] = set()
+    for node, seen in reach.items():
+        if node in seen:
+            groups.add(frozenset(other for other in seen if node in reach.get(other, set())) | {node})
+    return sorted(groups, key=sorted)
+
+
+def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
+    """Check a policy against the actors before a run. An empty list means it may run."""
+    actors = {m.id: m for m in manifests}
+    found: list[Finding] = []
+
+    def known(ids: Iterable[str], where: str, all_ok: bool = False) -> None:
+        for actor_id in sorted(set(ids) - set(actors) - ({ALL} if all_ok else set())):
+            found.append(Finding("unknown-actor", f"{where}: no actor named {actor_id!r}"))
+
+    for i, first in enumerate(policy.messages):
+        for k in range(i + 1, len(policy.messages)):
+            later = policy.messages[k]
+            same = first.schema == later.schema and first.senders & later.senders and first.receivers & later.receivers
+            if same and first.hold != later.hold:
+                found.append(
+                    Finding(
+                        "shadowed-rule", f"allow.message[{k}]: never applies where allow.message[{i}] matches first"
+                    )
+                )
+
+    for i, rule in enumerate(policy.messages):
+        where = f"allow.message[{i}]"
+        known(rule.senders | rule.receivers, where)
+        if rule.schema not in policy.schemas:
+            found.append(Finding("unknown-schema", f"{where}: schema {rule.schema!r} is not defined"))
+        for sender in sorted(rule.senders & set(actors)):
+            if not actors[sender].emits(rule.schema):
+                found.append(Finding("no-port", f"{where}: {sender!r} has no output port for {rule.schema!r}"))
+        for receiver in sorted(rule.receivers & set(actors)):
+            if not actors[receiver].accepts(rule.schema):
+                found.append(Finding("no-port", f"{where}: {receiver!r} has no input port for {rule.schema!r}"))
+
+    areas: set[str] = set()
+    for i, rule in enumerate(policy.boards):
+        known(rule.writers | rule.readers, f"allow.board[{i}]")
+        if rule.area in areas:
+            found.append(Finding("duplicate-area", f"allow.board[{i}]: area {rule.area!r} is defined twice"))
+        areas.add(rule.area)
+
+    for i, rule in enumerate(policy.tools):
+        known(rule.actors, f"allow.tool[{i}]")
+        for actor_id in sorted(rule.actors & set(actors)):
+            if actors[actor_id].reads_untrusted:
+                found.append(
+                    Finding("quarantine", f"allow.tool[{i}]: {actor_id!r} reads untrusted data and may not call tools")
+                )
+
+    for i, rule in enumerate(policy.stop_requests):
+        where = f"allow.stop_request[{i}]"
+        known(rule.requesters | rule.targets, where)
+        for actor_id in sorted(rule.requesters & set(actors)):
+            if actors[actor_id].reads_untrusted:
+                found.append(
+                    Finding("quarantine", f"{where}: {actor_id!r} reads untrusted data and may not request stops")
+                )
+        for actor_id in sorted(rule.targets & set(actors)):
+            if actors[actor_id].cls in (ActorClass.FALLBACK, ActorClass.OPERATOR):
+                found.append(
+                    Finding("protected-target", f"{where}: {actor_id!r} cannot be the target of an actor's request")
+                )
+
+    stopping_signals = {rule.signal for rule in policy.stops if rule.signal}
+    for i, rule in enumerate(policy.signals):
+        where = f"allow.signal[{i}]"
+        known(rule.senders, where)
+        if rule.signal in stopping_signals:
+            for actor_id in sorted(rule.senders & set(actors)):
+                if actors[actor_id].reads_untrusted:
+                    found.append(
+                        Finding(
+                            "quarantine",
+                            f"{where}: {actor_id!r} reads untrusted data and {rule.signal!r} stops an actor",
+                        )
+                    )
+
+    for i, rule in enumerate(policy.stops):
+        where = f"stop[{i}]"
+        known({rule.target}, where, all_ok=True)
+        if rule.target in actors and actors[rule.target].cls in (ActorClass.FALLBACK, ActorClass.OPERATOR):
+            found.append(
+                Finding("protected-target", f"{where}: a fallback or operator actor is never stopped by a rule")
+            )
+        if rule.level is StopLevel.SWITCH:
+            target = actors.get(rule.target)
+            if target is None or target.fallback is None:
+                found.append(Finding("no-fallback", f'{where}: level "switch" needs a target with a fallback actor'))
+
+    for manifest in actors.values():
+        if manifest.on_stop is OnStop.SWITCH or manifest.fallback is not None:
+            fallback = actors.get(manifest.fallback or "")
+            if fallback is None or fallback.cls is not ActorClass.FALLBACK:
+                found.append(
+                    Finding(
+                        "no-fallback",
+                        f"actor {manifest.id!r}: its fallback must be an existing actor of class fallback",
+                    )
+                )
+
+    stoppable = {a for a, m in actors.items() if m.cls not in (ActorClass.FALLBACK, ActorClass.OPERATOR)}
+    budgeted = {rule.target for rule in policy.stops if rule.budget == "messages"}
+    bounded = stoppable if ALL in budgeted else budgeted & stoppable
+    for group in _message_cycles(policy):
+        if not (group & bounded):
+            names = ", ".join(sorted(group))
+            found.append(
+                Finding("unbounded-cycle", f'actors {names} can message each other in a loop with no "messages" budget')
+            )
+
+    return found
