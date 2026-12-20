@@ -1,0 +1,30 @@
+[package]
+name = "pscript-kernel"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.82"
+description = "The Palimpsests Script kernel: the single point every actor interaction passes through"
+publish = false
+
+[dependencies]
+serde = "1"
+serde_json = "1"
+sha2 = "0.10"
+
+[features]
+# What the test harness needs and nothing else may have: the script runner,
+# and the doors it uses to break the journal and to stop from outside.
+harness = []
+
+[dev-dependencies]
+pscript-kernel = { path = ".", features = ["harness"] }
+
+[[bin]]
+name = "pscript-replay"
+required-features = ["harness"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
