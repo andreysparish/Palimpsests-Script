@@ -113,7 +113,7 @@ def test_a_fallback_does_not_bound_a_cycle():
         "version": 1,
         "schema": {"task/1": {"text": "str"}},
         "allow": {"message": [{"from": ["a", "b"], "to": ["a", "b"], "schema": "task/1"}]},
-        "stop": [{"when": {"budget": "messages", "over": 1, "window_s": 60}, "target": "a", "level": "pause"}],
+        "stop": [{"when": {"budget": "messages", "over": 1, "window_ms": 60000}, "target": "a", "level": "pause"}],
     }
     assert {"unbounded-cycle", "protected-target"} <= codes(policy, actors)
     policy["stop"][0]["target"] = "b"
@@ -142,29 +142,32 @@ def test_a_switching_actor_needs_a_real_fallback():
         {"version": 1, "allow": {"stop_request": [{"from": "a", "target": "b", "level": "nudge"}]}},
         {"version": 1, "stop": [{"target": "a", "level": "pause"}]},
         {"version": 1, "stop": [{"when": {}, "target": "a", "level": "pause"}]},
-        {"version": 1, "stop": [{"when": {"budget": "m", "over": 0, "window_s": 1}, "target": "a", "level": "pause"}]},
+        {
+            "version": 1,
+            "stop": [{"when": {"budget": "m", "over": 0, "window_ms": 1000}, "target": "a", "level": "pause"}],
+        },
         {"version": 1, "stop": [{"when": {"budget": "m", "over": 2}, "target": "a", "level": "pause"}]},
         {"version": 1, "stop": [{"when": {"signal": 3}, "target": "a", "level": "pause"}]},
         {"version": 1, "stop": [{"when": {"signal": "s", "over": 2}, "target": "a", "level": "pause"}]},
         {
             "version": 1,
-            "stop": [{"when": {"budget": "typo", "over": 2, "window_s": 1}, "target": "a", "level": "pause"}],
+            "stop": [{"when": {"budget": "typo", "over": 2, "window_ms": 1000}, "target": "a", "level": "pause"}],
         },
         {
             "version": 1,
             "stop": [
-                {"when": {"budget": "messages", "over": 2, "window_s": float("nan")}, "target": "a", "level": "pause"}
+                {"when": {"budget": "messages", "over": 2, "window_ms": float("nan")}, "target": "a", "level": "pause"}
             ],
         },
         {
             "version": 1,
             "stop": [
-                {"when": {"budget": "messages", "over": 2, "window_s": float("inf")}, "target": "a", "level": "pause"}
+                {"when": {"budget": "messages", "over": 2, "window_ms": float("inf")}, "target": "a", "level": "pause"}
             ],
         },
         {
             "version": 1,
-            "stop": [{"when": {"budget": "messages", "over": 2, "window_s": "1"}, "target": "a", "level": "pause"}],
+            "stop": [{"when": {"budget": "messages", "over": 2, "window_ms": "1"}, "target": "a", "level": "pause"}],
         },
         {"version": 1, "allow": {"message": [{"from": "a", "to": "b", "schema": "s", "hold": "false"}]}},
         {"version": 1, "allow": {"tool": [{"actor": "a", "tool": "t", "returns_untrusted": 0}]}},
@@ -172,19 +175,23 @@ def test_a_switching_actor_needs_a_real_fallback():
         {"version": 1, "allow": {"signal": [{"from": "a"}]}},
         {
             "version": 1,
-            "stop": [{"when": {"budget": ["messages"], "over": 2, "window_s": 1}, "target": "a", "level": "pause"}],
+            "stop": [{"when": {"budget": ["messages"], "over": 2, "window_ms": 1000}, "target": "a", "level": "pause"}],
         },
         {
             "version": 1,
-            "stop": [{"when": {"budget": "messages", "over": 2, "window_s": 10**400}, "target": "a", "level": "pause"}],
+            "stop": [
+                {"when": {"budget": "messages", "over": 2, "window_ms": 10**400}, "target": "a", "level": "pause"}
+            ],
         },
         {
             "version": 1,
-            "stop": [{"when": {"budget": "messages", "over": 2, "window_s": 1e-10}, "target": "a", "level": "pause"}],
+            "stop": [{"when": {"budget": "messages", "over": 2, "window_ms": 1e-10}, "target": "a", "level": "pause"}],
         },
         {
             "version": 1,
-            "stop": [{"when": {"budget": "messages", "over": 10**9, "window_s": 1}, "target": "a", "level": "pause"}],
+            "stop": [
+                {"when": {"budget": "messages", "over": 10**9, "window_ms": 1000}, "target": "a", "level": "pause"}
+            ],
         },
         {"version": 1, "stop": [{"when": {"signal": "s", "budget": "m"}, "target": "a", "level": "pause"}]},
     ],
@@ -220,13 +227,15 @@ def test_malformed_manifest_is_rejected(bad):
 
 
 def test_schema_validation():
-    schema = Schema("s", {"n": "int", "x": "float", "ok": "bool", "items": "list"})
-    schema.validate({"n": 1, "x": 2, "ok": True, "items": []})
+    schema = Schema("s", {"n": "int", "x": "str", "ok": "bool", "items": "list"})
+    schema.validate({"n": 1, "x": "2", "ok": True, "items": []})
+    with pytest.raises(SchemaError):
+        Schema("bad", {"x": "float"})
     for body in (
-        {"n": 1, "x": 2.0, "ok": True},
-        {"n": 1, "x": 2.0, "ok": True, "items": [], "more": 1},
-        {"n": True, "x": 2.0, "ok": True, "items": []},
-        {"n": 1, "x": "2", "ok": True, "items": []},
+        {"n": 1, "x": "2", "ok": True},
+        {"n": 1, "x": "2", "ok": True, "items": [], "more": 1},
+        {"n": True, "x": "2", "ok": True, "items": []},
+        {"n": 1, "x": 2, "ok": True, "items": []},
     ):
         with pytest.raises(SchemaError):
             schema.validate(body)
@@ -247,3 +256,44 @@ def test_files_load(tmp_path):
         load_policy(broken)
     with pytest.raises(ManifestError):
         load_manifest(broken)
+
+
+def test_a_policy_built_without_the_parser_is_held_to_the_same_limits():
+    import dataclasses
+
+    from palimpsests_script.policy import MAX_OVER, MAX_WINDOW_MS
+
+    good = parse_policy(
+        {
+            "version": 1,
+            "stop": [
+                {"when": {"budget": "messages", "over": 3, "window_ms": 60000}, "target": "@all", "level": "pause"},
+                {"when": {"signal": "s"}, "target": "@all", "level": "pause"},
+            ],
+        }
+    )
+    assert check(good, []) == []
+    budget, signal = good.stops
+    spoiled = [
+        dataclasses.replace(good, version=-7),
+        dataclasses.replace(good, version=1.0),
+        dataclasses.replace(good, version=True),
+        *(
+            dataclasses.replace(good, stops=(dataclasses.replace(budget, **change), signal))
+            for change in (
+                {"window_ms": 0},
+                {"window_ms": -1},
+                {"window_ms": 0.5},
+                {"window_ms": MAX_WINDOW_MS + 1},
+                {"over": 0},
+                {"over": MAX_OVER + 1},
+                {"over": True},
+                {"budget": "typo"},
+                {"signal": "s"},
+            )
+        ),
+        dataclasses.replace(good, stops=(budget, dataclasses.replace(signal, signal=""))),
+        dataclasses.replace(good, stops=(budget, dataclasses.replace(signal, signal=None))),
+    ]
+    for policy in spoiled:
+        assert [finding.code for finding in check(policy, [])] == ["bad-rule"]
