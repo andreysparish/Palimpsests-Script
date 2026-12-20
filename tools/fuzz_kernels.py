@@ -96,8 +96,10 @@ def one_op(rng: random.Random) -> dict:
         if rng.random() < 0.1:
             op["labels"] = [pick(["mark", "untrusted:hand"])]
         return op
-    if roll < 0.34:
+    if roll < 0.33:
         return {"op": "recv", "actor": actor}
+    if roll < 0.34:
+        return {"op": "bad_request", "actor": actor}
     if roll < 0.42:
         return {
             "op": "board_patch",
