@@ -35,6 +35,6 @@ level = ["pause", "stop"]
 
 # The planner and worker can message each other in a loop, so the loop is bounded.
 [[stop]]
-when = { budget = "messages", over = 50, window_s = 60 }
+when = { budget = "messages", over = 50, window_ms = 60000 }
 target = "worker"
 level = "pause"
