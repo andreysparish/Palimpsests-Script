@@ -27,3 +27,8 @@
   file, a `BOOT` record at each opening, the file locked while in use, a
   reader that checks the chain and the bodies and tells a torn tail from
   damage.
+- The process boundary (`kernel/src/wire.rs`, `kernel/src/broker.rs`): each
+  actor is a process reaching the kernel over its own pipes, and a call is
+  the call of whoever's pipe it came in on. Operator actions are not on the
+  wire. Processes follow the kernel's stops.
+- A request that cannot be read as a call is a denial on the record.
