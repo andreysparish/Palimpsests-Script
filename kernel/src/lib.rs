@@ -6,6 +6,7 @@
 //! the files in `vectors/`: each kernel runs them and must write the
 //! same journal.
 
+pub mod broker;
 pub mod canon;
 pub mod error;
 pub mod journal;
@@ -16,6 +17,7 @@ pub mod policy;
 #[cfg(feature = "harness")]
 pub mod script;
 pub mod watchdog;
+pub mod wire;
 
 pub use error::Error;
 pub use journal::{Event, Journal, MemoryJournal};
