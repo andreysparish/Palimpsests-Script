@@ -34,13 +34,15 @@ Both have the same parts:
 | `policy.check` | Checks a policy before a run; a policy with findings does not start |
 | `watchdog` | The full manual stop: always available, latching, independent of the journal |
 | `journal` | The seam every decision is written through before it takes effect |
+| `wire`, `broker` (Rust only) | Actors as processes of their own: requests as frames on a pipe, answered as the actor the pipe belongs to |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
 ## Rules the kernel keeps
 
-1. Actors have no direct channels.
+1. Actors have no direct channels. Each is a process of its own, and the
+   kernel knows who is calling by whose pipe the call came in on.
 2. The record comes before the effect. If the journal cannot be written, the
    kernel puts every actor in its safe state and stops serving.
 3. Whatever the policy does not allow is denied, and the denial is recorded.
@@ -63,9 +65,10 @@ Both have the same parts:
 
 ## What it does not do yet
 
-- Callers name themselves. Keeping one actor from acting as another is the job
-  of the process boundary, where each actor gets its own channel to the
-  kernel. That boundary is not built.
+- An actor's process is not confined by the operating system. Over its pipe
+  it can only be itself, and cannot do what an operator does; outside the
+  kernel it can still do whatever its user can.
+- An actor that exits is not yet put on the journal.
 - The journal file is a hash chain with nothing outside it: no anchor, no
   witness, no encryption of bodies.
 - Nothing here runs a model.
@@ -114,7 +117,7 @@ cargo build --release --features harness --manifest-path kernel/Cargo.toml
 python tools/fuzz_kernels.py --count 3000 --seed 1
 ```
 
-And the tests against themselves — 116 deliberate faults put into the Rust
+And the tests against themselves — 141 deliberate faults put into the Rust
 kernel one at a time, each of which the tests must catch:
 
 ```
