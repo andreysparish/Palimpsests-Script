@@ -27,14 +27,15 @@ after the fact.
 
 ## Next in the code, no decision needed
 
-- The journal writer for PALA-1 records, in Rust (waits on decision 3 only for
-  the numbering of events, not for the writer).
+- For the PALA-1 journal: where the boot id comes from, an anchor for the
+  head, encryption of bodies. The writer itself is there; decision 3 decides
+  only what the event bodies are called in a profile.
 - The process boundary, in Rust: one channel per actor, so a caller's identity
   is given by the channel and not by what it says.
 - The watchdog as its own process.
 - Loops through the board in the pre-run cycle check.
-- An independent pass over the fixes of review 0004, with the next change to
-  the kernel.
+- An independent pass over the fixes of reviews 0004 and 0005, with the next
+  change to the kernel or the journal.
 
 ## Not started on purpose
 
