@@ -3,3 +3,8 @@ src/palimpsests_script/kernel.py
 src/palimpsests_script/policy.py
 src/palimpsests_script/watchdog.py
 src/palimpsests_script/journal.py
+kernel/src/kernel.rs
+kernel/src/policy.rs
+kernel/src/watchdog.rs
+kernel/src/journal.rs
+kernel/src/canon.rs
