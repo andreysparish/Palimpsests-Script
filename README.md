@@ -8,7 +8,9 @@ change to shared memory, every tool call and every stop goes through one small
 kernel, which checks it against a policy and records it before it takes effect.
 
 **Status: pre-alpha.** The kernel works against stub actors. No model runs
-under it yet, and the journal is a development sink, not a tamper-evident log.
+under it yet. The Rust kernel can write its journal as a PALA-1 chain, which
+shows a change to what the file holds; it is not yet encrypted, anchored or
+witnessed, so it does not show a tail cut off between records.
 
 ## What is here
 
@@ -32,6 +34,7 @@ Both have the same parts:
 | `policy.check` | Checks a policy before a run; a policy with findings does not start |
 | `watchdog` | The full manual stop: always available, latching, independent of the journal |
 | `journal` | The seam every decision is written through before it takes effect |
+| `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -63,7 +66,8 @@ Both have the same parts:
 - Callers name themselves. Keeping one actor from acting as another is the job
   of the process boundary, where each actor gets its own channel to the
   kernel. That boundary is not built.
-- The journal is not tamper-evident.
+- The journal file is a hash chain with nothing outside it: no anchor, no
+  witness, no encryption of bodies.
 - Nothing here runs a model.
 
 ## Try it
@@ -110,7 +114,7 @@ cargo build --release --features harness --manifest-path kernel/Cargo.toml
 python tools/fuzz_kernels.py --count 3000 --seed 1
 ```
 
-And the tests against themselves — 72 deliberate faults put into the Rust
+And the tests against themselves — 116 deliberate faults put into the Rust
 kernel one at a time, each of which the tests must catch:
 
 ```
