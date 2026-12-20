@@ -13,3 +13,4 @@ venv/
 *.jsonl
 kernel/target/
 fuzz-failure.json
+vectors/kernel-*.json
