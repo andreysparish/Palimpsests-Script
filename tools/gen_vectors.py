@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # runs without an install
 
 from palimpsests_script.script import load_scripts, run_script
+from vectors_exit import exit_scripts
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
 
@@ -1124,6 +1125,9 @@ SCRIPTS += [
     },
 ]
 
+
+SCRIPTS += exit_scripts(START, TASK, REPORT, POLICY, changed)
+
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
     '{"a": 1}',
@@ -1165,6 +1169,7 @@ READABLE = [
     "[0, 0.0, 1e2, -1, 1.5, 18446744073709551615, 18446744073709551616, 1" + "0" * 30 + ", 1e300, -1e300]",
     "[-9223372036854775808, -9223372036854775809, 1" + "0" * 300 + ", 9.99e299]",
     '[{"a": 1, "b": {"a": 1}}, [{"a": 1}, {"a": 1}]]',
+    "[1.000000000000000074e300, -2.4703282292062328e-324, 4.9e-324, 0.1, 2.2250738585072011e-308]",
     '[{"ops": [{"op": "start", "t": 0}]}, "\\ud83d\\ude00", "ю", null, true]',
     "[" * 100 + "]" * 100,
     "[" * 99 + "1" + "]" * 99,
