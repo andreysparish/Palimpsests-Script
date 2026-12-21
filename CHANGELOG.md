@@ -65,3 +65,18 @@
 - A stop whose latch could not be written holds the broker until it is; a
   process whose group could not be signalled is tried again and stays the
   watchdog's until then.
+- A whole run as one program, `pscript-run`: policy, actors as processes, a
+  PALA-1 journal in a file, the watchdog. `pscript pack` turns a run written
+  as TOML into the table it takes. `examples/hello` is a run to try.
+- Every actor's program is started through `pscript-launch`, which holds it
+  back until the watchdog has its process. When the kernel is gone, broken
+  or silent, the watchdog ends everything, also what a full stop left
+  running.
+- The record of an exit says how the process ended. A run whose actor ended
+  by itself with a failure ends with 5.
+- An actor that takes no answers any more is not cut off for that: what it
+  sent is dealt with until its side closes.
+- A run checks what can be known before it touches the journal; programs
+  are looked for on the operator's `PATH`; an actor's process starts in the
+  description's directory; the run's output never holds the run up.
+- A journal taking up its own file never cuts below what it wrote whole.
