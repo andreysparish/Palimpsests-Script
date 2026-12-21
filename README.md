@@ -7,8 +7,9 @@ separate actors. They never talk to each other directly: every message, every
 change to shared memory, every tool call and every stop goes through one small
 kernel, which checks it against a policy and records it before it takes effect.
 
-**Status: pre-alpha.** The kernel works against stub actors. No model runs
-under it yet. The Rust kernel can write its journal as a PALA-1 chain, which
+**Status: pre-alpha.** A run goes from a policy to a journal with actors as
+processes of their own, but the actors are stand-ins: no model runs under it
+yet. The Rust kernel can write its journal as a PALA-1 chain, which
 shows a change to what the file holds; it is not yet encrypted, anchored or
 witnessed, so it does not show a tail cut off between records.
 
@@ -37,6 +38,7 @@ Both have the same parts:
 | `wire`, `broker` (Rust only) | Actors as processes of their own: requests as frames on a pipe, answered as the actor the pipe belongs to |
 | `watch` (Rust only) | The watchdog as a process of its own: the full stop made without the kernel, by a `stop` file, when the kernel goes silent or is gone |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
+| `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -58,7 +60,9 @@ Both have the same parts:
    kernel: a file named `stop` in the run's directory stops every actor's
    process and keeps a new run from beginning until it is removed. A kernel
    that goes silent is stopped the same way, and a kernel that loses its
-   watchdog stops everything itself.
+   watchdog stops everything itself. No actor's program runs that the
+   watchdog does not hold, and none runs without a kernel: what a full stop
+   leaves running is ended when the kernel is gone.
 6. Data that came from outside keeps a label, and the label follows it through
    messages, the shared board and tool results. An actor holding such data
    cannot call tools, have others stopped, or raise a signal that stops anyone.
@@ -86,6 +90,12 @@ Both have the same parts:
   file beside the `stop` file; the next run does not put it on the journal.
 - The journal file is a hash chain with nothing outside it: no anchor, no
   witness, no encryption of bodies.
+- While a run goes on, an operator can stop everything and nothing else:
+  no approving of a held message, no stopping or resuming of one actor, no
+  repair of the journal. A run whose journal fails is ended. A run has no
+  limit of time.
+- Read with nothing outside the file to compare with, a last record of the
+  journal that was changed in two places at once can pass for one cut short.
 - Nothing here runs a model.
 
 ## Try it
@@ -104,6 +114,26 @@ pscript check policy.toml planner.toml worker.toml reader.toml
 ```
 
 checks a policy against actor manifests and lists what is wrong with it.
+
+A whole run, with two stand-in actors as processes, a journal in a file and
+the watchdog (needs Rust, and `python3` for the stand-ins):
+
+```
+cargo build --release --bins --manifest-path kernel/Cargo.toml
+cd examples/hello
+pscript pack run.toml -o run.json
+../../kernel/target/release/pscript-run run.json
+../../kernel/target/release/pscript-run --verify journal.pala
+```
+
+`run.toml` names the policy, the actors and their programs, the journal and
+the watchdog's directory; `pscript pack` checks it and writes the one table
+the Rust program takes, beside `run.toml`. The run shows each event as it is
+recorded, and ends when the actors' processes have: with 0 if all went well,
+5 if a process ended by itself with a failure, 3 after a full stop, 4 if the
+journal could not be written. To stop everything while it runs, make a file
+named `stop` in `examples/hello/watch/`; no run starts there again until
+that file is removed.
 
 ## Develop
 
@@ -132,7 +162,7 @@ cargo build --release --features harness --manifest-path kernel/Cargo.toml
 python tools/fuzz_kernels.py --count 3000 --seed 1
 ```
 
-And the tests against themselves — 141 deliberate faults put into the Rust
+And the tests against themselves — 189 deliberate faults put into the Rust
 kernel one at a time, each of which the tests must catch:
 
 ```
