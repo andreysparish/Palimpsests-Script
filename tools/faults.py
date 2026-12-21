@@ -129,8 +129,8 @@ FAULTS = [
     ("kernel", "                self.run.counters.retain(|(actor, _), _| *actor != i);", ""),
     (
         "kernel",
-        "StopLevel::Switch if manifest.fallback.is_none() => ActorState::Paused,",
-        "StopLevel::Switch if manifest.fallback.is_none() => ActorState::Switched,",
+        "StopLevel::Switch if !there => ActorState::Paused,",
+        "StopLevel::Switch if !there => ActorState::Switched,",
     ),
     ("policy", "if same && first.hold != later.hold", "if same"),
     ("script", "Id => whole(value).is_some_and(|id| id >= 0),", "Id => whole(value).is_some(),"),
@@ -237,8 +237,12 @@ FAULTS = [
     ("pala", "report.next_seq = seq.checked_add(1);", "report.next_seq = Some(seq.wrapping_add(1));"),
     ("pala", "if &fixed[..4] != MAGIC || header_len < FIXED_HEADER_LEN {", "if header_len < FIXED_HEADER_LEN {"),
     ("pala", "if &fixed[..4] != MAGIC || header_len < FIXED_HEADER_LEN {", "if &fixed[..4] != MAGIC {"),
-    ("pala", "let torn = plausible\n                && !next.found\n", "let torn = plausible\n"),
-    ("pala", "let torn = plausible\n                && !next.found\n", "let torn = !next.found\n"),
+    (
+        "pala",
+        "                && !next.found\n                && held.len() <= HELD",
+        "                && held.len() <= HELD",
+    ),
+    ("pala", "let torn = (plausible || (loosely && last == 0))", "let torn = (true || (loosely && last == 0))"),
     ("pala", "&& (n < 20 || Some(u64_at(present, 12)) == expected_seq)", ""),
     ("pala", "&& (n < 68 || present[36..68] == head)", ""),
     ("pala", "&& (n < 6 || u16_at(present, 4) == FORMAT_VERSION)", ""),
@@ -260,7 +264,11 @@ FAULTS = [
         "if u16_at(&header, 4) != FORMAT_VERSION || !KNOWN_TYPES.contains(&record_type) {",
         "if u16_at(&header, 4) != FORMAT_VERSION {",
     ),
-    ("pala", "        if body_len > 0 && digest != body_digest.as_slice() {", "if false {"),
+    (
+        "pala",
+        "        if bad_body {\n            report.bad_bodies.push(seq);",
+        "        if false {\n            report.bad_bodies.push(seq);",
+    ),
     ("pala", "            && self.gaps.is_empty()", ""),
     ("pala", "            && self.violations.is_empty()", ""),
     ("pala", "            && self.damaged_at.is_none()\n    }", "\n    }"),
@@ -333,8 +341,8 @@ FAULTS = [
     ("broker", "_ => ended && !self.kernel.is_protected(&channel.actor),", "_ => false,"),
     (
         "broker",
-        "            link.latch(operator, via);\n        }\n        self.enforce();",
-        "            link.latch(operator, via);\n        }",
+        "                self.unlatched = Some((operator.to_string(), via.to_string()));\n            }\n        }\n        self.enforce();",
+        "                self.unlatched = Some((operator.to_string(), via.to_string()));\n            }\n        }",
     ),
     (
         "broker",
@@ -349,8 +357,8 @@ FAULTS = [
     ("broker", "const IN_FLIGHT: usize = 16;", "const IN_FLIGHT: usize = 100_000;"),
     (
         "broker",
-        "        if let Some(channel) = self.channels.iter().find(|channel| !channel.open) {",
-        "        if let Some(channel) = self.channels.iter().find(|_| false) {",
+        "            .is_some_and(|link| self.followed || link.ended() || link.lost());",
+        "            .is_some_and(|link| link.ended() || link.lost());",
     ),
     # The watchdog as a process of its own.
     (
@@ -373,14 +381,14 @@ FAULTS = [
     ("broker", "            None if lost => {", "            None if false => {"),
     (
         "broker",
-        "        if self.followed {\n            // The watchdog serves one run",
-        "        if false {\n            // The watchdog serves one run",
+        "        if startable {\n            self.renew().map_err(Error::Script)?;\n        }",
+        "",
     ),
     ("watch", ".is_some_and(|since| since.elapsed() > self.silence);", ".is_some_and(|_| false);"),
     ("watch", '"beat" => self.say(&json!({"ev": "beat"})),', '"beat" => {}'),
     ("broker", "> wire::MAX_REQUEST {", "> usize::MAX {"),
     # What the pass over earlier fixes found.
-    ("pala", "                && !whole_under_another_length(&held, digest);", ";"),
+    ("pala", "                && !whole_under_another_length(&held[..arrived], digest);", ";"),
     ("pala", "            if only_zeros_left(reader)? {", "            if false {"),
     ("pala", "if !there.is_file() || there.len() != 0 {", "if false {"),
     ("policy", "!signal.is_empty() && rule.over == 0 && rule.window_ms == 0", "!signal.is_empty()"),
@@ -390,6 +398,48 @@ FAULTS = [
         '        if false {\n            return Err(Error::Script(\n                "the journal is in use',
     ),
     ("script", "if table.insert(key, item).is_some() {", "if false {"),
+    # An actor's exit, and processes for a new run.
+    (
+        "kernel",
+        "            (Some(ActorState::Stopped | ActorState::Killed), _) => return Ok(()),",
+        "            (Some(ActorState::Killed), _) => return Ok(()),",
+    ),
+    (
+        "kernel",
+        "                    self.run.exits.push((i, reason.to_string()));\n                    return Err(later);",
+        "                    return Err(later);",
+    ),
+    (
+        "kernel",
+        "        self.late_exits.append(&mut self.run.exits);\n",
+        "",
+    ),
+    ("broker", "        let _ = self.kernel.actor_exit(&channel.actor, why);", ""),
+    (
+        "broker",
+        "Ok((index, life, _)) if self.channels[index].life != life => {}",
+        "Ok((index, life, _)) if self.channels[index].life != life && false => {}",
+    ),
+    ("broker", 'Err(_) => Arrival::Closed("unreadable"),', 'Err(_) => Arrival::Closed("closed"),'),
+    ("kernel", "                self.run.gone.insert(i);\n", ""),
+    ("kernel", "                self.watchdog.forget(actor);\n", ""),
+    (
+        "kernel",
+        "            if self.system != SystemState::Ready {\n                self.system = SystemState::FullStop;",
+        "            if true {\n                self.system = SystemState::FullStop;",
+    ),
+    ("broker", '                self.gone(index, "exited");', ""),
+    ("broker", "        if self.closed {\n            return Err", "        if false {\n            return Err"),
+    (
+        "broker",
+        "        if self.unlatched.is_some() {\n            return Err",
+        "        if false {\n            return Err",
+    ),
+    (
+        "pala",
+        "            if loosely && real < FIXED_HEADER_LEN && only_zeros_left(reader)? {",
+        "            if false {",
+    ),
     (
         "script",
         "Some(large) if number.is_f64() && large.abs() > LARGEST => {",
