@@ -245,6 +245,8 @@ struct Dog {
     dir: PathBuf,
     handles: Vec<Handle>,
     latched: bool,
+    /// Processes a full stop left running. They run only as long as the kernel is there.
+    left: Vec<Handle>,
     /// Processes a stop could not signal yet: tried again until it can.
     owed: Vec<Handle>,
     out: SyncSender<Vec<u8>>,
@@ -264,21 +266,10 @@ impl Dog {
         }
     }
 
-    /// Stop everything. Happens once; after it the watchdog only refuses.
-    ///
-    /// `name` is asked for who stopped only after every process has been
-    /// signalled: the stop waits for nothing.
-    fn stop(&mut self, name: impl FnOnce() -> String, via: &str) {
-        if self.latched {
-            return;
-        }
-        self.latched = true; // first, so nothing is registered while the rest runs
-        let (mut killed, mut failed, mut left_running) = (Vec::new(), Vec::new(), Vec::new());
-        for handle in self.handles.drain(..) {
-            if handle.stays {
-                left_running.push(handle.actor);
-                continue;
-            }
+    /// End processes, and say which were signalled and which were not.
+    fn end_all(&mut self, handles: Vec<Handle>) -> (Vec<String>, Vec<String>) {
+        let (mut killed, mut failed) = (Vec::new(), Vec::new());
+        for handle in handles {
             match Self::end(&handle) {
                 Signalled::Yes => killed.push(handle.actor),
                 Signalled::No => failed.push(handle.actor),
@@ -288,6 +279,29 @@ impl Dog {
                 }
             }
         }
+        (killed, failed)
+    }
+
+    /// Stop everything. Happens once; after it the watchdog only refuses.
+    ///
+    /// `spare` says whether the processes that stay through a full stop are
+    /// left running: they are when the stop was asked for and the kernel is
+    /// there to hold them, and not when the kernel is the one that failed.
+    ///
+    /// `name` is asked for who stopped only after every process has been
+    /// signalled: the stop waits for nothing.
+    fn stop(&mut self, name: impl FnOnce() -> String, via: &str, spare: bool) {
+        if self.latched {
+            return;
+        }
+        self.latched = true; // first, so nothing is registered while the rest runs
+        let (stay, end): (Vec<Handle>, Vec<Handle>) = self
+            .handles
+            .drain(..)
+            .partition(|handle| spare && handle.stays);
+        let (killed, failed) = self.end_all(end);
+        let left_running: Vec<String> = stay.iter().map(|handle| handle.actor.clone()).collect();
+        self.left = stay;
         let operator = name();
         // The latch outlives this process.
         let latch_written = latch(&self.dir, &operator, via);
@@ -309,6 +323,34 @@ impl Dog {
         event["ev"] = json!("full_stop");
         event["report_written"] = json!(self.write_report(&report));
         self.say(&event);
+    }
+
+    /// The kernel is gone, broken or silent. Nothing may run without it:
+    /// everything is stopped, and after a full stop what that stop left
+    /// running is ended too, with a report of its own.
+    fn kernel_lost(&mut self, via: &str) {
+        if !self.latched {
+            return self.stop(|| WATCHDOG.to_string(), via, false);
+        }
+        if self.left.is_empty() {
+            return;
+        }
+        let left = std::mem::take(&mut self.left);
+        let (killed, failed) = self.end_all(left);
+        let wall_clock_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|since| i64::try_from(since.as_millis()).ok())
+            .unwrap_or(-1);
+        self.write_report(&json!({
+            "operator": WATCHDOG,
+            "via": via,
+            "after_full_stop": true,
+            "killed": killed,
+            "failed": failed,
+            "left_running": [],
+            "wall_clock_ms": wall_clock_ms,
+        }));
     }
 
     /// Try again to end what a stop could not signal.
@@ -376,6 +418,8 @@ impl Dog {
         let text = |key: &str| said[key].as_str().filter(|text| canon::is_text(text));
         match said["op"].as_str()? {
             "beat" => self.say(&json!({"ev": "beat"})),
+            // Answered in turn, so after anything that was said about a stop made before it.
+            "ask" => self.say(&json!({"ev": "state", "latched": self.latched})),
             "register" => {
                 let (actor, stays) = (text("actor")?, said["stays"].as_bool()?);
                 let pid = said["pid"]
@@ -393,7 +437,8 @@ impl Dog {
                 };
                 if self.latched {
                     // It came too late to be stopped with the others; it is stopped now.
-                    if !stays && Self::end(&handle) == Signalled::NotTried {
+                    // Nothing new is taken up after a stop, whatever it is.
+                    if Self::end(&handle) == Signalled::NotTried {
                         self.owed.push(handle);
                     }
                     self.say(&json!({"ev": "refused", "actor": actor}));
@@ -405,13 +450,14 @@ impl Dog {
             "gone" => {
                 let actor = text("actor")?;
                 self.handles.retain(|known| known.actor != actor);
+                self.left.retain(|known| known.actor != actor);
                 self.owed.retain(|known| known.actor != actor);
                 self.say(&json!({"ev": "gone", "actor": actor}));
             }
             "stop" => {
                 let (operator, via) = (text("operator")?, text("via")?);
                 let operator = operator.to_string();
-                self.stop(|| operator, via);
+                self.stop(|| operator, via, true);
             }
             "bye" => return Some(true),
             _ => return None,
@@ -440,6 +486,7 @@ pub fn serve(
         dir: config.dir.clone(),
         handles: Vec::new(),
         latched: false,
+        left: Vec::new(),
         owed: Vec::new(),
         out,
     };
@@ -475,35 +522,34 @@ pub fn serve(
                 heard = Instant::now();
                 match dog.heed(&said) {
                     Some(false) => {}
-                    Some(true) if dog.latched || dog.handles.is_empty() => break,
+                    Some(true) if dog.handles.is_empty() && dog.left.is_empty() => break,
                     // A goodbye that leaves processes behind is a kernel that is gone.
                     Some(true) => {
-                        dog.stop(|| WATCHDOG.to_string(), "kernel-gone");
+                        dog.kernel_lost("kernel-gone");
                         break;
                     }
                     None => {
-                        dog.stop(|| WATCHDOG.to_string(), "kernel-broken");
+                        dog.kernel_lost("kernel-broken");
                         break;
                     }
                 }
             }
             Ok(Said::Broken) => {
-                dog.stop(|| WATCHDOG.to_string(), "kernel-broken");
+                dog.kernel_lost("kernel-broken");
                 break;
             }
             Ok(Said::Gone) | Err(RecvTimeoutError::Disconnected) => {
-                dog.stop(|| WATCHDOG.to_string(), "kernel-gone");
+                dog.kernel_lost("kernel-gone");
                 break;
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if !dog.latched {
-            if present(&dog.dir.join(STOP_FILE)) {
-                let dir = dog.dir.clone();
-                dog.stop(move || Dog::named(&dir), "stop-file");
-            } else if heard.elapsed() > config.silence {
-                dog.stop(|| WATCHDOG.to_string(), "kernel-silent");
-            }
+        if !dog.latched && present(&dog.dir.join(STOP_FILE)) {
+            let dir = dog.dir.clone();
+            dog.stop(move || Dog::named(&dir), "stop-file", true);
+        }
+        if heard.elapsed() > config.silence {
+            dog.kernel_lost("kernel-silent");
         }
         dog.settle();
     }
@@ -536,6 +582,9 @@ pub struct Watch {
     /// broker must be stepped, or an operator call made, at least four times
     /// in it.
     pub silence: Duration,
+    /// The program every actor's program is started through (`pscript-launch`):
+    /// it holds the actor's program back until the watchdog has the process.
+    pub launcher: PathBuf,
 }
 
 /// A stop the watchdog made.
@@ -808,6 +857,19 @@ impl Link {
         if !self.lost() {
             self.order(&json!({"op": "stop", "operator": operator, "via": via}));
         }
+    }
+
+    /// Ask the watchdog whether it has stopped everything. Its answer comes
+    /// after its word of any stop it made before the question, so a `true`
+    /// here means that `stopped` has that stop to give. A watchdog that
+    /// does not answer is lost.
+    pub fn has_stopped(&mut self) -> bool {
+        if self.lost() || self.ended {
+            return false;
+        }
+        self.order(&json!({"op": "ask"}));
+        self.answer(|said| said["ev"] == "state")
+            .is_some_and(|said| said["latched"] == true)
     }
 
     /// If the `stop` file is there, wait for the watchdog to say that it has
