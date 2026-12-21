@@ -235,21 +235,36 @@ def _refuse_constant(name: str) -> float:
     raise ValueError(f"{name} is not a number a script can hold")
 
 
-def _whole(text: str) -> int:
+# Past this a number is refused, well before the edge where two readers of
+# decimal text could round to different sides of the largest float.
+_LARGEST = 1e300
+
+
+def _whole(text: str) -> int | float:
     if text == "-0":
         raise ValueError("-0 is not a number every reader agrees on")
-    if float(text) in (float("inf"), float("-inf")):
-        raise ValueError("a number out of range")
-    return int(text)
+    value = int(text)
+    # Whole numbers that fit in 64 bits are kept as they are. Larger ones are
+    # read as every reader can hold them: as fractions.
+    if -(2**63) <= value < 2**64:
+        return value
+    return _fraction(text)
 
 
 def _fraction(text: str) -> float:
     value = float(text)
-    if value in (float("inf"), float("-inf")):
+    if not -_LARGEST <= value <= _LARGEST:
         raise ValueError("a number out of range")
     if value == 0 and text.startswith("-"):
         raise ValueError("-0 is not a number every reader agrees on")
     return value
+
+
+def _table(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    table = dict(pairs)
+    if len(table) != len(pairs):
+        raise ValueError("a key given twice in one table")
+    return table
 
 
 def _depth_and_text(value: object, depth: int) -> None:
@@ -271,10 +286,17 @@ def load_scripts(text: str) -> list[dict[str, Any]]:
 
     Refused here, so that every reader refuses the same files: zero with a
     minus sign, numbers out of range, NaN and the infinities, text that is not
-    valid Unicode, and nesting deeper than `MAX_FILE_DEPTH`.
+    valid Unicode, a key given twice in one table, and nesting deeper than
+    `MAX_FILE_DEPTH`.
     """
     try:
-        scripts = json.loads(text, parse_int=_whole, parse_float=_fraction, parse_constant=_refuse_constant)
+        scripts = json.loads(
+            text,
+            parse_int=_whole,
+            parse_float=_fraction,
+            parse_constant=_refuse_constant,
+            object_pairs_hook=_table,
+        )
     except RecursionError as exc:
         raise ValueError("nested too deeply") from exc
     if not isinstance(scripts, list):
