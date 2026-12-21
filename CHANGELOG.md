@@ -50,3 +50,18 @@
   the pre-run check.
 - What an operator puts in place of a held message must be no larger than a
   message may be.
+- A process that ends without the kernel having ended it is an `actor_exit`
+  on the record, in both kernels, and its actor is held stopped: it is not
+  stopped again, switched to, or counted in a full stop. An exit the journal
+  could not take, or one after a full stop, is recorded when the journal is
+  back or the next run starts.
+- A new run starts a process for every actor that has none, and with a
+  watchdog a new watchdog, which will not serve while the `stop` file is
+  there. A closed broker starts nothing more.
+- A kernel that has been reset after a full stop stays ready when a call
+  reaches it before the next start.
+- The journal reads a last record that arrived only in part, with zeros for
+  the rest, as a torn tail.
+- A stop whose latch could not be written holds the broker until it is; a
+  process whose group could not be signalled is tried again and stays the
+  watchdog's until then.
