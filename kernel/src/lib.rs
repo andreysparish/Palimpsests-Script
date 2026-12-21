@@ -16,6 +16,7 @@ pub mod pala;
 pub mod policy;
 #[cfg(feature = "harness")]
 pub mod script;
+pub mod watch;
 pub mod watchdog;
 pub mod wire;
 
