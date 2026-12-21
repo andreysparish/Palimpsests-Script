@@ -45,6 +45,7 @@ fn watch(dir: &Path, silence_ms: u64) -> Watch {
         program: WATCHDOG.into(),
         dir: dir.to_path_buf(),
         silence: Duration::from_millis(silence_ms),
+        launcher: env!("CARGO_BIN_EXE_pscript-launch").into(),
     }
 }
 
@@ -61,6 +62,7 @@ fn asleep(dir: &Path, actor: &str) -> Spawn {
         program: STUB.into(),
         args: sleeper(dir, actor).into_iter().map(Into::into).collect(),
         env: Vec::new(),
+        dir: None,
     }
 }
 
@@ -205,7 +207,9 @@ fn a_kernel_that_goes_silent_is_stopped_without_it() {
     let told = report(&dir, 1);
     assert_eq!(told["operator"], "(watchdog)");
     assert_eq!(told["via"], "kernel-silent");
-    assert_eq!(told["killed"], json!(["planner", "worker"]));
+    // Without a kernel nothing is left running, not the fallback either.
+    assert_eq!(told["killed"], json!(["planner", "worker", "safe"]));
+    assert_eq!(told["left_running"], json!([]));
     assert_eq!(
         fs::read_to_string(dir.join(STOP_FILE)).unwrap(),
         "(watchdog)\nkernel-silent\n"
@@ -578,12 +582,15 @@ fn when_the_kernel_is_gone_the_watchdog_stops_what_it_left() {
     // The kernel's end of the pipe closes, as when its process dies.
     assert_eq!(dog.ended(), 1);
     assert!(is_ended(&mut doomed));
-    assert!(is_running(&mut kept), "a fallback actor is left running");
+    assert!(
+        is_ended(&mut kept),
+        "with no kernel a fallback actor is not left running"
+    );
     let told = report(&dir, 1);
     assert_eq!(told["via"], "kernel-gone");
     assert_eq!(
         (&told["killed"], &told["left_running"]),
-        (&json!(["doomed"]), &json!(["kept"]))
+        (&json!(["doomed", "kept"]), &json!([]))
     );
     assert!(dir.join(STOP_FILE).exists());
 }
@@ -699,15 +706,16 @@ fn after_a_stop_the_watchdog_takes_nothing_and_ends_what_it_is_given() {
         json!({"ev": "refused", "actor": "late"})
     );
     assert!(is_ended(&mut late));
+    // Nothing is taken up after a stop, whatever it is.
     dog.tell(json!({"op": "register", "actor": "kept", "pid": kept.id(), "stays": true}));
     assert_eq!(dog.hear().unwrap()["ev"], "refused");
+    assert!(is_ended(&mut kept));
     // A second stop is not a second report, and forgetting is still confirmed.
     dog.tell(json!({"op": "stop", "operator": "other", "via": "again"}));
     dog.tell(json!({"op": "gone", "actor": "late"}));
     assert_eq!(dog.hear().unwrap(), json!({"ev": "gone", "actor": "late"}));
     dog.tell(json!({"op": "bye"}));
     assert_eq!(dog.ended(), 1);
-    assert!(is_running(&mut kept));
     assert!(!dir.join("full-stop-2.json").exists());
 }
 
