@@ -805,6 +805,22 @@ impl Link {
         }
     }
 
+    /// If the `stop` file is there, wait for the watchdog to say that it has
+    /// stopped everything: it is about to. One that does not say so is lost.
+    pub fn settle_stop(&mut self) {
+        if !present(&self.dir.join(STOP_FILE)) {
+            return;
+        }
+        let started = Instant::now();
+        while self.note().stopped.is_none() && !self.lost() {
+            if started.elapsed() > ANSWER_WAIT {
+                self.fail();
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Whether the watchdog was seen out with a goodbye.
     pub fn ended(&self) -> bool {
         self.ended
