@@ -512,6 +512,25 @@ impl<J: Journal> Kernel<J> {
         Ok(())
     }
 
+    /// Let the operator's side mend the journal where it is, while the kernel
+    /// is not writing to it: a journal that holds its file cannot be replaced
+    /// by one opened on the same file. Nothing else changes; the outage ends
+    /// with `recover_journal`, a full stop with `reset_full_stop`.
+    pub fn repair_journal(
+        &mut self,
+        operator: &str,
+        repair: impl FnOnce(&mut J) -> std::result::Result<(), String>,
+    ) -> Result<()> {
+        Self::operator(&[operator])?;
+        if self.system == SystemState::Running {
+            return Err(Error::Script(
+                "the journal is in use; it can be repaired only while the kernel is not serving"
+                    .into(),
+            ));
+        }
+        repair(&mut self.journal).map_err(Error::JournalUnavailable)
+    }
+
     // ---- guards ---------------------------------------------------------------
 
     fn serving(&mut self) -> Result<()> {
