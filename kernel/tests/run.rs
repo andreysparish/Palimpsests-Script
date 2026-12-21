@@ -1,8 +1,10 @@
 //! One run from beginning to end, through the program an operator starts.
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pscript_kernel::pala::verify_file;
@@ -240,19 +242,33 @@ fn the_stop_file_ends_a_run_and_holds_the_next_one_off() {
         asleep(&dir, "safe", "fallback", 2_500),
     ];
     let file = described(&dir, actors);
-    let run = Command::new(RUN)
+    let mut run = Command::new(RUN)
         .arg(&file)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let journal = dir.join("journal.pala");
+    // What the run shows is followed as it comes: its journal is locked
+    // while it runs, and where a lock keeps others out it cannot be read.
+    let shown = Arc::new(Mutex::new(String::new()));
+    let reader = {
+        let (shown, out) = (Arc::clone(&shown), run.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let mut shown = shown.lock().unwrap();
+                shown.push_str(&line);
+                shown.push('\n');
+            }
+        })
+    };
     wait_for("the run to begin", || {
-        verify_file(&journal).is_ok_and(|report| report.count >= 5)
+        shown.lock().unwrap().matches("\nactor_started {").count() == 3
     });
     let stopped = Instant::now();
     fs::write(dir.join("watch").join("stop"), "anna\n").unwrap();
-    let Output { status, stdout, .. } = run.wait_with_output().unwrap();
-    let said = String::from_utf8(stdout).unwrap();
+    let status = run.wait().unwrap();
+    reader.join().unwrap();
+    let said = shown.lock().unwrap().clone();
     assert_eq!(status.code(), Some(3), "{said}");
     assert!(said.contains("full_stop {"), "{said}");
     assert!(said.contains("\"operator\":\"anna\""), "{said}");
