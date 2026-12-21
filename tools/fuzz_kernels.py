@@ -119,8 +119,10 @@ def one_op(rng: random.Random) -> dict:
         return {"op": "signal", "actor": pick(["reflex", "worker", actor]), "signal": pick(SIGNALS)}
     if roll < 0.77:
         return {"op": "operator_stop", "operator": "op", "target": pick(NAMES), "level": pick(LEVELS)}
-    if roll < 0.83:
+    if roll < 0.81:
         return {"op": "operator_resume", "operator": "op", "target": pick(NAMES)}
+    if roll < 0.83:
+        return {"op": "actor_exit", "actor": pick(NAMES), "reason": pick(["closed", "unreadable"])}
     if roll < 0.88:
         return {
             "op": pick(["approve", "reject", "replace"]),
