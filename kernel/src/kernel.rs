@@ -137,6 +137,11 @@ struct Run {
     counters: BTreeMap<(usize, String), VecDeque<i64>>,
     down_moves: Vec<(usize, ActorState, ActorState)>,
     owed: Vec<Stop>,
+    /// Actors whose process ended while the journal could not say so, and why.
+    exits: Vec<(usize, String)>,
+    /// Actors whose process ended in this run: they are not there to be
+    /// stopped again, nor to be switched to.
+    gone: BTreeSet<usize>,
     /// Actors whose call was refused, and recorded, since they were last stopped.
     refused: BTreeSet<usize>,
 }
@@ -160,8 +165,20 @@ impl Run {
     }
 }
 
-fn safe_state(manifest: &ActorManifest) -> ActorState {
-    if manifest.on_stop == OnStop::Switch && manifest.fallback.is_some() {
+/// Whether an actor has a fallback, and that fallback's process has not ended.
+fn fallback_there(
+    manifest: &ActorManifest,
+    index: &BTreeMap<String, usize>,
+    gone: &BTreeSet<usize>,
+) -> bool {
+    manifest
+        .fallback
+        .as_ref()
+        .is_some_and(|fallback| index.get(fallback).is_none_or(|i| !gone.contains(i)))
+}
+
+fn safe_state(manifest: &ActorManifest, fallback_there: bool) -> ActorState {
+    if manifest.on_stop == OnStop::Switch && fallback_there {
         ActorState::Switched
     } else if manifest.on_stop == OnStop::Hold {
         ActorState::Holding
@@ -182,6 +199,7 @@ struct Stoppable<'a> {
     index: &'a BTreeMap<String, usize>,
     actors: &'a [ActorManifest],
     states: &'a mut [Option<ActorState>],
+    gone: &'a BTreeSet<usize>,
 }
 
 impl StopTarget for Stoppable<'_> {
@@ -195,7 +213,8 @@ impl StopTarget for Stoppable<'_> {
             // Only a running actor moves. One that is already stopped more
             // firmly, or killed, stays exactly as it is.
             Some(ActorState::Running) => {
-                self.states[i] = Some(safe_state(&self.actors[i]));
+                let there = fallback_there(&self.actors[i], self.index, self.gone);
+                self.states[i] = Some(safe_state(&self.actors[i], there));
                 true
             }
             Some(_) => true,
@@ -226,6 +245,7 @@ pub struct Kernel<J: Journal> {
     /// were never recorded. They are written when the next run starts.
     late_moves: Vec<(usize, ActorState, ActorState)>,
     late_stops: Vec<Stop>,
+    late_exits: Vec<(usize, String)>,
 }
 
 impl<J: Journal> Kernel<J> {
@@ -265,6 +285,7 @@ impl<J: Journal> Kernel<J> {
             run,
             late_moves: Vec::new(),
             late_stops: Vec::new(),
+            late_exits: Vec::new(),
         })
     }
 
@@ -343,6 +364,7 @@ impl<J: Journal> Kernel<J> {
         self.states = vec![None; self.actors.len()];
         self.late_moves.append(&mut self.run.down_moves);
         self.late_stops.append(&mut self.run.owed);
+        self.late_exits.append(&mut self.run.exits);
         self.run = Run::new(&self.actors);
         if let Err(error) = self.record_start() {
             self.system = SystemState::Ready; // nothing started; the start can be tried again
@@ -373,6 +395,11 @@ impl<J: Journal> Kernel<J> {
             });
             self.record(j::STOP_EFFECT, moved)?;
             self.late_moves.remove(0);
+        }
+        while let Some((i, reason)) = self.late_exits.first() {
+            let gone = json!({"actor": self.actors[*i].id, "reason": reason});
+            self.record(j::ACTOR_EXIT, gone)?;
+            self.late_exits.remove(0);
         }
         while let Some(stop) = self.late_stops.first() {
             let refused = json!({
@@ -431,7 +458,8 @@ impl<J: Journal> Kernel<J> {
         self.system = SystemState::JournalDown;
         for (i, manifest) in self.actors.iter().enumerate() {
             if self.states[i] == Some(ActorState::Running) && !manifest.cls.protected() {
-                let safe = safe_state(manifest);
+                let there = fallback_there(manifest, &self.index, &self.run.gone);
+                let safe = safe_state(manifest, there);
                 self.states[i] = Some(safe);
                 self.run.down_moves.push((i, ActorState::Running, safe));
             }
@@ -474,6 +502,14 @@ impl<J: Journal> Kernel<J> {
                 .append(ts, j::STOP_EFFECT, fields(moved))
                 .map_err(still_down)?;
             self.run.down_moves.remove(0);
+        }
+        while let Some((i, reason)) = self.run.exits.first() {
+            let gone = json!({"actor": self.actors[*i].id, "reason": reason});
+            let ts = self.now();
+            self.journal
+                .append(ts, j::ACTOR_EXIT, fields(gone))
+                .map_err(still_down)?;
+            self.run.exits.remove(0);
         }
         let ts = self.now();
         self.journal
@@ -536,8 +572,11 @@ impl<J: Journal> Kernel<J> {
     fn serving(&mut self) -> Result<()> {
         if self.watchdog.latched() || self.watchdog.generation != self.generation {
             // A full stop happened, perhaps through the watchdog alone. Even if
-            // its latch has been released since, this run is over.
-            self.system = SystemState::FullStop;
+            // its latch has been released since, this run is over. A kernel
+            // that has been reset stays ready for its next start.
+            if self.system != SystemState::Ready {
+                self.system = SystemState::FullStop;
+            }
             return Err(Error::StopLatched(
                 "a full stop ended this run; reset and start again".into(),
             ));
@@ -1282,15 +1321,16 @@ impl<J: Journal> Kernel<J> {
     /// Stop an actor if that stops it more firmly than it already is. Returns whether it did.
     fn apply_stop(&mut self, stop: &Stop) -> Result<bool> {
         let manifest = &self.actors[stop.actor];
-        if manifest.cls.protected() {
+        if manifest.cls.protected() || self.run.gone.contains(&stop.actor) {
             return Ok(false);
         }
+        let there = fallback_there(manifest, &self.index, &self.run.gone);
         let before = self.state(stop.actor);
         let after = match stop.level {
             StopLevel::Pause => ActorState::Paused,
             StopLevel::Stop => ActorState::Stopped,
             // Nothing to switch to; freezing is the safe reading.
-            StopLevel::Switch if manifest.fallback.is_none() => ActorState::Paused,
+            StopLevel::Switch if !there => ActorState::Paused,
             StopLevel::Switch => ActorState::Switched,
             StopLevel::Emergency => ActorState::Killed,
         };
@@ -1316,6 +1356,49 @@ impl<J: Journal> Kernel<J> {
         Ok(true)
     }
 
+    /// The process of an actor ended, and the kernel had not ended it.
+    ///
+    /// This is told to the kernel by whoever holds the processes; no actor can
+    /// say it. The actor is stopped from here on, whatever it was and whatever
+    /// its class: it is not there, to be stopped again or to be switched to.
+    /// If the journal cannot be written, or a full stop has ended the run,
+    /// the actor is stopped all the same, and the exit is recorded when the
+    /// journal is back, or when the next run starts.
+    pub fn actor_exit(&mut self, actor: &str, reason: &str) -> Result<()> {
+        Self::operator(&[actor, reason])?;
+        let later = match self.serving() {
+            Ok(()) => None,
+            Err(error @ (Error::JournalUnavailable(_) | Error::StopLatched(_))) => Some(error),
+            Err(other) => return Err(other),
+        };
+        let Some(&i) = self.index.get(actor) else {
+            return Err(Error::Script(format!("no actor named {actor:?}")));
+        };
+        match (self.states[i], later) {
+            // No run has begun: there is nothing the exit is an exit from.
+            (None, Some(later)) => return Err(later),
+            (None, None) => return Err(Error::Script("the kernel has not been started".into())),
+            // The kernel ended it, and said so then.
+            (Some(ActorState::Stopped | ActorState::Killed), _) => return Ok(()),
+            (Some(_), later) => {
+                self.states[i] = Some(ActorState::Stopped);
+                self.run.queues[i].clear();
+                self.run.gone.insert(i);
+                self.watchdog.forget(actor);
+                if let Some(later) = later {
+                    self.run.exits.push((i, reason.to_string()));
+                    return Err(later);
+                }
+            }
+        }
+        let gone = json!({"actor": actor, "reason": reason});
+        if let Err(error) = self.record(j::ACTOR_EXIT, gone) {
+            self.run.exits.push((i, reason.to_string()));
+            return Err(error);
+        }
+        Ok(())
+    }
+
     // ---- the full manual stop -----------------------------------------------------
 
     /// The two phases of the stop, with no record and no change to what the
@@ -1326,6 +1409,7 @@ impl<J: Journal> Kernel<J> {
             index: &self.index,
             actors: &self.actors,
             states: &mut self.states,
+            gone: &self.run.gone,
         };
         self.watchdog
             .full_stop(operator, via, &|| clock().max(0), &mut target);
