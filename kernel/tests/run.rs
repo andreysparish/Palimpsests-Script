@@ -218,6 +218,7 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
 }
 
 /// The watchdog's nth report, once it is there and whole.
+#[cfg(unix)]
 fn report_of(dir: &Path, n: u32) -> Value {
     let file = dir.join("watch").join(format!("full-stop-{n}.json"));
     let read = || serde_json::from_slice::<Value>(&fs::read(&file).ok()?).ok();
