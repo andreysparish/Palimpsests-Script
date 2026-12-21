@@ -1,4 +1,4 @@
-"""Command line: check a policy, or run the built-in demo."""
+"""Command line: check a policy, pack a run for the Rust kernel, or run the built-in demo."""
 
 from __future__ import annotations
 
@@ -27,6 +27,98 @@ def _check(args: argparse.Namespace) -> int:
         print(f"{len(findings)} finding(s); this policy may not run")
         return 1
     print(f"ok: policy {policy.digest()[:16]} with {len(manifests)} actor(s)")
+    return 0
+
+
+# The silence a watchdog may be given, as `pscript-run` has it.
+SILENCE_MS = (100, 600_000)
+
+
+def _pack(args: argparse.Namespace) -> int:
+    """Turn a run written as TOML files into the one JSON table `pscript-run` takes.
+
+    The policy and manifests are read and checked here first, and so is the
+    shape of everything else, so a run that would be refused for what it
+    says is refused before anything is written.
+
+    Paths in a run are taken from where its file is, and `pscript-run` takes
+    them from where the JSON is: the JSON belongs beside the run's file, and
+    is written nowhere else.
+    """
+    import tomllib
+    from pathlib import Path
+
+    def read(path: Path) -> dict:
+        try:
+            return tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise ScriptError(f"{path}: {exc}") from exc
+
+    def texts(value: object) -> bool:
+        return isinstance(value, list) and all(isinstance(item, str) and "\0" not in item for item in value)
+
+    def names(value: object) -> bool:
+        return isinstance(value, dict) and all(
+            name and "=" not in name and "\0" not in name and isinstance(text, str) and "\0" not in text
+            for name, text in value.items()
+        )
+
+    source = Path(args.run_file)
+    base = source.parent
+    if args.output and Path(args.output).resolve().parent != base.resolve():
+        raise ScriptError(f"{args.output}: the JSON is written beside {source}: its paths are taken from there")
+    run = read(source)
+    unknown = set(run) - {"policy", "journal", "watchdog", "actor"}
+    if unknown:
+        raise ScriptError(f"{source}: keys that are not known: {sorted(unknown)}")
+    for key in ("policy", "journal", "watchdog", "actor"):
+        if key not in run:
+            raise ScriptError(f"{source}: needs {key!r}")
+    if not isinstance(run["policy"], str) or not isinstance(run["actor"], list):
+        raise ScriptError(f"{source}: 'policy' is a path, and each actor is an [[actor]] table")
+    if not isinstance(run["journal"], str) or not run["journal"]:
+        raise ScriptError(f"{source}: 'journal' is a path")
+    watchdog = run["watchdog"]
+    if not isinstance(watchdog, dict) or set(watchdog) - {"dir", "silence_ms", "program"}:
+        raise ScriptError(f"{source}: [watchdog] has 'dir' and 'silence_ms', and may have 'program'")
+    if not all(isinstance(watchdog.get(key, "-"), str) and watchdog.get(key, "-") for key in ("dir", "program")):
+        raise ScriptError(f"{source}: [watchdog] 'dir' and 'program' are paths")
+    silence = watchdog.get("silence_ms")
+    if "dir" not in watchdog or type(silence) is not int or not SILENCE_MS[0] <= silence <= SILENCE_MS[1]:
+        raise ScriptError(
+            f"{source}: [watchdog] needs 'dir', and 'silence_ms' as a whole number "
+            f"from {SILENCE_MS[0]} to {SILENCE_MS[1]}"
+        )
+    raw_policy = read(base / run["policy"])
+    actors = []
+    for actor in run["actor"]:
+        if not isinstance(actor, dict) or set(actor) - {"manifest", "program", "args", "env"}:
+            raise ScriptError(f"{source}: an actor has 'manifest', 'program', and may have 'args' and 'env'")
+        if not isinstance(actor.get("manifest"), str) or not isinstance(actor.get("program"), str):
+            raise ScriptError(f"{source}: an actor needs 'manifest' and 'program', as text")
+        if not actor["program"] or not texts(actor.get("args", [])) or not names(actor.get("env", {})):
+            raise ScriptError(f"{source}: an actor's 'args' is a list of texts, and its 'env' a table of texts")
+        packed = {key: actor[key] for key in ("program", "args", "env") if key in actor}
+        actors.append({"manifest": read(base / actor["manifest"]), **packed})
+    manifests = [parse_manifest(actor["manifest"]) for actor in actors]
+    twice = sorted({one.id for n, one in enumerate(manifests) if any(one.id == other.id for other in manifests[:n])})
+    if twice:
+        raise ScriptError(f"{source}: there twice: {twice}")
+    findings = check(parse_policy(raw_policy), manifests)
+    for finding in findings:
+        print(f"{finding.code}: {finding.text}", file=sys.stderr)
+    if findings:
+        print(f"{len(findings)} finding(s); this policy may not run", file=sys.stderr)
+        return 1
+    packed_run = {"policy": raw_policy, "actors": actors, "journal": run["journal"], "watchdog": run["watchdog"]}
+    try:
+        text = json.dumps(packed_run, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    except (TypeError, ValueError) as exc:
+        raise ScriptError(f"{source}: holds something that cannot be written as JSON: {exc}") from exc
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
     return 0
 
 
@@ -89,6 +181,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     check_cmd.add_argument("policy")
     check_cmd.add_argument("actors", nargs="+")
     check_cmd.set_defaults(run=_check)
+
+    pack_cmd = commands.add_parser("pack", help="turn a run written as TOML into the JSON that pscript-run takes")
+    pack_cmd.add_argument("run_file", help="the run, as TOML")
+    pack_cmd.add_argument("-o", "--output", help="where to write the JSON (default: standard output)")
+    pack_cmd.set_defaults(run=_pack)
 
     demo_cmd = commands.add_parser("demo", help="run three stub actors and print the journal")
     demo_cmd.add_argument("--json", action="store_true", help="print events as JSON lines")
