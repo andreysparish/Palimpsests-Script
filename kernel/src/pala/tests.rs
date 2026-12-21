@@ -496,7 +496,10 @@ fn written(test: &str) -> (PalaJournal, PathBuf, Vec<u8>, usize) {
     journal.append(5, "message", fields.clone()).unwrap();
     let last = usize::try_from(std::fs::metadata(&path).unwrap().len()).unwrap();
     journal.append(6, "delivered", fields).unwrap();
-    let bytes = std::fs::read(&path).unwrap();
+    // Through the journal's own handle: where a lock keeps everyone else out, it is the only way in.
+    let mut bytes = Vec::new();
+    journal.file.seek(SeekFrom::Start(0)).unwrap();
+    journal.file.read_to_end(&mut bytes).unwrap();
     (journal, path, bytes, last)
 }
 
@@ -520,7 +523,8 @@ fn twice_changed(good: &[u8], last: usize) -> impl Iterator<Item = (usize, Vec<u
 
 #[test]
 fn a_written_header_has_the_length_the_torn_tail_rule_counts_on() {
-    let (_journal, path, bytes, last) = written("header-len");
+    let (journal, path, bytes, last) = written("header-len");
+    drop(journal);
     std::fs::remove_file(path).unwrap();
     let header_len = u16::from_le_bytes([bytes[last + 6], bytes[last + 7]]);
     assert_eq!(usize::from(header_len), WRITTEN_HEADER_LEN);
@@ -528,7 +532,8 @@ fn a_written_header_has_the_length_the_torn_tail_rule_counts_on() {
 
 #[test]
 fn a_whole_last_record_changed_in_a_length_and_in_its_header_is_never_a_torn_tail() {
-    let (_journal, path, good, last) = written("twice");
+    let (journal, path, good, last) = written("twice");
+    drop(journal);
     std::fs::remove_file(path).unwrap();
     let (mut in_body, mut all) = (0, 0);
     for (other, bytes) in twice_changed(&good, last) {
@@ -550,10 +555,14 @@ fn a_journal_never_takes_what_it_wrote_whole_for_a_torn_tail() {
         .map(|(_, bytes)| bytes)
         .find(|bytes| verify_chain(bytes).0.torn_at.is_some())
         .expect("a change that reads as a torn tail");
-    std::fs::write(&path, &changed).unwrap();
+    journal.file.seek(SeekFrom::Start(0)).unwrap();
+    journal.file.write_all(&changed).unwrap();
     let error = journal.reopen([2; 16]).unwrap_err();
     assert!(error.contains("damaged"), "{error}");
-    assert_eq!(std::fs::read(&path).unwrap(), changed, "nothing was cut");
+    let mut after = Vec::new();
+    journal.file.seek(SeekFrom::Start(0)).unwrap();
+    journal.file.read_to_end(&mut after).unwrap();
+    assert_eq!(after, changed, "nothing was cut");
     drop(journal);
     std::fs::remove_file(&path).unwrap();
 }
