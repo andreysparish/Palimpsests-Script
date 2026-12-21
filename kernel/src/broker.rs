@@ -36,7 +36,9 @@
 //! for it), and its error output goes nowhere.
 //!
 //! A broker made with `watched` runs with a watchdog process (see `watch`):
-//! every actor's process is given to it before the actor can do anything,
+//! every actor's program is started through `pscript-launch`, which holds
+//! it back until the watchdog has its process, so that no actor's program
+//! ever runs that the watchdog cannot stop; it is
 //! and a stop the watchdog makes on its own becomes the kernel's full stop
 //! at the broker's next step. Such a broker must be stepped, or an operator
 //! call made, several times within the agreed silence: a kernel that says
@@ -86,12 +88,45 @@ pub struct Spawn {
     pub args: Vec<OsString>,
     /// The whole environment of the process: it gets nothing else.
     pub env: Vec<(OsString, OsString)>,
+    /// The directory the process starts in; the broker's own if `None`.
+    pub dir: Option<PathBuf>,
 }
+
+/// How an actor's process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// By itself, with this exit code.
+    Exit(i32),
+    /// By a signal that was not the kernel's.
+    Signal(i32),
+    /// It was running when the kernel ended it.
+    Ended,
+}
+
+impl How {
+    /// Whether the process failed: it ended by itself, and not with 0.
+    pub fn failed(self) -> bool {
+        !matches!(self, How::Exit(0) | How::Ended)
+    }
+}
+
+impl std::fmt::Display for How {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            How::Exit(code) => write!(f, "exit {code}"),
+            How::Signal(signal) => write!(f, "signal {signal}"),
+            How::Ended => write!(f, "ended by the kernel"),
+        }
+    }
+}
+
+/// The byte that lets a held-back actor's program begin.
+pub const GO: u8 = b'G';
 
 enum Arrival {
     Request(Vec<u8>),
-    /// The actor's channel is over, and why: its side closed, it sent what
-    /// is not a frame, or it would not take an answer.
+    /// The actor's channel is over, and why: its side closed, or it sent
+    /// what is not a frame.
     Closed(&'static str),
     /// The watchdog has something to tell; it is not from any actor.
     Watchdog,
@@ -104,8 +139,12 @@ struct Channel {
     open: bool,
     /// Ended, but its process group could not be signalled yet.
     unsignalled: bool,
+    /// It ended by itself and what it left behind has been signalled.
+    orphans_ended: bool,
     /// Which process of this actor it is: what arrives from an earlier one is not its.
     life: u64,
+    /// How the process ended, once it has been collected.
+    how: Option<How>,
 }
 
 impl Channel {
@@ -121,6 +160,12 @@ impl Channel {
         }
         self.open = false;
         self.answers = None; // the writing thread ends, and with it the actor's input
+                             // Where ending a process gives it an exit code like any other, it is
+                             // asked first whether it had ended by itself.
+        #[cfg(not(unix))]
+        if let Ok(Some(status)) = self.process.try_wait() {
+            self.how = Some(status.code().map_or(How::Ended, How::Exit));
+        }
         let first = end_tree(self.process.id());
         let _ = self.process.kill();
         // Once more, for anything it started in the moment it was being ended.
@@ -138,7 +183,10 @@ impl Channel {
         if let Some(link) = link {
             link.forget(&self.actor);
         }
-        let _ = self.process.wait();
+        let status = self.process.wait();
+        if self.how.is_none() {
+            self.how = Some(status.map_or(How::Ended, how));
+        }
     }
 
     /// Try again to signal the group of a process that was ended. `last`
@@ -168,8 +216,35 @@ impl Channel {
     }
 }
 
-fn command(spawn: &Spawn) -> Command {
-    let mut command = Command::new(&spawn.program);
+/// How a collected process ended. A process the kernel ended was killed;
+/// one that had ended by itself keeps its own exit code through that.
+#[cfg(unix)]
+fn how(status: std::process::ExitStatus) -> How {
+    use std::os::unix::process::ExitStatusExt;
+    match (status.code(), status.signal()) {
+        (Some(code), _) => How::Exit(code),
+        (None, Some(signal)) if signal != 9 => How::Signal(signal),
+        _ => How::Ended,
+    }
+}
+
+#[cfg(not(unix))]
+fn how(_: std::process::ExitStatus) -> How {
+    How::Ended // it had not ended when it was asked, just before it was ended
+}
+
+fn command(spawn: &Spawn, launcher: Option<&PathBuf>) -> Command {
+    let mut command = match launcher {
+        Some(launcher) => {
+            let mut command = Command::new(launcher);
+            command.arg(&spawn.program);
+            command
+        }
+        None => Command::new(&spawn.program),
+    };
+    if let Some(dir) = &spawn.dir {
+        command.current_dir(dir);
+    }
     command.args(&spawn.args).env_clear();
     // Without this a process cannot be started at all on Windows.
     #[cfg(windows)]
@@ -212,6 +287,9 @@ pub struct Broker<J: Journal> {
     followed: bool,
     /// A stop whose latch could not be written: by whom and how it was made.
     unlatched: Option<(String, String)>,
+    /// The latch for the stop that ended this run has been written, or tried:
+    /// it is not written again after the operator has removed it.
+    latch_tried: bool,
     /// When the processes were last looked at for having ended.
     looked: Instant,
     /// `close` was called: this broker starts nothing more.
@@ -256,6 +334,7 @@ impl<J: Journal> Broker<J> {
             link: None,
             followed: false,
             unlatched: None,
+            latch_tried: false,
             looked: Instant::now(),
             closed: false,
         };
@@ -285,7 +364,8 @@ impl<J: Journal> Broker<J> {
     fn launch(&mut self, index: usize) -> Result<Channel, String> {
         let spawn = &self.spawns[index];
         let actor = &spawn.actor;
-        let mut process = command(spawn)
+        let launcher = self.watch.as_ref().map(|watch| &watch.launcher);
+        let mut process = command(spawn, launcher)
             .spawn()
             .map_err(|error| format!("cannot start the process of {actor:?}: {error}"))?;
         let pipes = (process.stdin.take(), process.stdout.take());
@@ -297,9 +377,11 @@ impl<J: Journal> Broker<J> {
             answers: None,
             open: true,
             unsignalled: false,
+            orphans_ended: false,
             life,
+            how: None,
         };
-        let (Some(input), Some(output)) = pipes else {
+        let (Some(mut input), Some(output)) = pipes else {
             channel.close(self.link.as_mut());
             return Err(format!("the process of {actor:?} has no pipes"));
         };
@@ -311,6 +393,15 @@ impl<J: Journal> Broker<J> {
                 return Err(format!(
                     "cannot give the process of {actor:?} to the watchdog: {why}"
                 ));
+            }
+        }
+        if self.watch.is_some() {
+            // Only now may the actor's program begin: until this byte it is
+            // held back, and it never begins if the kernel is gone before.
+            use std::io::Write as _;
+            if input.write_all(&[GO]).and_then(|()| input.flush()).is_err() {
+                channel.close(self.link.as_mut());
+                return Err(format!("the process of {actor:?} would not be started"));
             }
         }
         // A request takes a place before it is passed on, and gives it
@@ -335,15 +426,15 @@ impl<J: Journal> Broker<J> {
             }
         });
         let (answers, waiting) = sync_channel::<Vec<u8>>(IN_FLIGHT);
-        let from_writer = self.sender.clone();
         thread::spawn(move || {
             let mut input = BufWriter::new(input);
+            let mut taken = true;
             while let Ok(answer) = waiting.recv() {
-                if wire::write_frame(&mut input, &answer, wire::MAX_ANSWER).is_err() {
-                    // The actor cannot be answered any more: its channel is over.
-                    let _ = from_writer.send((index, life, Arrival::Closed("unanswerable")));
-                    break;
-                }
+                // An actor that takes no answers any more is not answered,
+                // and that is all: what it has sent is still dealt with, in
+                // order, until its own side closes. So what an actor sent
+                // before it ended is never left out because it ended.
+                taken = taken && wire::write_frame(&mut input, &answer, wire::MAX_ANSWER).is_ok();
                 if places.recv().is_err() {
                     break;
                 }
@@ -357,42 +448,62 @@ impl<J: Journal> Broker<J> {
     /// serves: what a new run needs after a run that a full stop ended, or
     /// after processes ended on their own.
     fn renew(&mut self) -> Result<(), String> {
+        // What an ended process started must be ended before the actor gets a new one.
+        for channel in &mut self.channels {
+            channel.retry(self.link.as_mut(), false);
+            if channel.unsignalled {
+                return Err(format!(
+                    "what the process of {:?} started could not be ended yet; no new run until it is",
+                    channel.actor
+                ));
+            }
+        }
         let spent = self
             .link
             .as_mut()
             .is_some_and(|link| self.followed || link.ended() || link.lost());
         if spent {
-            if let Some(link) = self.link.as_mut() {
-                link.end();
-            }
             // Refused while the `stop` file is there: removing it is the operator's to do.
-            self.link = self.watchdog()?;
-            self.followed = false;
-            // The processes a full stop left running are given to the new watchdog.
-            for index in 0..self.channels.len() {
-                let channel = &self.channels[index];
-                if !channel.open {
-                    continue;
-                }
+            // Until there is a new watchdog the old one goes on holding what the stop left running.
+            let mut new = self.watchdog()?;
+            // The processes a full stop left running are given to the new
+            // watchdog before the old one lets go of them: they are never
+            // held by neither.
+            let mut refused = None;
+            for channel in self.channels.iter().filter(|channel| channel.open) {
                 let (pid, stays) = (
                     channel.process.id(),
                     self.kernel.is_protected(&channel.actor),
                 );
-                let given = self
-                    .link
+                let given = new
                     .as_mut()
                     .map_or(Ok(()), |link| link.register(&channel.actor, pid, stays));
-                given.map_err(|why| {
-                    format!(
+                if let Err(why) = given {
+                    refused = Some(format!(
                         "cannot give the process of {:?} to the watchdog: {why}",
-                        self.channels[index].actor
-                    )
-                })?;
+                        channel.actor
+                    ));
+                    break;
+                }
             }
+            if let Some(why) = refused {
+                if let Some(new) = new.as_mut() {
+                    new.end();
+                }
+                return Err(why);
+            }
+            if let Some(old) = self.link.as_mut() {
+                for channel in self.channels.iter().filter(|channel| channel.open) {
+                    old.forget(&channel.actor);
+                }
+                old.end();
+            }
+            self.link = new;
+            self.followed = false;
+            self.latch_tried = false;
         }
         for index in 0..self.channels.len() {
             if !self.channels[index].open {
-                self.channels[index].retry(self.link.as_mut(), true);
                 self.channels[index] = self.launch(index)?;
             }
         }
@@ -405,6 +516,14 @@ impl<J: Journal> Broker<J> {
     }
 
     /// Whether an actor's process is still there and its pipe open.
+    /// How the last process of an actor ended, if it has ended and been collected.
+    pub fn how(&self, actor: &str) -> Option<How> {
+        self.channels
+            .iter()
+            .find(|channel| channel.actor == actor)
+            .and_then(|channel| channel.how)
+    }
+
     pub fn is_open(&self, actor: &str) -> bool {
         self.channels
             .iter()
@@ -517,6 +636,7 @@ impl<J: Journal> Broker<J> {
         if let Some(link) = self.link.as_mut() {
             link.stop(operator, via);
             // The latch is not left to the watchdog's next moment: it is set here and now.
+            self.latch_tried = true;
             if !link.latch(operator, via) {
                 self.unlatched = Some((operator.to_string(), via.to_string()));
             }
@@ -559,8 +679,12 @@ impl<J: Journal> Broker<J> {
         self.looked = Instant::now();
         for index in 0..self.channels.len() {
             self.channels[index].retry(self.link.as_mut(), false);
-            if self.channels[index].open && self.channels[index].exited() {
-                self.gone(index, "exited");
+            // A process that has ended while something it started holds its
+            // pipes open: that is ended, so the pipes close. The actor's exit
+            // is told when they have, after everything it sent before it ended.
+            let channel = &mut self.channels[index];
+            if channel.open && !channel.orphans_ended && channel.exited() {
+                channel.orphans_ended = end_tree(channel.process.id()) != Signalled::NotTried;
             }
         }
     }
@@ -580,14 +704,16 @@ impl<J: Journal> Broker<J> {
             (!link.latch(operator, via)).then(|| (operator.to_string(), via.to_string()))
         };
         if self.followed {
-            if lost && self.unlatched.is_none() {
+            if lost && !self.latch_tried {
                 // If it was lost before it set the latch.
+                self.latch_tried = true;
                 self.unlatched = latch(link, "(kernel)", "watchdog-lost");
             }
             return false;
         }
         let (operator, via) = match stopped {
             Some(stopped) => {
+                self.latch_tried = true;
                 if !stopped.latched {
                     self.unlatched = latch(link, &stopped.operator, &stopped.via);
                 }
@@ -595,6 +721,7 @@ impl<J: Journal> Broker<J> {
             }
             None if lost => {
                 // The watchdog cannot have set the latch; the stop is held all the same.
+                self.latch_tried = true;
                 self.unlatched = latch(link, "(kernel)", "watchdog-lost");
                 ("(kernel)".to_string(), "watchdog-lost".to_string())
             }
@@ -622,13 +749,38 @@ impl<J: Journal> Broker<J> {
     /// A channel is over. If the kernel had not ended the process, it ended
     /// by itself: the kernel is told, and records it if it is serving.
     fn gone(&mut self, index: usize, why: &'static str) {
+        if !self.channels[index].open {
+            return;
+        }
+        // A process the watchdog ended did not end by itself. The watchdog
+        // signals before it tells, so it is asked: if it has made its stop,
+        // that stop comes first, and ends this process's channel as the
+        // kernel's own doing.
+        if !self.followed && self.link.as_mut().is_some_and(Link::has_stopped) {
+            self.pulse();
+        }
         let channel = &mut self.channels[index];
         if !channel.open {
             return;
         }
+        // Where a process's pipes close a moment before it is seen to have
+        // ended, that moment is given, so that its own exit code is the one kept.
+        #[cfg(not(unix))]
+        {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_millis(50)
+                && matches!(channel.process.try_wait(), Ok(None))
+            {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
         channel.close(self.link.as_mut());
+        let why = match channel.how {
+            Some(how) => format!("{why}: {how}"),
+            None => why.to_string(),
+        };
         // Not serving, the kernel has nothing to record this in; the processes are what matters then.
-        let _ = self.kernel.actor_exit(&channel.actor, why);
+        let _ = self.kernel.actor_exit(&channel.actor, &why);
     }
 
     fn close_ended(&mut self) {
