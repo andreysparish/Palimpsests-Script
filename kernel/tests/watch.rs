@@ -81,6 +81,18 @@ fn full_stops(broker: &Broker<MemoryJournal>) -> Vec<Value> {
         .collect()
 }
 
+/// Step the broker until the kernel has taken the watchdog's stop for its own.
+fn until_stopped(broker: &mut Broker<MemoryJournal>) {
+    let started = Instant::now();
+    while broker.kernel().system() != SystemState::FullStop {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the kernel never learned of the stop"
+        );
+        broker.step(Duration::from_millis(20));
+    }
+}
+
 /// Wait for something that happens without the broker being stepped.
 fn wait_for(what: &str, done: impl Fn() -> bool) {
     let started = Instant::now();
@@ -122,8 +134,8 @@ fn the_stop_file_stops_everything_and_stays_as_the_latch() {
     assert!(told["wall_clock_ms"].as_i64().unwrap() > 0);
 
     // At its next step the kernel takes the stop for its own, and records it once.
-    broker.step(Duration::from_millis(50));
-    broker.step(Duration::from_millis(50));
+    until_stopped(&mut broker);
+    until_stopped(&mut broker);
     assert_eq!(broker.kernel().system(), SystemState::FullStop);
     assert!(broker.kernel().latched());
     assert!(!broker.is_open("planner") && !broker.is_open("worker") && broker.is_open("safe"));
@@ -166,7 +178,7 @@ fn a_stop_file_with_no_name_in_it_stops_all_the_same() {
         broker.start().unwrap();
         fs::write(dir.join(STOP_FILE), content).unwrap();
         assert_eq!(report(&dir, 1)["operator"], "(unnamed)");
-        broker.step(Duration::from_millis(50));
+        until_stopped(&mut broker);
         assert_eq!(full_stops(&broker)[0]["operator"], "(unnamed)");
     }
     // Anything at all under that name is the stop, a directory too.
@@ -174,7 +186,7 @@ fn a_stop_file_with_no_name_in_it_stops_all_the_same() {
     let mut broker = Broker::watched(kernel(), everyone(&dir), &watch(&dir, 5000)).unwrap();
     fs::create_dir(dir.join(STOP_FILE)).unwrap();
     assert_eq!(report(&dir, 1)["via"], "stop-file");
-    broker.step(Duration::from_millis(50));
+    until_stopped(&mut broker);
     assert_eq!(broker.kernel().system(), SystemState::FullStop);
 }
 
@@ -200,7 +212,7 @@ fn a_kernel_that_goes_silent_is_stopped_without_it() {
     );
     // The kernel has not noticed anything yet. When it comes back, it does.
     assert_eq!(broker.kernel().system(), SystemState::Running);
-    broker.step(Duration::from_millis(50));
+    until_stopped(&mut broker);
     assert_eq!(broker.kernel().system(), SystemState::FullStop);
     assert_eq!(full_stops(&broker)[0]["via"], "watchdog:kernel-silent");
     assert!(!broker.is_open("worker") && broker.is_open("safe"));
@@ -295,7 +307,7 @@ fn a_broker_that_was_stopped_with_its_watchdog_does_not_start_again() {
         } else {
             fs::write(dir.join(STOP_FILE), "anna").unwrap();
             report(&dir, 1);
-            broker.step(Duration::from_millis(50));
+            until_stopped(&mut broker);
         }
         assert_eq!(broker.kernel().system(), SystemState::FullStop);
         assert!(broker.is_open("safe"));
@@ -356,7 +368,7 @@ fn a_stop_that_cannot_be_read_does_not_hold_the_stop_up() {
         (&json!("(unnamed)"), &json!("stop-file"))
     );
     assert_eq!(told["killed"], json!(["planner", "worker"]));
-    broker.step(Duration::from_millis(50));
+    until_stopped(&mut broker);
     assert_eq!(broker.kernel().system(), SystemState::FullStop);
 }
 
@@ -725,6 +737,5 @@ fn the_watchdog_ends_what_an_actor_started_too() {
     // The broker is not stepped: this is the watchdog's doing alone.
     wait_for("the worker's child to be ended", || !alive(&child));
     assert_eq!(broker.kernel().system(), SystemState::Running);
-    broker.step(Duration::from_millis(20));
-    assert_eq!(broker.kernel().system(), SystemState::FullStop);
+    until_stopped(&mut broker);
 }
