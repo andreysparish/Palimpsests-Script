@@ -50,6 +50,7 @@ kernel.
 
 Each item is on one line, so a change shows as changed lines.
 
-A file of scripts holds no `-0`, no number out of range, no NaN or infinity,
-no text that is not valid Unicode, and nests at most 100 levels deep. A reader
-refuses a file that does.
+A file of scripts holds no `-0`, no number past 1e300 either way, no NaN or
+infinity, no text that is not valid Unicode, no table that gives a key twice,
+and nests at most 100 levels deep. A reader refuses a file that does. A whole
+number too large for 64 bits is read as a fraction.
