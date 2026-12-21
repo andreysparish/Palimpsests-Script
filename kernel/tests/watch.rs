@@ -312,11 +312,78 @@ fn a_broker_that_was_stopped_with_its_watchdog_does_not_start_again() {
         assert_eq!(broker.kernel().system(), SystemState::FullStop);
         assert!(broker.is_open("safe"));
         broker.reset_full_stop("op", None).unwrap();
+        // The kernel is released; the latch outside it is not.
         let error = broker.start().unwrap_err().to_string();
-        assert!(error.contains("a new run needs a new broker"), "{error}");
+        assert!(
+            error.contains("a full stop is in effect: remove"),
+            "{error}"
+        );
         assert_eq!(broker.kernel().system(), SystemState::Ready);
         assert!(dir.join(STOP_FILE).exists());
     }
+}
+
+#[test]
+fn a_stop_that_could_not_be_latched_holds_the_broker_until_it_is() {
+    let dir = dir("unlatched");
+    let mut broker =
+        Broker::watched(kernel(), vec![asleep(&dir, "safe")], &watch(&dir, 5000)).unwrap();
+    broker.start().unwrap();
+    // Nothing can be written where the latch goes: a file stands in the directory's place.
+    fs::remove_dir_all(&dir).unwrap();
+    fs::write(&dir, "").unwrap();
+    broker.full_stop("op", "button");
+    broker.reset_full_stop("op", None).unwrap();
+    let error = broker.start().unwrap_err().to_string();
+    assert!(error.contains("could not be latched"), "{error}");
+    // Once it can be written, it is: the stop is then held like any other.
+    fs::remove_file(&dir).unwrap();
+    let error = broker.start().unwrap_err().to_string();
+    assert!(
+        error.contains("a full stop is in effect: remove"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join(STOP_FILE)).unwrap(),
+        "op\nbutton\n"
+    );
+    fs::remove_file(dir.join(STOP_FILE)).unwrap();
+    broker.start().unwrap();
+    assert_eq!(broker.kernel().system(), SystemState::Running);
+}
+
+#[test]
+fn with_the_latch_removed_a_new_run_begins_under_a_new_watchdog() {
+    let dir = dir("renew");
+    let mut broker = Broker::watched(kernel(), everyone(&dir), &watch(&dir, 5000)).unwrap();
+    broker.start().unwrap();
+    let first = broker.watchdog_pid().unwrap();
+    fs::write(dir.join(STOP_FILE), "anna").unwrap();
+    until_stopped(&mut broker);
+    assert!(!broker.is_open("worker") && broker.is_open("safe"));
+    broker.reset_full_stop("op", None).unwrap();
+    assert!(broker.start().is_err());
+    assert!(
+        !broker.is_open("worker"),
+        "nothing is started under the latch"
+    );
+    fs::remove_file(dir.join(STOP_FILE)).unwrap();
+    broker.start().unwrap();
+    assert_eq!(broker.kernel().system(), SystemState::Running);
+    assert!(broker.is_open("planner") && broker.is_open("worker") && broker.is_open("safe"));
+    assert_ne!(broker.watchdog_pid().unwrap(), first);
+    for _ in 0..10 {
+        broker.step(Duration::from_millis(20));
+    }
+    assert_eq!(broker.kernel().system(), SystemState::Running);
+    // The new watchdog holds every process, the one the stop left running too.
+    fs::write(dir.join(STOP_FILE), "boris").unwrap();
+    let told = report(&dir, 2);
+    assert_eq!(told["operator"], "boris");
+    assert_eq!(told["killed"], json!(["planner", "worker"]));
+    assert_eq!(told["left_running"], json!(["safe"]));
+    until_stopped(&mut broker);
+    assert_eq!(full_stops(&broker).len(), 2);
 }
 
 #[test]
@@ -351,6 +418,9 @@ fn a_watchdog_that_hangs_is_found_and_the_kernel_stops_everything_itself() {
     assert_eq!(full_stops(&broker)[0]["via"], "watchdog-lost");
     assert!(!broker.is_open("worker") && broker.is_open("safe"));
     assert!(dir.join(STOP_FILE).exists());
+    // It is not left there to wake up later and act on what it knew.
+    #[cfg(target_os = "linux")]
+    assert!(!Path::new(&format!("/proc/{pid}")).exists());
 }
 
 /// Something under the name `stop` that never answers a reader stops all the same.
@@ -530,8 +600,9 @@ fn the_report_says_what_could_not_be_signalled_and_whether_the_latch_was_set() {
     assert_eq!(dog.hear().unwrap()["ev"], "ready");
     dog.tell(json!({"op": "register", "actor": "ended", "pid": pid, "stays": false}));
     assert_eq!(dog.hear().unwrap()["ev"], "registered");
-    // And a directory in which the latch cannot be written: it is gone.
+    // And a directory in which the latch cannot be written: a file stands in its place.
     fs::remove_dir_all(&dir).unwrap();
+    fs::write(&dir, "").unwrap();
     dog.tell(json!({"op": "stop", "operator": "op", "via": "button"}));
     let said = dog.hear().unwrap();
     assert_eq!(said["ev"], "full_stop");
