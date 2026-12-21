@@ -32,3 +32,21 @@
   the call of whoever's pipe it came in on. Operator actions are not on the
   wire. Processes follow the kernel's stops.
 - A request that cannot be read as a call is a denial on the record.
+- The watchdog as a process of its own (`kernel/src/watch.rs`,
+  `pscript-watchdog`): a file named `stop` stops every actor's process
+  without the kernel and is the latch that outlives every process; a kernel
+  that is silent, gone or unreadable is stopped the same way; a kernel that
+  loses its watchdog stops everything itself and sets the latch.
+- A journal takes its own file up again after a failed write
+  (`PalaJournal::reopen`, `Kernel::repair_journal`); a failed write takes
+  back what it put in the file.
+- A whole last record with a damaged length is damage and is not cut; room
+  for a record whose bytes never arrived is a torn tail; an empty file left
+  by a crash can be begun as a journal.
+- A file of scripts with a key given twice, or a number past 1e300, is
+  refused by both readers; a whole number too large for 64 bits is read as a
+  fraction by both.
+- A stop rule on a signal that carries `over` or `window_ms` is a finding of
+  the pre-run check.
+- What an operator puts in place of a held message must be no larger than a
+  message may be.
