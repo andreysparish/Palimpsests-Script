@@ -11,9 +11,9 @@
 //!   kill whatever did not confirm.
 //! - It latches. Resetting it only permits a new start; it starts nothing.
 //!
-//! Here the watchdog is a value next to the kernel. In a deployment it is a
-//! separate small process holding the handles of the actor processes, so
-//! that a hung kernel cannot stand in its way.
+//! Here the watchdog is a value next to the kernel: what the kernel itself
+//! does on a full stop. The same stop made without the kernel, by a process
+//! of its own that a hung kernel cannot stand in the way of, is in `watch`.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
