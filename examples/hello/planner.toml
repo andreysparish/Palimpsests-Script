@@ -1,0 +1,14 @@
+[actor]
+id = "planner"
+class = "deliberative"
+role = "planner"
+
+[ports.in]
+reports = "report/1"
+
+[ports.out]
+tasks = "task/1"
+
+[about]
+can = "hands out one task and waits for the report"
+cannot = "does nothing else"
