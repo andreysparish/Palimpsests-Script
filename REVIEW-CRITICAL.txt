@@ -11,3 +11,5 @@ kernel/src/pala.rs
 kernel/src/canon.rs
 kernel/src/wire.rs
 kernel/src/broker.rs
+kernel/src/watch.rs
+kernel/src/bin/pscript-watchdog.rs
