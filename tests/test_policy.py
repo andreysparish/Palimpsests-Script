@@ -293,6 +293,10 @@ def test_a_policy_built_without_the_parser_is_held_to_the_same_limits():
             )
         ),
         dataclasses.replace(good, stops=(budget, dataclasses.replace(signal, signal=""))),
+        *(
+            dataclasses.replace(good, stops=(budget, dataclasses.replace(signal, **change)))
+            for change in ({"over": -1}, {"over": 1}, {"over": 2**70}, {"window_ms": 60000}, {"window_ms": 1.5})
+        ),
         dataclasses.replace(good, stops=(budget, dataclasses.replace(signal, signal=None))),
     ]
     for policy in spoiled:
