@@ -34,6 +34,11 @@ after the fact.
 - For the process boundary: confinement of an actor's process by the
   operating system; seeing that a process has ended, while its pipes are
   held open, on systems other than Linux.
+- For a run: what an operator can do while it goes on, beyond stopping
+  everything; where the id of each opening of the journal comes from; a
+  limit on how long a run may take.
+- For the journal: its head kept outside the file, so that a last record
+  changed in two places is told from one cut short.
 - For the watchdog process: putting the report of a stop made without the
   kernel on the journal of the next run; ending processes without having to
   start one, and ending what left an actor's process group (both come with
@@ -42,7 +47,7 @@ after the fact.
 - The total size of the labels on one message is not tied to the largest
   answer.
 - Loops through the board in the pre-run cycle check.
-- An independent pass over the fixes of reviews 0009 and 0010.
+- An independent pass over the fixes of reviews 0011 and 0012.
 
 ## Not started on purpose
 
