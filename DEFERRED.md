@@ -32,11 +32,16 @@ after the fact.
   only what the event bodies are called in a profile.
 - For the process boundary: confinement of an actor's process by the
   operating system; an actor's exit on the journal; restarting actors for a
-  new run; ending what a process started, on Windows.
-- The watchdog as its own process.
+  new run.
+- For the watchdog process: putting the report of a stop made without the
+  kernel on the journal of the next run; ending processes without having to
+  start one, and ending what left an actor's process group (both come with
+  confinement); a start-time check of process ids on systems other than
+  Linux; an independent pass over the fixes of review 0008.
+- The total size of the labels on one message is not tied to the largest
+  answer.
 - Loops through the board in the pre-run cycle check.
-- An independent pass over the fixes of reviews 0004, 0005 and 0006, with the
-  next change to the kernel, the journal or the boundary.
+- An independent pass over the fixes of review 0007.
 
 ## Not started on purpose
 
