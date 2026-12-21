@@ -13,3 +13,6 @@ kernel/src/wire.rs
 kernel/src/broker.rs
 kernel/src/watch.rs
 kernel/src/bin/pscript-watchdog.rs
+kernel/src/run.rs
+kernel/src/bin/pscript-run.rs
+kernel/src/bin/pscript-launch.rs
