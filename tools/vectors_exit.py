@@ -129,6 +129,22 @@ def exit_scripts(start: dict, task: dict, report: dict, policy: dict, changed: C
             ],
         },
         {
+            "name": "an exit after a start that failed is recorded at the next start",
+            "ops": [
+                START,
+                {"op": "full_stop", "operator": "op-1"},
+                {"op": "reset_full_stop", "operator": "op-1"},
+                {"op": "journal", "fail_kind": "policy_loaded"},
+                START,
+                gone("worker"),
+                {"op": "journal", "broken": False},
+                {"op": "full_stop", "operator": "op-1", "via": "button"},
+                {"op": "reset_full_stop", "operator": "op-1"},
+                START,
+                TASK,
+            ],
+        },
+        {
             "name": "late exits are recorded before late stops",
             "policy": changed(
                 stop=[
