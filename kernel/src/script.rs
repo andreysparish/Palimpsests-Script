@@ -363,6 +363,10 @@ pub fn run_script(script: &Value) -> Value {
 /// How deep a file of scripts may nest, counting the list of scripts as one.
 pub const MAX_FILE_DEPTH: usize = 100;
 
+/// Past this a number is refused, well before the edge where two readers of
+/// decimal text could round to different sides of the largest float.
+const LARGEST: f64 = 1e300;
+
 fn readable(value: &Value, depth: usize) -> Result<(), String> {
     if depth > MAX_FILE_DEPTH {
         return Err("nested too deeply".into());
@@ -372,6 +376,9 @@ fn readable(value: &Value, depth: usize) -> Result<(), String> {
             Some(zero) if number.is_f64() && zero == 0.0 && zero.is_sign_negative() => {
                 Err("-0 is not a number every reader agrees on".into())
             }
+            Some(large) if number.is_f64() && large.abs() > LARGEST => {
+                Err("a number out of range".into())
+            }
             _ => Ok(()),
         },
         Value::Array(items) => items.iter().try_for_each(|item| readable(item, depth + 1)),
@@ -380,13 +387,85 @@ fn readable(value: &Value, depth: usize) -> Result<(), String> {
     }
 }
 
+/// A value read from text, refusing a table that gives a key twice: readers
+/// differ on which of the two they keep.
+struct Strict(Value);
+
+impl<'de> serde::Deserialize<'de> for Strict {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Reading;
+
+        impl<'de> serde::de::Visitor<'de> for Reading {
+            type Value = Value;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON value")
+            }
+
+            fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+                Ok(Value::Bool(value))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+                Ok(value.into())
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+                Ok(value.into())
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Value, E> {
+                serde_json::Number::from_f64(value)
+                    .map(Value::Number)
+                    .ok_or_else(|| E::custom("a number out of range"))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+                Ok(Value::String(value.to_string()))
+            }
+
+            fn visit_unit<E>(self) -> Result<Value, E> {
+                Ok(Value::Null)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Value, A::Error> {
+                let mut items = Vec::new();
+                while let Some(Strict(item)) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(Value::Array(items))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Value, A::Error> {
+                let mut table = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    let Strict(item) = map.next_value()?;
+                    if table.insert(key, item).is_some() {
+                        return Err(serde::de::Error::custom("a key given twice in one table"));
+                    }
+                }
+                Ok(Value::Object(table))
+            }
+        }
+
+        from.deserialize_any(Reading).map(Strict)
+    }
+}
+
 /// Read a file of scripts: a JSON list. Says why for a file no kernel should run.
 ///
 /// Refused here, so that every reader refuses the same files: zero with a
 /// minus sign, numbers out of range, NaN and the infinities, text that is
-/// not valid Unicode, and nesting deeper than `MAX_FILE_DEPTH`.
+/// not valid Unicode, a key given twice in one table, and nesting deeper
+/// than `MAX_FILE_DEPTH`.
 pub fn load_scripts(text: &str) -> Result<Vec<Value>, String> {
-    let value: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let Strict(value) = serde_json::from_str(text).map_err(|error| error.to_string())?;
     readable(&value, 1)?;
     match value {
         Value::Array(scripts) => Ok(scripts),
