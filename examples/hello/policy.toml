@@ -1,0 +1,25 @@
+# The smallest policy with something in it: a planner hands a task to a
+# worker, and the worker reports back.
+version = 1
+
+[schema."task/1"]
+text = "str"
+
+[schema."report/1"]
+text = "str"
+
+[[allow.message]]
+from = "planner"
+to = "worker"
+schema = "task/1"
+
+[[allow.message]]
+from = "worker"
+to = "planner"
+schema = "report/1"
+
+# The two can message each other in a loop, so the loop is bounded.
+[[stop]]
+when = { budget = "messages", over = 50, window_ms = 60000 }
+target = "worker"
+level = "pause"
