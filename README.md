@@ -49,7 +49,8 @@ Both have the same parts:
 3. Whatever the policy does not allow is denied, and the denial is recorded.
    An actor that is not running has its first call recorded and its repeats
    not, so that a stopped actor cannot fill the journal.
-4. Only the kernel stops actors. An actor can ask; the kernel decides, and a
+4. Only the kernel stops actors (a process that ends by itself is recorded
+   as an exit, and its actor is held stopped for the rest of the run). An actor can ask; the kernel decides, and a
    refusal is recorded too. Stops only escalate: a weaker one never loosens a
    stronger one.
 5. A human can always stop everything. No policy can switch that off, and a
@@ -76,7 +77,11 @@ Both have the same parts:
 - So an actor can still make the `stop` file (which only stops), remove it
   where it can write to that directory, and leave behind what it started in
   a session of its own. Ending a process needs a process to be started.
-- An actor that exits is not yet put on the journal.
+- When an actor's process ends by itself the exit is recorded and the actor
+  is held stopped; nothing else follows from it. A fallback that is gone is
+  no longer switched to, but an actor already switched to it stays as it is.
+  Where the system does not show that a process has ended (anything but
+  Linux), an exit is seen only when the actor's pipes close.
 - The report of a stop the watchdog made while the kernel was down stays a
   file beside the `stop` file; the next run does not put it on the journal.
 - The journal file is a hash chain with nothing outside it: no anchor, no
