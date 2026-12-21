@@ -515,3 +515,24 @@ fn an_actors_process_gets_no_environment_but_what_it_is_given() {
     assert!(broker.run_until_ended(&["worker"], LIMIT));
     assert_eq!(answers(&worker_answers), [json!(null), json!("yes")]);
 }
+
+#[test]
+fn what_an_operator_puts_in_place_of_a_message_must_fit_where_a_message_fits() {
+    let mut broker = Broker::new(kernel(), vec![asleep("replace", "worker")]).unwrap();
+    broker.start().unwrap();
+    let body = |size: usize| {
+        json!({"text": "x".repeat(size)})
+            .as_object()
+            .unwrap()
+            .clone()
+    };
+    // Larger, it could be recorded as delivered and then be too large to deliver.
+    let error = broker.replace(0, "op", body(256 << 10)).unwrap_err();
+    assert!(
+        error.to_string().contains("larger than a message may be"),
+        "{error}"
+    );
+    // One that fits goes on to the kernel, which knows no such held message.
+    let error = broker.replace(0, "op", body(1000)).unwrap_err();
+    assert!(!error.to_string().contains("larger than"), "{error}");
+}
