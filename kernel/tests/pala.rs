@@ -153,7 +153,7 @@ fn one_journal_holds_the_file_at_a_time() {
     assert!(set_aside_torn_tail(&path).unwrap_err().contains("in use"));
     assert!(PalaJournal::create(&path, [2; 16])
         .unwrap_err()
-        .contains("cannot create"));
+        .contains("in use"));
     first.append(1, "x", Default::default()).unwrap();
     drop(first);
     assert_eq!(PalaJournal::open(&path, [2; 16]).unwrap().len(), 3);
@@ -315,7 +315,7 @@ fn damage_in_the_middle_is_not_a_torn_tail_and_nothing_is_cut() {
         assert!(!report.chain_ok());
         assert!(set_aside_torn_tail(&path)
             .unwrap_err()
-            .contains("not a torn tail"));
+            .contains("nothing was changed"));
         assert!(PalaJournal::open(&path, [2; 16])
             .unwrap_err()
             .contains("damaged"));
@@ -326,4 +326,49 @@ fn damage_in_the_middle_is_not_a_torn_tail_and_nothing_is_cut() {
         .unwrap_err()
         .contains("damaged at byte 0"));
     fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn a_file_left_by_a_crash_while_a_journal_was_being_made_can_be_begun_again() {
+    let path = fresh("crashed-create");
+    let genesis = written(&path, 0);
+    fs::remove_file(&path).unwrap();
+    for part in [0, 50, 160] {
+        fs::write(&path, &genesis[..part]).unwrap();
+        assert!(PalaJournal::open(&path, [2; 16]).is_err());
+        if part > 0 {
+            assert!(PalaJournal::create(&path, [2; 16])
+                .unwrap_err()
+                .contains("there is something in it already"));
+            let aside = set_aside_torn_tail(&path).unwrap().unwrap();
+            assert_eq!(fs::read(&aside).unwrap(), &genesis[..part]);
+            fs::remove_file(aside).unwrap();
+        }
+        drop(PalaJournal::create(&path, [2; 16]).unwrap());
+        let report = verify_file(&path).unwrap();
+        assert!(report.chain_ok() && report.whole());
+        assert_eq!(report.count, 1);
+        // A journal that is there is never begun again.
+        let before = fs::read(&path).unwrap();
+        assert!(PalaJournal::create(&path, [3; 16]).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
+fn a_copy_of_the_tail_left_by_an_earlier_run_is_used_again() {
+    let path = fresh("again");
+    let good = written(&path, 2);
+    let torn = [&good[..], &b"PALA\x01"[..]].concat();
+    fs::write(&path, &torn).unwrap();
+    let mut name = path.clone().into_os_string();
+    name.push(format!(".torn-at-{}", good.len()));
+    fs::write(&name, b"PALA\x01").unwrap();
+    let aside = set_aside_torn_tail(&path).unwrap().unwrap();
+    assert_eq!(aside.as_os_str(), name);
+    assert_eq!(fs::read(&path).unwrap(), good);
+    for file in [&path, &aside] {
+        fs::remove_file(file).unwrap();
+    }
 }
