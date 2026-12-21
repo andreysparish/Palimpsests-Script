@@ -25,6 +25,13 @@
 //! own is still acted on, in order; what was waiting when the kernel ended
 //! it is dropped.
 //!
+//! A process that ends without the kernel having ended it — it exited, it
+//! closed its pipe, it sent what is not a frame, it stopped taking answers
+//! — is told to the kernel, which records the exit and holds the actor
+//! stopped. A new run begins with a process for every actor again: `start`
+//! starts the ones that are gone, and with a watchdog a new watchdog, which
+//! will not serve while the `stop` file is there.
+//!
 //! An actor's process starts with an empty environment (plus what is given
 //! for it), and its error output goes nowhere.
 //!
@@ -40,9 +47,9 @@
 //!
 //! - a process is not confined by the operating system, so an actor can
 //!   still do anything its user can outside the kernel;
-//! - an actor that exits is seen by the broker and not put on the journal;
-//! - after a full stop the processes are gone, and a new run needs a new
-//!   broker.
+//! - what an actor's exit means for the others is not decided here: the exit
+//!   is recorded and the actor is stopped, and nothing else follows from it,
+//!   not even when the actor was a fallback.
 
 use std::ffi::OsString;
 use std::io::{BufReader, BufWriter};
@@ -59,13 +66,17 @@ use crate::error::Error;
 use crate::journal::Journal;
 use crate::kernel::{ActorState, Kernel, SystemState};
 use crate::policy::StopLevel;
-use crate::watch::{end_tree, Link, Watch};
+use crate::watch::{end_tree, Link, Signalled, Watch};
 use crate::wire;
 
 /// How many requests may wait for the kernel, over all actors.
 const WAITING_REQUESTS: usize = 64;
 /// How many requests one actor may have that are not yet answered and read.
 const IN_FLIGHT: usize = 16;
+/// How often the processes are looked at for having ended by themselves.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// How long a closing broker goes on trying to signal what it could not.
+const LAST_TRIES: Duration = Duration::from_secs(2);
 
 /// What to run for an actor.
 #[derive(Debug, Clone)]
@@ -79,8 +90,9 @@ pub struct Spawn {
 
 enum Arrival {
     Request(Vec<u8>),
-    /// The actor's side of a pipe closed, or sent what is not a frame.
-    Closed,
+    /// The actor's channel is over, and why: its side closed, it sent what
+    /// is not a frame, or it would not take an answer.
+    Closed(&'static str),
     /// The watchdog has something to tell; it is not from any actor.
     Watchdog,
 }
@@ -90,25 +102,69 @@ struct Channel {
     process: Child,
     answers: Option<SyncSender<Vec<u8>>>,
     open: bool,
+    /// Ended, but its process group could not be signalled yet.
+    unsignalled: bool,
+    /// Which process of this actor it is: what arrives from an earlier one is not its.
+    life: u64,
 }
 
 impl Channel {
     /// End the process. With a watchdog, the process is collected only once
     /// the watchdog will never act on its id again.
+    ///
+    /// If the signal to its process group could not even be sent, the process
+    /// is left as it is — not collected, and still the watchdog's to end —
+    /// and the signal is tried again with `retry`.
     fn close(&mut self, link: Option<&mut Link>) {
         if !self.open {
             return;
         }
         self.open = false;
         self.answers = None; // the writing thread ends, and with it the actor's input
-        end_tree(self.process.id());
+        let first = end_tree(self.process.id());
         let _ = self.process.kill();
         // Once more, for anything it started in the moment it was being ended.
-        end_tree(self.process.id());
+        let second = end_tree(self.process.id());
+        if first == Signalled::NotTried && second == Signalled::NotTried {
+            self.unsignalled = true;
+        } else {
+            self.finish(link);
+        }
+    }
+
+    /// Have the watchdog forget the process, then collect it.
+    fn finish(&mut self, link: Option<&mut Link>) {
+        self.unsignalled = false;
         if let Some(link) = link {
             link.forget(&self.actor);
         }
         let _ = self.process.wait();
+    }
+
+    /// Try again to signal the group of a process that was ended. `last`
+    /// says that there will be no other try.
+    fn retry(&mut self, link: Option<&mut Link>, last: bool) {
+        if self.unsignalled && (end_tree(self.process.id()) != Signalled::NotTried || last) {
+            self.finish(link);
+        }
+    }
+
+    /// Whether the process has ended and nobody has been told: it can have
+    /// ended while something it started still holds its pipes open.
+    fn exited(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            // Looked at without collecting it: collected, its id would be free
+            // while the watchdog still holds it.
+            std::fs::read_to_string(format!("/proc/{}/stat", self.process.id())).is_ok_and(|stat| {
+                stat.rfind(')')
+                    .is_some_and(|at| stat[at + 1..].trim_start().starts_with('Z'))
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
     }
 }
 
@@ -144,10 +200,22 @@ pub enum Step {
 pub struct Broker<J: Journal> {
     kernel: Kernel<J>,
     channels: Vec<Channel>,
-    arrivals: Receiver<(usize, Arrival)>,
+    arrivals: Receiver<(usize, u64, Arrival)>,
+    /// Kept so that processes and a watchdog started later can report here too.
+    sender: SyncSender<(usize, u64, Arrival)>,
+    spawns: Vec<Spawn>,
+    watch: Option<Watch>,
+    /// How many processes have been started in all.
+    lives: u64,
     link: Option<Link>,
     /// The watchdog's stop, or its loss, has been made the kernel's full stop.
     followed: bool,
+    /// A stop whose latch could not be written: by whom and how it was made.
+    unlatched: Option<(String, String)>,
+    /// When the processes were last looked at for having ended.
+    looked: Instant,
+    /// `close` was called: this broker starts nothing more.
+    closed: bool,
 }
 
 impl<J: Journal> Broker<J> {
@@ -177,87 +245,158 @@ impl<J: Journal> Broker<J> {
             }
         }
         let (sender, arrivals) = sync_channel(WAITING_REQUESTS);
-        let link = match watch {
-            None => None,
-            Some(watch) => {
-                let wake = sender.clone();
-                // If the place is taken the broker is busy, and looks at the watchdog anyway.
-                Some(Link::open(watch, move || {
-                    let _ = wake.try_send((usize::MAX, Arrival::Watchdog));
-                })?)
-            }
-        };
         let mut broker = Broker {
             kernel,
             channels: Vec::new(),
             arrivals,
-            link,
+            sender,
+            spawns,
+            watch: watch.cloned(),
+            lives: 0,
+            link: None,
             followed: false,
+            unlatched: None,
+            looked: Instant::now(),
+            closed: false,
         };
-        for (index, spawn) in spawns.iter().enumerate() {
-            let actor = &spawn.actor;
+        broker.link = broker.watchdog()?;
+        for index in 0..broker.spawns.len() {
             // On any failure the broker is dropped here, which ends the processes already started.
-            let mut process = command(spawn)
-                .spawn()
-                .map_err(|error| format!("cannot start the process of {actor:?}: {error}"))?;
-            let pipes = (process.stdin.take(), process.stdout.take());
-            broker.channels.push(Channel {
-                actor: actor.clone(),
-                process,
-                answers: None,
-                open: true,
-            });
-            let (Some(input), Some(output)) = pipes else {
-                return Err(format!("the process of {actor:?} has no pipes"));
-            };
-            if let Some(link) = broker.link.as_mut() {
-                // Before the actor is listened to: the watchdog can stop it from here on.
-                let (pid, stays) = (
-                    broker.channels[index].process.id(),
-                    broker.kernel.is_protected(actor),
-                );
-                link.register(actor, pid, stays).map_err(|why| {
-                    format!("cannot give the process of {actor:?} to the watchdog: {why}")
-                })?;
-            }
-            // A request takes a place before it is passed on, and gives it
-            // back when its answer has been written to the actor.
-            let (take_place, places) = sync_channel::<()>(IN_FLIGHT);
-            let from_reader = sender.clone();
-            thread::spawn(move || {
-                let mut output = BufReader::new(output);
-                loop {
-                    let arrival = match wire::read_frame(&mut output, wire::MAX_REQUEST) {
-                        Ok(Some(frame)) => Arrival::Request(frame),
-                        Ok(None) | Err(_) => Arrival::Closed,
-                    };
-                    let closed = !matches!(arrival, Arrival::Request(_));
-                    if !closed && take_place.send(()).is_err() {
-                        break;
-                    }
-                    if from_reader.send((index, arrival)).is_err() || closed {
-                        break;
-                    }
-                }
-            });
-            let (answers, waiting) = sync_channel::<Vec<u8>>(IN_FLIGHT);
-            let from_writer = sender.clone();
-            thread::spawn(move || {
-                let mut input = BufWriter::new(input);
-                while let Ok(answer) = waiting.recv() {
-                    if wire::write_frame(&mut input, &answer, wire::MAX_ANSWER).is_err() {
-                        // The actor cannot be answered any more: its channel is over.
-                        let _ = from_writer.send((index, Arrival::Closed));
-                        break;
-                    }
-                    if places.recv().is_err() {
-                        break;
-                    }
-                }
-            });
-            broker.channels[index].answers = Some(answers);
+            let channel = broker.launch(index)?;
+            broker.channels.push(channel);
         }
         Ok(broker)
+    }
+
+    /// Start a watchdog, if this broker runs with one.
+    fn watchdog(&self) -> Result<Option<Link>, String> {
+        let Some(watch) = &self.watch else {
+            return Ok(None);
+        };
+        let wake = self.sender.clone();
+        // If the place is taken the broker is busy, and looks at the watchdog anyway.
+        Link::open(watch, move || {
+            let _ = wake.try_send((usize::MAX, 0, Arrival::Watchdog));
+        })
+        .map(Some)
+    }
+
+    /// Start the process of one actor, give it to the watchdog, and listen to it.
+    fn launch(&mut self, index: usize) -> Result<Channel, String> {
+        let spawn = &self.spawns[index];
+        let actor = &spawn.actor;
+        let mut process = command(spawn)
+            .spawn()
+            .map_err(|error| format!("cannot start the process of {actor:?}: {error}"))?;
+        let pipes = (process.stdin.take(), process.stdout.take());
+        self.lives += 1;
+        let life = self.lives;
+        let mut channel = Channel {
+            actor: actor.clone(),
+            process,
+            answers: None,
+            open: true,
+            unsignalled: false,
+            life,
+        };
+        let (Some(input), Some(output)) = pipes else {
+            channel.close(self.link.as_mut());
+            return Err(format!("the process of {actor:?} has no pipes"));
+        };
+        if let Some(link) = self.link.as_mut() {
+            // Before the actor is listened to: the watchdog can stop it from here on.
+            let (pid, stays) = (channel.process.id(), self.kernel.is_protected(actor));
+            if let Err(why) = link.register(actor, pid, stays) {
+                channel.close(self.link.as_mut());
+                return Err(format!(
+                    "cannot give the process of {actor:?} to the watchdog: {why}"
+                ));
+            }
+        }
+        // A request takes a place before it is passed on, and gives it
+        // back when its answer has been written to the actor.
+        let (take_place, places) = sync_channel::<()>(IN_FLIGHT);
+        let from_reader = self.sender.clone();
+        thread::spawn(move || {
+            let mut output = BufReader::new(output);
+            loop {
+                let arrival = match wire::read_frame(&mut output, wire::MAX_REQUEST) {
+                    Ok(Some(frame)) => Arrival::Request(frame),
+                    Ok(None) => Arrival::Closed("closed"),
+                    Err(_) => Arrival::Closed("unreadable"),
+                };
+                let closed = !matches!(arrival, Arrival::Request(_));
+                if !closed && take_place.send(()).is_err() {
+                    break;
+                }
+                if from_reader.send((index, life, arrival)).is_err() || closed {
+                    break;
+                }
+            }
+        });
+        let (answers, waiting) = sync_channel::<Vec<u8>>(IN_FLIGHT);
+        let from_writer = self.sender.clone();
+        thread::spawn(move || {
+            let mut input = BufWriter::new(input);
+            while let Ok(answer) = waiting.recv() {
+                if wire::write_frame(&mut input, &answer, wire::MAX_ANSWER).is_err() {
+                    // The actor cannot be answered any more: its channel is over.
+                    let _ = from_writer.send((index, life, Arrival::Closed("unanswerable")));
+                    break;
+                }
+                if places.recv().is_err() {
+                    break;
+                }
+            }
+        });
+        channel.answers = Some(answers);
+        Ok(channel)
+    }
+
+    /// Have a process for every actor again, and with a watchdog one that
+    /// serves: what a new run needs after a run that a full stop ended, or
+    /// after processes ended on their own.
+    fn renew(&mut self) -> Result<(), String> {
+        let spent = self
+            .link
+            .as_mut()
+            .is_some_and(|link| self.followed || link.ended() || link.lost());
+        if spent {
+            if let Some(link) = self.link.as_mut() {
+                link.end();
+            }
+            // Refused while the `stop` file is there: removing it is the operator's to do.
+            self.link = self.watchdog()?;
+            self.followed = false;
+            // The processes a full stop left running are given to the new watchdog.
+            for index in 0..self.channels.len() {
+                let channel = &self.channels[index];
+                if !channel.open {
+                    continue;
+                }
+                let (pid, stays) = (
+                    channel.process.id(),
+                    self.kernel.is_protected(&channel.actor),
+                );
+                let given = self
+                    .link
+                    .as_mut()
+                    .map_or(Ok(()), |link| link.register(&channel.actor, pid, stays));
+                given.map_err(|why| {
+                    format!(
+                        "cannot give the process of {:?} to the watchdog: {why}",
+                        self.channels[index].actor
+                    )
+                })?;
+            }
+        }
+        for index in 0..self.channels.len() {
+            if !self.channels[index].open {
+                self.channels[index].retry(self.link.as_mut(), true);
+                self.channels[index] = self.launch(index)?;
+            }
+        }
+        Ok(())
     }
 
     /// The kernel, to look at.
@@ -277,8 +416,9 @@ impl<J: Journal> Broker<J> {
     // Each of these is the kernel's call of the same name, after which the
     // processes are made to follow what was decided.
 
-    /// Begin a run. Refused if any actor's process is gone: processes are
-    /// started once, with the broker, and a new run needs a new broker.
+    /// Begin a run. Actors whose process is gone get a new one first, and a
+    /// watchdog that has made its stop is replaced by a new one — which is
+    /// refused while the `stop` file is there.
     pub fn start(&mut self) -> Result<(), Error> {
         let unheard = !self.followed;
         if let Some(link) = self.link.as_mut().filter(|link| unheard && !link.ended()) {
@@ -286,17 +426,24 @@ impl<J: Journal> Broker<J> {
             link.settle_stop();
         }
         self.pulse();
-        if self.followed {
-            // The watchdog serves one run to its stop, and a stop is latched outside the kernel.
+        if self.closed {
             return Err(Error::Script(
-                "a full stop was made with the watchdog; a new run needs a new broker".into(),
+                "the broker is closed; it starts nothing more".into(),
             ));
         }
-        if let Some(channel) = self.channels.iter().find(|channel| !channel.open) {
-            return Err(Error::Script(format!(
-                "the process of {:?} is gone; a new run needs a new broker",
-                channel.actor
-            )));
+        if self.unlatched.is_some() {
+            return Err(Error::Script(
+                "the last stop could not be latched in the watchdog's directory; no start until it is"
+                    .into(),
+            ));
+        }
+        let startable = !self.kernel.latched()
+            && matches!(
+                self.kernel.system(),
+                SystemState::Ready | SystemState::FullStop
+            );
+        if startable {
+            self.renew().map_err(Error::Script)?;
         }
         self.kernel.start()
     }
@@ -370,7 +517,9 @@ impl<J: Journal> Broker<J> {
         if let Some(link) = self.link.as_mut() {
             link.stop(operator, via);
             // The latch is not left to the watchdog's next moment: it is set here and now.
-            link.latch(operator, via);
+            if !link.latch(operator, via) {
+                self.unlatched = Some((operator.to_string(), via.to_string()));
+            }
         }
         self.enforce();
     }
@@ -388,7 +537,8 @@ impl<J: Journal> Broker<J> {
 
     // ---- the watchdog -------------------------------------------------------------
 
-    /// Say something to the watchdog if it is time, and follow what it has done.
+    /// Say something to the watchdog if it is time, follow what it has done,
+    /// and finish what could not be finished before.
     fn pulse(&mut self) {
         if let Some(link) = self.link.as_mut() {
             link.beat();
@@ -396,6 +546,22 @@ impl<J: Journal> Broker<J> {
         if self.heed() {
             self.close_ended();
             self.heed();
+        }
+        // A latch that could not be written is tried again.
+        if let (Some((operator, via)), Some(link)) = (&self.unlatched, self.link.as_ref()) {
+            if link.latch(operator, via) {
+                self.unlatched = None;
+            }
+        }
+        if self.looked.elapsed() < LOOK_EVERY {
+            return;
+        }
+        self.looked = Instant::now();
+        for index in 0..self.channels.len() {
+            self.channels[index].retry(self.link.as_mut(), false);
+            if self.channels[index].open && self.channels[index].exited() {
+                self.gone(index, "exited");
+            }
         }
     }
 
@@ -410,34 +576,37 @@ impl<J: Journal> Broker<J> {
         }
         // Looked at even when not acted on, so that a lost watchdog is ended.
         let (stopped, lost) = (link.stopped(), link.lost());
+        let latch = |link: &Link, operator: &str, via: &str| {
+            (!link.latch(operator, via)).then(|| (operator.to_string(), via.to_string()))
+        };
         if self.followed {
-            if lost {
-                link.latch("(kernel)", "watchdog-lost"); // if it was lost before it set the latch
+            if lost && self.unlatched.is_none() {
+                // If it was lost before it set the latch.
+                self.unlatched = latch(link, "(kernel)", "watchdog-lost");
             }
             return false;
         }
         let (operator, via) = match stopped {
             Some(stopped) => {
                 if !stopped.latched {
-                    link.latch(&stopped.operator, &stopped.via);
+                    self.unlatched = latch(link, &stopped.operator, &stopped.via);
                 }
                 (stopped.operator, format!("watchdog:{}", stopped.via))
             }
             None if lost => {
                 // The watchdog cannot have set the latch; the stop is held all the same.
-                link.latch("(kernel)", "watchdog-lost");
+                self.unlatched = latch(link, "(kernel)", "watchdog-lost");
                 ("(kernel)".to_string(), "watchdog-lost".to_string())
             }
             None => return false,
         };
         self.followed = true;
-        if self.kernel.system() != SystemState::FullStop {
+        // Whatever state the kernel is in, a stop it has not latched is not its own yet.
+        if !self.kernel.latched() {
             self.kernel.full_stop(&operator, &via);
         }
         true
     }
-
-    // ---- the actors' side -------------------------------------------------------
 
     /// Make the processes follow the kernel: an actor that is stopped or
     /// killed has no process, and after a full stop only the fallback and
@@ -448,6 +617,18 @@ impl<J: Journal> Broker<J> {
         if self.heed() {
             self.close_ended();
         }
+    }
+
+    /// A channel is over. If the kernel had not ended the process, it ended
+    /// by itself: the kernel is told, and records it if it is serving.
+    fn gone(&mut self, index: usize, why: &'static str) {
+        let channel = &mut self.channels[index];
+        if !channel.open {
+            return;
+        }
+        channel.close(self.link.as_mut());
+        // Not serving, the kernel has nothing to record this in; the processes are what matters then.
+        let _ = self.kernel.actor_exit(&channel.actor, why);
     }
 
     fn close_ended(&mut self) {
@@ -476,20 +657,26 @@ impl<J: Journal> Broker<J> {
                 .as_ref()
                 .map_or(left, |link| left.min(link.beat_every()));
             match self.arrivals.recv_timeout(slice) {
-                Ok((_, Arrival::Watchdog)) | Err(RecvTimeoutError::Timeout) => {
+                Ok((_, _, Arrival::Watchdog)) | Err(RecvTimeoutError::Timeout) => {
                     if started.elapsed() >= wait {
                         self.pulse();
                         return Step::Quiet;
                     }
                 }
-                Ok(arrival) => break arrival,
+                // From a process that has since been replaced: not this channel's.
+                Ok((index, life, _)) if self.channels[index].life != life => {}
+                Ok((index, _, arrival)) => break (index, arrival),
                 Err(RecvTimeoutError::Disconnected) => return Step::Quiet,
             }
         };
-        let Arrival::Request(frame) = arrival else {
-            self.channels[index].close(self.link.as_mut());
-            self.enforce();
-            return Step::Ended;
+        let frame = match arrival {
+            Arrival::Request(frame) => frame,
+            Arrival::Closed(why) => {
+                self.gone(index, why);
+                self.enforce();
+                return Step::Ended;
+            }
+            Arrival::Watchdog => return Step::Quiet,
         };
         let channel = &mut self.channels[index];
         if !channel.open {
@@ -502,7 +689,7 @@ impl<J: Journal> Broker<J> {
             .map(|answers| answers.try_send(answer));
         if !matches!(sent, Some(Ok(()))) {
             // Cannot happen while requests take their places; if it does, the channel is over.
-            channel.close(self.link.as_mut());
+            self.gone(index, "unanswerable");
         }
         self.enforce();
         Step::Answered
@@ -521,10 +708,23 @@ impl<J: Journal> Broker<J> {
         true
     }
 
-    /// End every process. The kernel can still be looked at after.
+    /// End every process, and the watchdog. The kernel can still be looked
+    /// at after; nothing can be started with this broker again.
     pub fn close(&mut self) {
+        self.closed = true;
         for channel in &mut self.channels {
             channel.close(self.link.as_mut());
+        }
+        // What could not be signalled is tried for a while yet, then let go.
+        let started = Instant::now();
+        while self.channels.iter().any(|channel| channel.unsignalled) {
+            let last = started.elapsed() > LAST_TRIES;
+            for channel in &mut self.channels {
+                channel.retry(self.link.as_mut(), last);
+            }
+            if !last {
+                thread::sleep(Duration::from_millis(20));
+            }
         }
         if let Some(link) = self.link.as_mut() {
             link.end();
