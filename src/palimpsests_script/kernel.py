@@ -206,6 +206,7 @@ class Kernel:
         # were never recorded. They are written when the next run starts.
         self._late_moves: list[tuple[str, ActorState, ActorState]] = []
         self._late_stops: list[tuple[str, StopLevel, str, int | None]] = []
+        self._late_exits: list[tuple[str, str]] = []
         self._reset_run()
 
     def _reset_run(self) -> None:
@@ -222,6 +223,11 @@ class Kernel:
         self._counters: dict[tuple[str, str], deque[int]] = {}
         self._down_moves: list[tuple[str, ActorState, ActorState]] = []
         self._owed: list[tuple[str, StopLevel, str, int | None]] = []
+        # Actors whose process ended while the journal could not say so.
+        self._exits: list[tuple[str, str]] = []
+        # Actors whose process ended in this run: they are not there to be
+        # stopped again, nor to be switched to.
+        self._gone: set[str] = set()
         self._refused: set[str] = set()
 
     # ---- lifecycle -------------------------------------------------------
@@ -238,6 +244,7 @@ class Kernel:
         self.states = {}
         self._late_moves += self._down_moves
         self._late_stops += self._owed
+        self._late_exits += self._exits
         self._reset_run()
         try:
             # Safe-state moves of an outage that ended in a full stop, and stops
@@ -247,6 +254,10 @@ class Kernel:
                 fields = {"actor": actor_id, "state": now.value, "was": was.value, "cause": "journal_down"}
                 self._record(j.STOP_EFFECT, {**fields, "rule": None})
                 self._late_moves.pop(0)
+            while self._late_exits:
+                actor_id, reason = self._late_exits[0]
+                self._record(j.ACTOR_EXIT, {"actor": actor_id, "reason": reason})
+                self._late_exits.pop(0)
             while self._late_stops:
                 actor_id, level, cause, _ = self._late_stops[0]
                 fields = {"by": cause, "target": actor_id, "level": level.value}
@@ -286,11 +297,14 @@ class Kernel:
 
     def _safe_state(self, actor_id: str) -> ActorState:
         manifest = self.actors[actor_id]
-        if manifest.on_stop is OnStop.SWITCH and manifest.fallback is not None:
+        if manifest.on_stop is OnStop.SWITCH and self._fallback_there(manifest):
             return ActorState.SWITCHED
         if manifest.on_stop is OnStop.HOLD:
             return ActorState.HOLDING
         return ActorState.PAUSED
+
+    def _fallback_there(self, manifest: ActorManifest) -> bool:
+        return manifest.fallback is not None and manifest.fallback not in self._gone
 
     def _safe_state_of(self, actor_id: str) -> Callable[[], bool]:
         def to_safe_state() -> bool:
@@ -355,6 +369,10 @@ class Kernel:
                     {"actor": actor_id, "state": now.value, "was": was.value, "cause": "journal_down", "rule": None},
                 )
                 self._down_moves.pop(0)
+            while self._exits:
+                actor_id, reason = self._exits[0]
+                self._journal.append(self._now(), j.ACTOR_EXIT, {"actor": actor_id, "reason": reason})
+                self._exits.pop(0)
             self._journal.append(self._now(), j.JOURNAL_RECOVERED, {"operator": operator})
         except Exception as exc:
             raise JournalUnavailable(f"journal is still unavailable: {exc}") from exc
@@ -383,8 +401,10 @@ class Kernel:
     def _serving(self) -> None:
         if self.watchdog.latched or self.watchdog.generation != self._generation:
             # A full stop happened, perhaps through the watchdog alone. Even if
-            # its latch has been released since, this run is over.
-            self.system = SystemState.FULL_STOP
+            # its latch has been released since, this run is over. A kernel
+            # that has been reset stays ready for its next start.
+            if self.system is not SystemState.READY:
+                self.system = SystemState.FULL_STOP
             raise StopLatched("a full stop ended this run; reset and start again")
         if self.system is SystemState.JOURNAL_DOWN:
             raise JournalUnavailable("the journal is down; the kernel is not serving")
@@ -762,6 +782,41 @@ class Kernel:
                 for key in [key for key in self._counters if key[0] == actor_id]:
                     del self._counters[key]
 
+    def actor_exit(self, actor_id: str, reason: str) -> None:
+        """The process of an actor ended, and the kernel had not ended it.
+
+        This is told to the kernel by whoever holds the processes; no actor can
+        say it. The actor is stopped from here on, whatever it was and whatever
+        its class: it is not there, to be stopped again or to be switched to.
+        If the journal cannot be written, or a full stop has ended the run,
+        the actor is stopped all the same, and the exit is recorded when the
+        journal is back, or when the next run starts.
+        """
+        self._operator(actor_id, reason)
+        later: Exception | None = None
+        try:
+            self._serving()
+        except (JournalUnavailable, StopLatched) as exc:
+            later = exc
+        if actor_id not in self.actors:
+            raise ScriptError(f"no actor named {actor_id!r}")
+        if later is not None and actor_id not in self.states:
+            raise later  # no run has begun: there is nothing the exit is an exit from
+        if self.states[actor_id] in (ActorState.STOPPED, ActorState.KILLED):
+            return  # the kernel ended it, and said so then
+        self.states[actor_id] = ActorState.STOPPED
+        self._queues[actor_id].clear()
+        self._gone.add(actor_id)
+        self.watchdog.forget(actor_id)
+        if later is not None:
+            self._exits.append((actor_id, reason))
+            raise later
+        try:
+            self._record(j.ACTOR_EXIT, {"actor": actor_id, "reason": reason})
+        except JournalUnavailable:
+            self._exits.append((actor_id, reason))
+            raise
+
     def signal(self, actor_id: str, kind: str, detail: str = "") -> None:
         """An actor raises a signal the policy lets it raise. Stop rules keyed on it fire."""
         self._running(actor_id)
@@ -802,7 +857,7 @@ class Kernel:
     def _apply_stop(self, actor_id: str, level: StopLevel, cause: str, rule: int | None) -> bool:
         """Stop an actor if that stops it more firmly than it already is. Returns whether it did."""
         manifest = self.actors[actor_id]
-        if manifest.cls in _PROTECTED:
+        if manifest.cls in _PROTECTED or actor_id in self._gone:
             return False
         before = self.states[actor_id]
         after = {
@@ -811,7 +866,7 @@ class Kernel:
             StopLevel.SWITCH: ActorState.SWITCHED,
             StopLevel.EMERGENCY: ActorState.KILLED,
         }[level]
-        if after is ActorState.SWITCHED and manifest.fallback is None:
+        if after is ActorState.SWITCHED and not self._fallback_there(manifest):
             # Nothing to switch to; freezing is the safe reading. The level
             # asked for is kept as it was asked, in case the stop is owed.
             after = ActorState.PAUSED
