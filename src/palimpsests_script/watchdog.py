@@ -74,6 +74,10 @@ class Watchdog:
         """Register an actor. `stays` marks a fallback actor, which a full stop leaves running."""
         self._handles[actor_id] = _Handle(to_safe_state, kill, stays)
 
+    def forget(self, actor_id: str) -> None:
+        """An actor that is not there any more is not stopped, nor reported as left running."""
+        self._handles.pop(actor_id, None)
+
     def full_stop(self, operator: str, via: str = "interface") -> FullStopReport:
         """Stop everything. Always succeeds; never raises because an actor misbehaved."""
         self._latched = True  # first, so nothing new starts while the phases run
