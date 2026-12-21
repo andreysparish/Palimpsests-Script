@@ -41,6 +41,7 @@ RESUMED = "resumed"
 FULL_STOP = "full_stop"
 FULL_STOP_RESET = "full_stop_reset"
 JOURNAL_RECOVERED = "journal_recovered"
+ACTOR_EXIT = "actor_exit"
 
 
 @dataclass(frozen=True)
