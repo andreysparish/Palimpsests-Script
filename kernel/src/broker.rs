@@ -28,12 +28,18 @@
 //! An actor's process starts with an empty environment (plus what is given
 //! for it), and its error output goes nowhere.
 //!
+//! A broker made with `watched` runs with a watchdog process (see `watch`):
+//! every actor's process is given to it before the actor can do anything,
+//! and a stop the watchdog makes on its own becomes the kernel's full stop
+//! at the broker's next step. Such a broker must be stepped, or an operator
+//! call made, several times within the agreed silence: a kernel that says
+//! nothing is taken for hung, and everything is stopped. If the watchdog is
+//! lost, the broker stops everything itself.
+//!
 //! Not here yet:
 //!
 //! - a process is not confined by the operating system, so an actor can
 //!   still do anything its user can outside the kernel;
-//! - ending a process ends what it started only where the system has
-//!   process groups (not on Windows);
 //! - an actor that exits is seen by the broker and not put on the journal;
 //! - after a full stop the processes are gone, and a new run needs a new
 //!   broker.
@@ -48,10 +54,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use crate::canon;
 use crate::error::Error;
 use crate::journal::Journal;
 use crate::kernel::{ActorState, Kernel, SystemState};
 use crate::policy::StopLevel;
+use crate::watch::{end_tree, Link, Watch};
 use crate::wire;
 
 /// How many requests may wait for the kernel, over all actors.
@@ -73,6 +81,8 @@ enum Arrival {
     Request(Vec<u8>),
     /// The actor's side of a pipe closed, or sent what is not a frame.
     Closed,
+    /// The watchdog has something to tell; it is not from any actor.
+    Watchdog,
 }
 
 struct Channel {
@@ -83,32 +93,24 @@ struct Channel {
 }
 
 impl Channel {
-    fn close(&mut self) {
+    /// End the process. With a watchdog, the process is collected only once
+    /// the watchdog will never act on its id again.
+    fn close(&mut self, link: Option<&mut Link>) {
+        if !self.open {
+            return;
+        }
         self.open = false;
         self.answers = None; // the writing thread ends, and with it the actor's input
-        end_group(&self.process);
+        end_tree(self.process.id());
         let _ = self.process.kill();
-        let _ = self.process.wait();
         // Once more, for anything it started in the moment it was being ended.
-        end_group(&self.process);
+        end_tree(self.process.id());
+        if let Some(link) = link {
+            link.forget(&self.actor);
+        }
+        let _ = self.process.wait();
     }
 }
-
-/// End everything the process started, where the system can name that.
-#[cfg(unix)]
-fn end_group(process: &Child) {
-    // The process leads a group of its own; a negative id names the group.
-    let group = format!("-{}", process.id());
-    let ended = Command::new("kill")
-        .args(["-KILL", "--", &group])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = ended;
-}
-
-#[cfg(not(unix))]
-fn end_group(_: &Child) {}
 
 fn command(spawn: &Spawn) -> Command {
     let mut command = Command::new(&spawn.program);
@@ -143,6 +145,9 @@ pub struct Broker<J: Journal> {
     kernel: Kernel<J>,
     channels: Vec<Channel>,
     arrivals: Receiver<(usize, Arrival)>,
+    link: Option<Link>,
+    /// The watchdog's stop, or its loss, has been made the kernel's full stop.
+    followed: bool,
 }
 
 impl<J: Journal> Broker<J> {
@@ -150,6 +155,16 @@ impl<J: Journal> Broker<J> {
     /// actor of the kernel, and none may be given twice. The kernel is not
     /// started here; the operator does that, with `start`.
     pub fn new(kernel: Kernel<J>, spawns: Vec<Spawn>) -> Result<Self, String> {
+        Self::build(kernel, spawns, None)
+    }
+
+    /// The same, with a watchdog process that can stop every actor without
+    /// the kernel. Refused while a full stop is in effect in its directory.
+    pub fn watched(kernel: Kernel<J>, spawns: Vec<Spawn>, watch: &Watch) -> Result<Self, String> {
+        Self::build(kernel, spawns, Some(watch))
+    }
+
+    fn build(kernel: Kernel<J>, spawns: Vec<Spawn>, watch: Option<&Watch>) -> Result<Self, String> {
         for (n, spawn) in spawns.iter().enumerate() {
             if !kernel.is_actor(&spawn.actor) {
                 return Err(format!("{:?} is not an actor of this kernel", spawn.actor));
@@ -162,10 +177,22 @@ impl<J: Journal> Broker<J> {
             }
         }
         let (sender, arrivals) = sync_channel(WAITING_REQUESTS);
+        let link = match watch {
+            None => None,
+            Some(watch) => {
+                let wake = sender.clone();
+                // If the place is taken the broker is busy, and looks at the watchdog anyway.
+                Some(Link::open(watch, move || {
+                    let _ = wake.try_send((usize::MAX, Arrival::Watchdog));
+                })?)
+            }
+        };
         let mut broker = Broker {
             kernel,
             channels: Vec::new(),
             arrivals,
+            link,
+            followed: false,
         };
         for (index, spawn) in spawns.iter().enumerate() {
             let actor = &spawn.actor;
@@ -183,6 +210,16 @@ impl<J: Journal> Broker<J> {
             let (Some(input), Some(output)) = pipes else {
                 return Err(format!("the process of {actor:?} has no pipes"));
             };
+            if let Some(link) = broker.link.as_mut() {
+                // Before the actor is listened to: the watchdog can stop it from here on.
+                let (pid, stays) = (
+                    broker.channels[index].process.id(),
+                    broker.kernel.is_protected(actor),
+                );
+                link.register(actor, pid, stays).map_err(|why| {
+                    format!("cannot give the process of {actor:?} to the watchdog: {why}")
+                })?;
+            }
             // A request takes a place before it is passed on, and gives it
             // back when its answer has been written to the actor.
             let (take_place, places) = sync_channel::<()>(IN_FLIGHT);
@@ -194,7 +231,7 @@ impl<J: Journal> Broker<J> {
                         Ok(Some(frame)) => Arrival::Request(frame),
                         Ok(None) | Err(_) => Arrival::Closed,
                     };
-                    let closed = matches!(arrival, Arrival::Closed);
+                    let closed = !matches!(arrival, Arrival::Request(_));
                     if !closed && take_place.send(()).is_err() {
                         break;
                     }
@@ -243,6 +280,13 @@ impl<J: Journal> Broker<J> {
     /// Begin a run. Refused if any actor's process is gone: processes are
     /// started once, with the broker, and a new run needs a new broker.
     pub fn start(&mut self) -> Result<(), Error> {
+        self.pulse();
+        if self.followed {
+            // The watchdog serves one run to its stop, and a stop is latched outside the kernel.
+            return Err(Error::Script(
+                "a full stop was made with the watchdog; a new run needs a new broker".into(),
+            ));
+        }
         if let Some(channel) = self.channels.iter().find(|channel| !channel.open) {
             return Err(Error::Script(format!(
                 "the process of {:?} is gone; a new run needs a new broker",
@@ -259,20 +303,24 @@ impl<J: Journal> Broker<J> {
         level: StopLevel,
         why: &str,
     ) -> Result<(), Error> {
+        self.pulse();
         let done = self.kernel.operator_stop(operator, target, level, why);
         self.enforce();
         done
     }
 
     pub fn operator_resume(&mut self, operator: &str, target: &str) -> Result<(), Error> {
+        self.pulse();
         self.kernel.operator_resume(operator, target)
     }
 
     pub fn approve(&mut self, hold: i64, operator: &str) -> Result<(), Error> {
+        self.pulse();
         self.kernel.approve(hold, operator)
     }
 
     pub fn reject(&mut self, hold: i64, operator: &str) -> Result<(), Error> {
+        self.pulse();
         self.kernel.reject(hold, operator)
     }
 
@@ -282,23 +330,106 @@ impl<J: Journal> Broker<J> {
         operator: &str,
         body: Map<String, Value>,
     ) -> Result<(), Error> {
+        self.pulse();
+        // What replaces a message must fit where the message itself had to fit:
+        // otherwise it could be recorded as delivered and be too large to deliver.
+        if canon::canonical(&body).len() > wire::MAX_REQUEST {
+            return Err(Error::Script(
+                "the replacement is larger than a message may be".into(),
+            ));
+        }
         self.kernel.replace(hold, operator, body)
     }
 
     pub fn recover_journal(&mut self, operator: &str, journal: Option<J>) -> Result<(), Error> {
+        self.pulse();
         let done = self.kernel.recover_journal(operator, journal);
         self.enforce(); // a stop owed from the outage may have been applied
         done
     }
 
+    pub fn repair_journal(
+        &mut self,
+        operator: &str,
+        repair: impl FnOnce(&mut J) -> Result<(), String>,
+    ) -> Result<(), Error> {
+        self.pulse();
+        self.kernel.repair_journal(operator, repair)
+    }
+
     /// Stop everything now, and end the processes of all but the fallback and operator actors.
+    /// With a watchdog, it stops everything too, and its latch is set.
     pub fn full_stop(&mut self, operator: &str, via: &str) {
         self.kernel.full_stop(operator, via);
+        self.followed = self.link.is_some();
+        if let Some(link) = self.link.as_mut() {
+            link.stop(operator, via);
+            // The latch is not left to the watchdog's next moment: it is set here and now.
+            link.latch(operator, via);
+        }
         self.enforce();
     }
 
     pub fn reset_full_stop(&mut self, operator: &str, journal: Option<J>) -> Result<(), Error> {
+        self.pulse();
         self.kernel.reset_full_stop(operator, journal)
+    }
+
+    /// The watchdog's process, for a test to end it.
+    #[cfg(feature = "harness")]
+    pub fn watchdog_pid(&self) -> Option<u32> {
+        self.link.as_ref().map(Link::id)
+    }
+
+    // ---- the watchdog -------------------------------------------------------------
+
+    /// Say something to the watchdog if it is time, and follow what it has done.
+    fn pulse(&mut self) {
+        if let Some(link) = self.link.as_mut() {
+            link.beat();
+        }
+        if self.heed() {
+            self.close_ended();
+            self.heed();
+        }
+    }
+
+    /// Make a stop the watchdog made, or the loss of the watchdog, the
+    /// kernel's own full stop. Says whether it did.
+    fn heed(&mut self) -> bool {
+        let Some(link) = self.link.as_mut() else {
+            return false;
+        };
+        if link.ended() {
+            return false;
+        }
+        // Looked at even when not acted on, so that a lost watchdog is ended.
+        let (stopped, lost) = (link.stopped(), link.lost());
+        if self.followed {
+            if lost {
+                link.latch("(kernel)", "watchdog-lost"); // if it was lost before it set the latch
+            }
+            return false;
+        }
+        let (operator, via) = match stopped {
+            Some(stopped) => {
+                if !stopped.latched {
+                    link.latch(&stopped.operator, &stopped.via);
+                }
+                (stopped.operator, format!("watchdog:{}", stopped.via))
+            }
+            None if lost => {
+                // The watchdog cannot have set the latch; the stop is held all the same.
+                link.latch("(kernel)", "watchdog-lost");
+                ("(kernel)".to_string(), "watchdog-lost".to_string())
+            }
+            None => return false,
+        };
+        self.followed = true;
+        if self.kernel.system() != SystemState::FullStop {
+            self.kernel.full_stop(&operator, &via);
+        }
+        true
     }
 
     // ---- the actors' side -------------------------------------------------------
@@ -307,6 +438,14 @@ impl<J: Journal> Broker<J> {
     /// killed has no process, and after a full stop only the fallback and
     /// operator actors have one.
     fn enforce(&mut self) {
+        self.close_ended();
+        // Ending a process can be what shows that the watchdog is lost.
+        if self.heed() {
+            self.close_ended();
+        }
+    }
+
+    fn close_ended(&mut self) {
         let ended = self.kernel.system() == SystemState::FullStop;
         for channel in self.channels.iter_mut().filter(|channel| channel.open) {
             let gone = match self.kernel.state_of(&channel.actor) {
@@ -314,7 +453,7 @@ impl<J: Journal> Broker<J> {
                 _ => ended && !self.kernel.is_protected(&channel.actor),
             };
             if gone {
-                channel.close();
+                channel.close(self.link.as_mut());
             }
         }
     }
@@ -322,15 +461,32 @@ impl<J: Journal> Broker<J> {
     /// Wait up to `wait` for something to arrive from an actor, and deal with
     /// it: answer a request, or note that an actor's pipe has closed.
     pub fn step(&mut self, wait: Duration) -> Step {
-        let (index, arrival) = match self.arrivals.recv_timeout(wait) {
-            Ok(arrival) => arrival,
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return Step::Quiet,
+        let started = Instant::now();
+        let (index, arrival) = loop {
+            self.pulse();
+            let left = wait.saturating_sub(started.elapsed());
+            // With a watchdog, never so long that the kernel seems to have gone silent.
+            let slice = self
+                .link
+                .as_ref()
+                .map_or(left, |link| left.min(link.beat_every()));
+            match self.arrivals.recv_timeout(slice) {
+                Ok((_, Arrival::Watchdog)) | Err(RecvTimeoutError::Timeout) => {
+                    if started.elapsed() >= wait {
+                        self.pulse();
+                        return Step::Quiet;
+                    }
+                }
+                Ok(arrival) => break arrival,
+                Err(RecvTimeoutError::Disconnected) => return Step::Quiet,
+            }
         };
-        let channel = &mut self.channels[index];
         let Arrival::Request(frame) = arrival else {
-            channel.close();
+            self.channels[index].close(self.link.as_mut());
+            self.enforce();
             return Step::Ended;
         };
+        let channel = &mut self.channels[index];
         if !channel.open {
             return Step::Ended; // it was waiting when its actor was ended; nobody is there to answer
         }
@@ -341,7 +497,7 @@ impl<J: Journal> Broker<J> {
             .map(|answers| answers.try_send(answer));
         if !matches!(sent, Some(Ok(()))) {
             // Cannot happen while requests take their places; if it does, the channel is over.
-            channel.close();
+            channel.close(self.link.as_mut());
         }
         self.enforce();
         Step::Answered
@@ -362,7 +518,12 @@ impl<J: Journal> Broker<J> {
 
     /// End every process. The kernel can still be looked at after.
     pub fn close(&mut self) {
-        self.channels.iter_mut().for_each(Channel::close);
+        for channel in &mut self.channels {
+            channel.close(self.link.as_mut());
+        }
+        if let Some(link) = self.link.as_mut() {
+            link.end();
+        }
     }
 }
 
