@@ -366,11 +366,11 @@ FAULTS = [
         "            _ => end_tree(handle.pid),",
         "            _ => Signalled::Yes,",
     ),
-    ("watch", "} else if heard.elapsed() > config.silence {", "} else if false {"),
+    ("watch", "        if heard.elapsed() > config.silence {", "        if false {"),
     (
         "watch",
-        "            if present(&dog.dir.join(STOP_FILE)) {\n                let dir",
-        "            if false {\n                let dir",
+        "        if !dog.latched && present(&dog.dir.join(STOP_FILE)) {",
+        "        if false {",
     ),
     (
         "watch",
@@ -414,13 +414,21 @@ FAULTS = [
         "        self.late_exits.append(&mut self.run.exits);\n",
         "",
     ),
-    ("broker", "        let _ = self.kernel.actor_exit(&channel.actor, why);", ""),
+    ("broker", "        let _ = self.kernel.actor_exit(&channel.actor, &why);", ""),
     (
         "broker",
         "Ok((index, life, _)) if self.channels[index].life != life => {}",
         "Ok((index, life, _)) if self.channels[index].life != life && false => {}",
     ),
     ("broker", 'Err(_) => Arrival::Closed("unreadable"),', 'Err(_) => Arrival::Closed("closed"),'),
+    # One run from beginning to end.
+    ("run", "    if stopped() {\n        // Said before", "    if false {\n        // Said before"),
+    ("run", "    if !findings.is_empty() {", "    if false {"),
+    (
+        "run",
+        "            SystemState::FullStop if ended != Ended::FullStop => {",
+        "            SystemState::FullStop if false => {",
+    ),
     ("kernel", "                self.run.gone.insert(i);\n", ""),
     ("kernel", "                self.watchdog.forget(actor);\n", ""),
     (
@@ -428,7 +436,11 @@ FAULTS = [
         "            if self.system != SystemState::Ready {\n                self.system = SystemState::FullStop;",
         "            if true {\n                self.system = SystemState::FullStop;",
     ),
-    ("broker", '                self.gone(index, "exited");', ""),
+    (
+        "broker",
+        "channel.orphans_ended = end_tree(channel.process.id()) != Signalled::NotTried;",
+        "channel.orphans_ended = true;",
+    ),
     ("broker", "        if self.closed {\n            return Err", "        if false {\n            return Err"),
     (
         "broker",
@@ -445,6 +457,34 @@ FAULTS = [
         "Some(large) if number.is_f64() && large.abs() > LARGEST => {",
         "Some(large) if number.is_f64() && large.abs() > f64::MAX => {",
     ),
+    ("pala", "    if at < known {", "    if false {"),
+    ("pala", "        self.whole_len += record.len() as u64;\n", ""),
+    (
+        "pala",
+        "let ours = !(arrived > items && whole_table(&held[items..arrived]));",
+        "let ours = true;",
+    ),
+    ("pala", "                    return at + 1 == bytes.len();", "                    return true;"),
+    ("watch", ".partition(|handle| spare && handle.stays);", ".partition(|handle| handle.stays);"),
+    ("watch", "        self.left = stay;\n", "        drop(stay);\n"),
+    ("broker", 'Some(how) => format!("{why}: {how}"),', "Some(_) => why.to_string(),"),
+    (
+        "broker",
+        "taken = taken && wire::write_frame(&mut input, &answer, wire::MAX_ANSWER).is_ok();",
+        "if wire::write_frame(&mut input, &answer, wire::MAX_ANSWER).is_err() {\n                    break;\n                }",
+    ),
+    ("broker", "if !self.followed && self.link.as_mut().is_some_and(Link::has_stopped) {", "if false {"),
+    ("run", ".filter(|(_, how)| how.failed())", ".filter(|_| false)"),
+    ("run", "            dir: Some(base.to_path_buf()),", "            dir: None,"),
+    ("run", "        .filter(|silence| (MIN_SILENCE..=MAX_SILENCE).contains(silence))\n", ""),
+    ("run", ".any(|earlier: &ActorManifest| earlier.id == manifest.id)", ".any(|_: &ActorManifest| false)"),
+    ("run", ".is_ok_and(|file| file.len() > 0);", ".is_ok();"),
+    (
+        "run",
+        "                ended = Ended::FullStop;\n                let left",
+        "                ended = Ended::FullStop;\n                broker.close();\n                let left",
+    ),
+    ("run", "        .filter(|args| args.iter().all(|arg| handable(arg)))\n", ""),
 ]
 
 
