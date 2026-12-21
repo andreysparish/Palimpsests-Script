@@ -84,9 +84,21 @@ def test_a_file_of_scripts_is_read_strictly():
         '[{"\\ud800": 1}]',
         deep,
         "[" * 100000,
+        '[{"a": 1, "a": 2}]',
+        '[{"a": "\\ud800", "a": 1}]',
+        "[1e301]",
+        "[-1" + "0" * 301 + "]",
     ]:
         with pytest.raises(ValueError):
             load_scripts(text)
+    # A whole number too large for 64 bits is read as every reader can hold it.
+    assert load_scripts("[18446744073709551615, 18446744073709551616, -9223372036854775809, 1e300]") == [
+        2**64 - 1,
+        float(2**64),
+        -float(2**63),
+        1e300,
+    ]
+    assert [type(n) for n in load_scripts("[18446744073709551615, 18446744073709551616]")] == [int, float]
     assert load_scripts("[" * MAX_FILE_DEPTH + "]" * MAX_FILE_DEPTH)
 
 
