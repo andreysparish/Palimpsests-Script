@@ -37,6 +37,7 @@ or `{"script": "invalid"}`, `{"policy": "invalid"}`, `{"actors": "invalid"}`.
 
 Calls that are not kernel calls: `journal` sets whether the journal refuses
 writes (`broken`) or breaks on the first event of a kind (`fail_kind`);
+`actor_exit` tells the kernel that an actor's process has ended by itself.
 `watchdog_stop` and `watchdog_reset` act on the watchdog from outside the
 kernel.
 
