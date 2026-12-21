@@ -242,6 +242,8 @@ class Kernel:
         if findings:
             raise PolicyError("policy check failed: " + "; ".join(f.text for f in findings))
         self.states = {}
+        # The old run's actors are no longer the watchdog's to stop or to report on.
+        self.watchdog.clear()
         self._late_moves += self._down_moves
         self._late_stops += self._owed
         self._late_exits += self._exits
@@ -801,7 +803,12 @@ class Kernel:
         if actor_id not in self.actors:
             raise ScriptError(f"no actor named {actor_id!r}")
         if later is not None and actor_id not in self.states:
-            raise later  # no run has begun: there is nothing the exit is an exit from
+            # No run is going on: a start failed, or none was made. The process
+            # ended all the same, and the next run that starts says so.
+            if isinstance(later, StopLatched) and actor_id not in self._gone:
+                self._gone.add(actor_id)
+                self._exits.append((actor_id, reason))
+            raise later
         if self.states[actor_id] in (ActorState.STOPPED, ActorState.KILLED):
             return  # the kernel ended it, and said so then
         self.states[actor_id] = ActorState.STOPPED
