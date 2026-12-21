@@ -286,6 +286,51 @@ fn could_be_next(present: &[u8], expected_seq: Option<u64>, head: Hash) -> bool 
         && (n < 68 || present[36..68] == head)
 }
 
+/// How much of one record is held so that it can be looked at a second
+/// time. A record that ends early and is longer than this is damage.
+const HELD: usize = 16 << 20;
+
+/// Whether what follows a fixed header is a whole record after all, under a
+/// header length other than the one the header gives: its items end
+/// somewhere, and what comes after them is the body the header was written
+/// for. That is a record with a damaged length, not one cut short.
+fn whole_under_another_length(rest: &[u8], digest: &[u8]) -> bool {
+    let mut at = 0;
+    for _ in 0..64 {
+        if at + 4 > rest.len() {
+            break;
+        }
+        at += 4 + usize::from(u16_at(rest, at + 2));
+        if at > rest.len() {
+            break;
+        }
+        let body = &rest[at..];
+        let whole = if digest == [0; 32] {
+            body.is_empty()
+        } else {
+            sha256(body).as_slice() == digest
+        };
+        if whole {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether nothing but zero bytes is left in the input.
+fn only_zeros_left(reader: &mut impl Read) -> io::Result<bool> {
+    let mut chunk = [0; 8192];
+    loop {
+        let got = fill(reader, &mut chunk)?;
+        if chunk[..got].iter().any(|&byte| byte != 0) {
+            return Ok(false);
+        }
+        if got < chunk.len() {
+            return Ok(true);
+        }
+    }
+}
+
 /// Read records from the start of an input and check them.
 ///
 /// Bodies are read through, checked against their digests, and kept only if
@@ -295,10 +340,27 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
     let mut report = Report::default();
     let mut prev: Option<Hash> = None;
     let mut at: u64 = 0;
+    // A byte read to see whether the input had ended, when it had not.
+    let mut ahead: Option<u8> = None;
     loop {
         let mut fixed = [0; FIXED_HEADER_LEN];
-        let have = fill(reader, &mut fixed)?;
+        let mut have = 0;
+        if let Some(byte) = ahead.take() {
+            fixed[0] = byte;
+            have = 1;
+        }
+        have += fill(reader, &mut fixed[have..])?;
         if have == 0 {
+            break;
+        }
+        if fixed[..have].iter().all(|&byte| byte == 0) {
+            // Room the file was given for a record whose bytes never arrived
+            // is zeros to the end. Zeros with anything after them are damage.
+            if only_zeros_left(reader)? {
+                report.torn_at = Some(at);
+            } else {
+                report.damaged_at = Some(at);
+            }
             break;
         }
         let expected_seq = if report.count == 0 {
@@ -329,11 +391,14 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
         let mut next = NextHeader::after(seq);
         let mut header = fixed.to_vec();
         header.resize(header_len, 0);
-        let mut short =
-            fill(reader, &mut header[FIXED_HEADER_LEN..])? < header_len - FIXED_HEADER_LEN;
+        let got = fill(reader, &mut header[FIXED_HEADER_LEN..])?;
+        let mut short = got < header_len - FIXED_HEADER_LEN;
         next.feed(&header[FIXED_HEADER_LEN..]);
+        // What follows the fixed header, held in case the record ends early.
+        let mut held = header[FIXED_HEADER_LEN..FIXED_HEADER_LEN + got].to_vec();
         let mut hasher = Sha256::new();
         let mut body = Vec::new();
+        let mut zeros = true;
         let mut left = body_len;
         let mut chunk = [0; 8192];
         while !short && left > 0 {
@@ -341,19 +406,45 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
             let got = fill(reader, &mut chunk[..want])?;
             hasher.update(&chunk[..got]);
             next.feed(&chunk[..got]);
+            zeros = zeros && chunk[..got].iter().all(|&byte| byte == 0);
+            if held.len() <= HELD {
+                held.extend_from_slice(&chunk[..got]);
+            }
             if keep.is_some() {
                 body.extend_from_slice(&chunk[..got]);
             }
             left -= got as u64;
             short = got < want;
         }
+        let digest = &fixed[124..156];
         if short {
-            if plausible && !next.found {
+            // Cut short by a crash, the record is the start of the next one
+            // and nothing else: no later record follows in what is there, its
+            // header agrees with itself, and what is there is not a whole
+            // record whose length was damaged.
+            let torn = plausible
+                && !next.found
+                && held.len() <= HELD
+                && (body_len == 0) == (digest == [0; 32])
+                && !whole_under_another_length(&held, digest);
+            if torn {
                 report.torn_at = Some(at);
             } else {
                 report.damaged_at = Some(at);
             }
             break;
+        }
+        drop(held);
+        let body_digest = hasher.finalize();
+        if plausible && body_len > 0 && zeros && digest != body_digest.as_slice() {
+            // A whole header and, in place of its body, zeros to the end of
+            // the input: the body never arrived. That is a record cut short.
+            let mut one = [0; 1];
+            if fill(reader, &mut one)? == 0 {
+                report.torn_at = Some(at);
+                break;
+            }
+            ahead = Some(one[0]);
         }
 
         let record_type = u16_at(&header, 8);
@@ -382,7 +473,6 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
             }
         }
         report.next_seq = seq.checked_add(1);
-        let digest = &header[124..156];
         if u16_at(&header, 4) != FORMAT_VERSION || !KNOWN_TYPES.contains(&record_type) {
             report.uninterpretable.push(seq);
         } else {
@@ -413,7 +503,7 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
                     .push((seq, "TLV items do not end at header_len"));
             }
         }
-        if body_len > 0 && digest != hasher.finalize().as_slice() {
+        if body_len > 0 && digest != body_digest.as_slice() {
             report.bad_bodies.push(seq);
         }
         let mut boot_id = [0; 16];
@@ -481,9 +571,16 @@ trait Store {
 
 impl Store for File {
     fn put(&mut self, record: &[u8]) -> io::Result<()> {
-        // One write, then to disk, before anyone is told the record exists.
-        self.write_all(record)?;
-        self.sync_data()
+        // One write at the end, then to disk, before anyone is told the record exists.
+        let before = self.seek(SeekFrom::End(0))?;
+        let put = self.write_all(record).and_then(|()| self.sync_data());
+        if put.is_err() {
+            // Whatever part of it reached the file was never reported as
+            // written. It is taken back if that can be done; if not, the
+            // next opening finds it.
+            let _ = self.set_len(before).and_then(|()| self.sync_data());
+        }
+        put
     }
 }
 
@@ -589,7 +686,8 @@ pub struct PalaJournal {
 }
 
 impl PalaJournal {
-    /// Begin a new journal. The file must not exist; it gets a `GENESIS` record.
+    /// Begin a new journal. The file must not exist, or be empty — as a
+    /// crash while one was being made leaves it; it gets a `GENESIS` record.
     ///
     /// `boot_id` must be unique to this opening and not all zero; the caller
     /// draws it from the system's random source.
@@ -601,11 +699,21 @@ impl PalaJournal {
         let fail = |what: &str, error: io::Error| format!("{}: {what}: {error}", path.display());
         let file = OpenOptions::new()
             .read(true)
-            .append(true)
-            .create_new(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
             .open(&path)
             .map_err(|error| fail("cannot create", error))?;
         lock(&file, &path)?;
+        let there = file
+            .metadata()
+            .map_err(|error| fail("cannot read", error))?;
+        if !there.is_file() || there.len() != 0 {
+            return Err(format!(
+                "{}: cannot create: there is something in it already",
+                path.display()
+            ));
+        }
         let chain = Chain {
             boot_id,
             seq: Some(0),
@@ -636,11 +744,10 @@ impl PalaJournal {
     /// `set_aside_torn_tail` deals with a record cut short by a crash.
     pub fn open(path: impl AsRef<Path>, boot_id: BootId) -> Result<Self, String> {
         let path = path.as_ref().to_path_buf();
-        let refuse = |why: String| Err(format!("{}: {why}", path.display()));
         let fail = |what: &str, error: io::Error| format!("{}: {what}: {error}", path.display());
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .read(true)
-            .append(true)
+            .write(true)
             .open(&path)
             .map_err(|error| fail("cannot open", error))?;
         if !file
@@ -648,57 +755,33 @@ impl PalaJournal {
             .map_err(|error| fail("cannot read", error))?
             .is_file()
         {
-            return refuse("not a file".into());
+            return Err(format!("{}: not a file", path.display()));
         }
         lock(&file, &path)?;
-        let report =
-            scan(&mut BufReader::new(&file), None).map_err(|error| fail("cannot read", error))?;
-        if let Some(at) = report.damaged_at {
-            return refuse(format!("damaged at byte {at}: what is there is not a record, nor the start of the next one"));
-        }
-        if let Some(at) = report.torn_at {
-            return refuse(format!(
-                "ends in part of a record at byte {at}; set the torn tail aside before opening"
-            ));
-        }
-        if !report.chain_ok() {
-            return refuse(format!(
-                "the chain is not sound ({} breaks, {} gaps, {} violations); not appending to it",
-                report.breaks.len(),
-                report.gaps.len(),
-                report.violations.len()
-            ));
-        }
-        if let Some(seq) = report.bad_bodies.first() {
-            return refuse(format!(
-                "the body of record {seq} is not the one its header was written for"
-            ));
-        }
-        let Some(head) = report.head else {
-            return refuse("empty: a journal begins with `create`".into());
-        };
-        if report.first_seq != Some(0) {
-            return refuse(
-                "the chain does not start at seq 0; it was not written by this journal".into(),
-            );
-        }
-        if boot_id == [0; 16] || report.boot_ids.contains(&boot_id) {
-            return refuse(
-                "the boot id is all zeros or already in the file; each opening needs its own"
-                    .into(),
-            );
-        }
-        let chain = Chain {
-            boot_id,
-            seq: report.next_seq,
-            count: report.count,
-            head,
-            last_ns: 0,
-            broken: false,
-        };
+        let (report, _) = settle(&mut file, &path, false)?;
+        let chain = continued(&report, boot_id, &path)?;
         let mut journal = PalaJournal { path, file, chain };
         journal.chain.write(&mut journal.file, BOOT, 0, &[])?;
         Ok(journal)
+    }
+
+    /// Take the file up again after a write to it failed, without letting go
+    /// of it: what the failed write left at the end is set aside as a torn
+    /// tail, the whole file is read and checked as `open` does, and a `BOOT`
+    /// record with a new `boot_id` continues the chain.
+    ///
+    /// Gives where a torn tail was set aside to, if there was one. On an
+    /// error the journal stays failed and the file is as it was, except that
+    /// a torn tail may have been set aside.
+    pub fn reopen(&mut self, boot_id: BootId) -> Result<Option<PathBuf>, String> {
+        self.chain.broken = true; // until the file has been read again, nothing is written
+        let (report, aside) = settle(&mut self.file, &self.path, true)?;
+        let mut chain = continued(&report, boot_id, &self.path)?;
+        let written = chain.write(&mut self.file, BOOT, 0, &[]);
+        self.chain = chain;
+        written
+            .map(|()| aside)
+            .map_err(|why| format!("{}: {why}", self.path.display()))
     }
 
     /// The hash of the last record written: the head of the chain.
@@ -728,38 +811,85 @@ impl Journal for PalaJournal {
     }
 }
 
-/// Deal with a record cut short by a crash: copy the bytes after the last
-/// whole record to a file beside the journal, then cut them off the journal.
-///
-/// Only the beginning of the one record that would have come next counts as
-/// a torn tail: such a record was never reported as written, so nothing
-/// acted on it, and what is removed is kept beside the journal all the same.
-/// A file damaged in any other way is refused and left as it is: cutting
-/// there could remove records that were written and acted on.
-///
-/// Gives the path the bytes were set aside to, or `None` if the file ends in
-/// a whole record and nothing was done. Safe to run again after a crash
-/// part-way through.
-pub fn set_aside_torn_tail(path: impl AsRef<Path>) -> Result<Option<PathBuf>, String> {
-    let path = path.as_ref();
+/// Read a journal's file from its start and say what is in it. A file that
+/// is damaged is refused. One that ends in part of a record is refused too,
+/// unless `cut` is given: then that part is set aside and the file read again.
+fn settle(file: &mut File, path: &Path, cut: bool) -> Result<(Report, Option<PathBuf>), String> {
     let fail = |what: &str, error: io::Error| format!("{}: {what}: {error}", path.display());
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .map_err(|error| fail("cannot open", error))?;
-    lock(&file, path)?;
-    let report =
-        scan(&mut BufReader::new(&file), None).map_err(|error| fail("cannot read", error))?;
+    let read = |file: &mut File| {
+        file.seek(SeekFrom::Start(0))
+            .and_then(|_| scan(&mut BufReader::new(&*file), None))
+            .map_err(|error| fail("cannot read", error))
+    };
+    let report = read(file)?;
     if let Some(at) = report.damaged_at {
         return Err(format!(
-            "{}: damaged at byte {at}, which is not a torn tail; nothing was changed",
+            "{}: damaged at byte {at}: what is there is not a record, nor the start of the next one; nothing was changed",
             path.display()
         ));
     }
     let Some(at) = report.torn_at else {
-        return Ok(None);
+        return Ok((report, None));
     };
+    if !cut {
+        return Err(format!(
+            "{}: ends in part of a record at byte {at}; set the torn tail aside before opening",
+            path.display()
+        ));
+    }
+    let aside = cut_tail(file, path, at)?;
+    let report = read(file)?;
+    if report.damaged_at.is_some() || report.torn_at.is_some() {
+        return Err(format!(
+            "{}: still does not end in a whole record",
+            path.display()
+        ));
+    }
+    Ok((report, Some(aside)))
+}
+
+/// The chain a new opening continues, if what was read can be continued.
+fn continued(report: &Report, boot_id: BootId, path: &Path) -> Result<Chain, String> {
+    let refuse = |why: String| Err(format!("{}: {why}", path.display()));
+    if !report.chain_ok() {
+        return refuse(format!(
+            "the chain is not sound ({} breaks, {} gaps, {} violations); not appending to it",
+            report.breaks.len(),
+            report.gaps.len(),
+            report.violations.len()
+        ));
+    }
+    if let Some(seq) = report.bad_bodies.first() {
+        return refuse(format!(
+            "the body of record {seq} is not the one its header was written for"
+        ));
+    }
+    let Some(head) = report.head else {
+        return refuse("empty: a journal begins with `create`".into());
+    };
+    if report.first_seq != Some(0) {
+        return refuse(
+            "the chain does not start at seq 0; it was not written by this journal".into(),
+        );
+    }
+    if boot_id == [0; 16] || report.boot_ids.contains(&boot_id) {
+        return refuse(
+            "the boot id is all zeros or already in the file; each opening needs its own".into(),
+        );
+    }
+    Ok(Chain {
+        boot_id,
+        seq: report.next_seq,
+        count: report.count,
+        head,
+        last_ns: 0,
+        broken: false,
+    })
+}
+
+/// Copy what is in the file from `at` on to a file beside it, then cut it off.
+fn cut_tail(file: &mut File, path: &Path, at: u64) -> Result<PathBuf, String> {
+    let fail = |what: &str, error: io::Error| format!("{}: {what}: {error}", path.display());
     let mut tail = Vec::new();
     file.seek(SeekFrom::Start(at))
         .and_then(|_| file.read_to_end(&mut tail))
@@ -786,6 +916,12 @@ pub fn set_aside_torn_tail(path: impl AsRef<Path>) -> Result<Option<PathBuf>, St
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 if std::fs::read(&aside).map_err(|error| bad("cannot read", error))? == tail {
+                    // The run that left it may not have got it to disk.
+                    OpenOptions::new()
+                        .write(true)
+                        .open(&aside)
+                        .and_then(|copy| copy.sync_all())
+                        .map_err(|error| bad("cannot make durable", error))?;
                     break aside;
                 }
                 number += 1;
@@ -799,7 +935,31 @@ pub fn set_aside_torn_tail(path: impl AsRef<Path>) -> Result<Option<PathBuf>, St
     file.set_len(at)
         .and_then(|()| file.sync_all())
         .map_err(|error| fail("cannot cut", error))?;
-    Ok(Some(aside))
+    Ok(aside)
+}
+
+/// Deal with a record cut short by a crash: copy the bytes after the last
+/// whole record to a file beside the journal, then cut them off the journal.
+///
+/// Only what a crash during the write of the next record would leave counts
+/// as a torn tail: the beginning of that record, or room for it that holds
+/// only zeros. Such a record was never reported as written, so nothing
+/// acted on it, and what is removed is kept beside the journal all the same.
+/// A file damaged in any other way is refused and left as it is: cutting
+/// there could remove records that were written and acted on.
+///
+/// Gives the path the bytes were set aside to, or `None` if the file ends in
+/// a whole record and nothing was done. Safe to run again after a crash
+/// part-way through.
+pub fn set_aside_torn_tail(path: impl AsRef<Path>) -> Result<Option<PathBuf>, String> {
+    let path = path.as_ref();
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| format!("{}: cannot open: {error}", path.display()))?;
+    lock(&file, path)?;
+    settle(&mut file, path, true).map(|(_, aside)| aside)
 }
 
 #[cfg(test)]
@@ -1155,7 +1315,9 @@ mod tests {
         bytes[third + 6..third + 8].copy_from_slice(&9_000_u16.to_le_bytes());
         damaged(&bytes, third);
         // Bytes after the last record that are not the start of the next one.
-        for junk in [&b"x"[..], b"PALX", b"PALA\x02\x00", &[0; 200]] {
+        let mut zeros_then_more = vec![0; 200];
+        zeros_then_more.push(7);
+        for junk in [&b"x"[..], b"PALX", b"PALA\x02\x00", &zeros_then_more] {
             damaged(&[&good[..], junk].concat(), good.len());
         }
         // The start of a record with the wrong seq, or not linked to the head.
@@ -1169,6 +1331,120 @@ mod tests {
         damaged(&[&good[..], &unlinked[..160]].concat(), good.len());
         // And bytes that are no record at all.
         damaged(b"not a journal", 0);
+    }
+
+    #[test]
+    fn a_whole_last_record_with_a_damaged_length_is_damage_and_not_a_torn_tail() {
+        // Cutting here would remove a record that was written and acted on.
+        let records = chain(3);
+        let good = bytes_of(&records);
+        let last = bytes_of(&records[..3]).len();
+        let empty_body = {
+            let mut records = chain(2);
+            let head = sha256(&records[2].0.encode());
+            records.push((Header::new(BOOT, 3, [2; 16], head, 0, b""), Vec::new()));
+            bytes_of(&records)
+        };
+        for (bytes, flips) in [
+            (&good, &[(121, 1_u8), (123, 0x40), (7, 1), (7, 0x40)][..]),
+            (&empty_body, &[(7, 1), (120, 1), (123, 0x40)][..]),
+        ] {
+            for &(at, flip) in flips {
+                let mut bytes = bytes.clone();
+                bytes[last + at] ^= flip;
+                let (report, _) = verify_chain(&bytes);
+                assert_eq!(
+                    (report.damaged_at, report.torn_at, report.count),
+                    (Some(last as u64), None, 3),
+                    "byte {at} changed by {flip}"
+                );
+            }
+        }
+        // The same record truly cut short, at every length, is a torn tail.
+        for cut in last + 1..good.len() {
+            let (report, _) = verify_chain(&good[..cut]);
+            assert_eq!(
+                (report.torn_at, report.damaged_at),
+                (Some(last as u64), None),
+                "cut at {cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn room_for_a_record_whose_bytes_never_arrived_is_a_torn_tail() {
+        let records = chain(3);
+        let good = bytes_of(&records);
+        let last = bytes_of(&records[..3]).len();
+        // Zeros to the end, after the last whole record.
+        for zeros in [1, 30, 156, 300, 20_000] {
+            let (report, _) = verify_chain(&[&good[..], &vec![0; zeros]].concat());
+            assert_eq!(
+                (report.torn_at, report.damaged_at, report.count),
+                (Some(good.len() as u64), None, 4)
+            );
+        }
+        // A whole header, and zeros where its body should be.
+        let body_at = last + records[3].0.encode().len();
+        let mut bytes = good.clone();
+        bytes[body_at..].fill(0);
+        let (report, _) = verify_chain(&bytes);
+        assert_eq!(
+            (report.torn_at, report.damaged_at, report.count),
+            (Some(last as u64), None, 3)
+        );
+        assert!(report.bad_bodies.is_empty() && report.chain_ok());
+        // Not at the end of the file, that is a record whose body is wrong, and it stays.
+        let mut records = chain(4);
+        records[3].1.fill(0);
+        let report = read(&records);
+        assert_eq!(
+            (report.torn_at, report.damaged_at, report.count),
+            (None, None, 5)
+        );
+        assert_eq!(report.bad_bodies, [3]);
+        // And a body that is wrong and not zeros is never a torn tail.
+        let mut bytes = good.clone();
+        bytes[body_at] ^= 1;
+        let (report, _) = verify_chain(&bytes);
+        assert_eq!((report.torn_at, report.bad_bodies), (None, vec![3]));
+    }
+
+    #[test]
+    fn a_journal_takes_its_own_file_up_again_after_a_failed_write() {
+        let path = std::env::temp_dir().join(format!("pscript-pala-reopen-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut journal = PalaJournal::create(&path, [1; 16]).unwrap();
+        journal.append(5, "x", Fields::new()).unwrap();
+        // A write that failed part-way and could not be taken back.
+        let part = Header::new(EVENT, 2, [1; 16], journal.head(), 6, b"{}").encode();
+        journal.file.write_all(&part[..90]).unwrap();
+        journal.chain.broken = true;
+        assert!(journal.append(7, "y", Fields::new()).is_err());
+        // Nobody else can have the file, and the journal need not let go of it.
+        assert!(PalaJournal::open(&path, [2; 16])
+            .unwrap_err()
+            .contains("in use"));
+        let aside = journal
+            .reopen([2; 16])
+            .unwrap()
+            .expect("the tail was set aside");
+        assert_eq!(std::fs::read(&aside).unwrap(), &part[..90]);
+        journal.append(8, "z", Fields::new()).unwrap();
+        assert_eq!(journal.len(), 4);
+        // Each opening needs an id of its own; refused, the journal stays failed.
+        assert!(journal.reopen([2; 16]).unwrap_err().contains("boot id"));
+        assert!(journal.append(9, "y", Fields::new()).is_err());
+        // With nothing torn, it only begins a new opening.
+        assert_eq!(journal.reopen([3; 16]).unwrap(), None);
+        journal.append(9, "y", Fields::new()).unwrap();
+        drop(journal);
+        let report = verify_file(&path).unwrap();
+        assert!(report.chain_ok() && report.whole());
+        assert_eq!((report.count, report.boot_ids.len()), (6, 3));
+        for file in [&path, &aside] {
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     struct Failing {
