@@ -67,6 +67,7 @@ fn stub(test: &str, actor: &str, steps: Value) -> (Spawn, PathBuf) {
         program: env!("CARGO_BIN_EXE_pscript-stub-actor").into(),
         args: vec![steps_file.into(), answers.clone().into()],
         env: Vec::new(),
+        dir: None,
     };
     (spawn, answers)
 }
@@ -408,7 +409,15 @@ fn a_process_that_ends_by_itself_is_on_the_record_and_its_actor_is_stopped() {
         .iter()
         .map(|event| {
             let text = |key: &str| event[key].as_str().unwrap().to_string();
-            (text("actor"), text("reason"))
+            // The reason, and after it how the process ended.
+            let reason = text("reason");
+            let (why, how) = reason.split_once(": ").unwrap();
+            if text("actor") == "worker" {
+                assert_eq!(how, "exit 0", "it ended by itself, and well");
+            } else {
+                assert_eq!(how, "ended by the kernel");
+            }
+            (text("actor"), why.to_string())
         })
         .collect();
     exits.sort();
@@ -639,15 +648,24 @@ fn a_process_that_ends_while_its_child_holds_its_pipes_is_still_seen_to_end() {
     let (worker, worker_answers) = stub(
         "orphan",
         "worker",
-        json!([{"stub": "child", "pid_file": pid_file}]),
+        json!([
+            {"stub": "child", "pid_file": pid_file},
+            // Its last words, sent without waiting for any answer.
+            {"stub": "deaf", "count": 12, "then": "go on",
+             "request": {"id": 1, "op": "signal", "signal": "note"}},
+        ]),
     );
     let mut broker = Broker::new(kernel(), vec![worker]).unwrap();
     broker.start().unwrap();
+    // It is long gone before anything it sent is read.
+    std::thread::sleep(Duration::from_millis(400));
     assert!(broker.run_until_ended(&["worker"], LIMIT));
     assert!(worker_answers.exists(), "it ended by itself");
     let exits = events(&broker, "actor_exit");
     assert_eq!(exits.len(), 1);
-    assert_eq!(exits[0]["reason"], "exited");
+    assert_eq!(exits[0]["reason"], "closed: exit 0");
+    // Everything it sent before it ended is dealt with before its exit is told.
+    assert_eq!(events(&broker, "signal").len(), 12);
     // And what it started went with it.
     assert!(gone(&fs::read_to_string(&pid_file).unwrap()));
 }
