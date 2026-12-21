@@ -206,9 +206,11 @@ fn an_actor_is_who_its_pipe_says_and_cannot_do_what_an_operator_does() {
         ]
     );
     assert_eq!(broker.kernel().system(), SystemState::Running);
+    // It did nothing an operator does: it is stopped only because its process has ended.
+    assert!(events(&broker, "stop_effect").is_empty());
     assert_eq!(
         broker.kernel().state_of("planner"),
-        Some(ActorState::Running)
+        Some(ActorState::Stopped)
     );
 }
 
@@ -274,8 +276,8 @@ fn requests_that_cannot_be_read_are_denials_and_are_bounded() {
     );
     assert_eq!(answers(&worker_answers)[0]["id"], Value::Null);
     assert_eq!(answers(&worker_answers)[3]["id"], 1);
-    assert_eq!(broker.kernel().state_of("worker"), Some(ActorState::Paused));
     assert_eq!(events(&broker, "stop_effect")[0]["cause"], "budget:denials");
+    assert_eq!(events(&broker, "stop_effect")[0]["state"], "paused");
     assert_eq!(
         events(&broker, "denied").len(),
         5,
@@ -385,16 +387,108 @@ fn a_process_follows_what_the_kernel_decides_about_its_actor() {
         !planner_answers.exists(),
         "the planner was ended before it finished"
     );
-    // The processes are gone; a reset permits a start, and the broker refuses one without them.
-    broker.reset_full_stop("op", None).unwrap();
-    assert!(broker
-        .start()
-        .unwrap_err()
-        .to_string()
-        .contains("a new run needs a new broker"));
-    assert_eq!(broker.kernel().system(), SystemState::Ready);
+    // No process ended by the kernel is recorded as having ended by itself.
+    assert!(events(&broker, "actor_exit").is_empty());
     broker.close();
     assert!(!broker.is_open("safe"));
+}
+
+#[test]
+fn a_process_that_ends_by_itself_is_on_the_record_and_its_actor_is_stopped() {
+    let (worker, _) = stub(
+        "exits",
+        "worker",
+        json!([{"op": "signal", "signal": "note"}]),
+    );
+    let (planner, _) = stub("exits", "planner", json!([{"stub": "huge"}]));
+    let mut broker = Broker::new(kernel(), vec![worker, planner, asleep("exits", "safe")]).unwrap();
+    broker.start().unwrap();
+    assert!(broker.run_until_ended(&["worker", "planner"], LIMIT));
+    let mut exits: Vec<(String, String)> = events(&broker, "actor_exit")
+        .iter()
+        .map(|event| {
+            let text = |key: &str| event[key].as_str().unwrap().to_string();
+            (text("actor"), text("reason"))
+        })
+        .collect();
+    exits.sort();
+    assert_eq!(
+        exits,
+        [
+            ("planner".to_string(), "unreadable".to_string()),
+            ("worker".to_string(), "closed".to_string())
+        ]
+    );
+    for actor in ["worker", "planner"] {
+        assert_eq!(broker.kernel().state_of(actor), Some(ActorState::Stopped));
+    }
+    // An operator cannot bring back an actor that has no process.
+    broker.operator_resume("op", "@all").unwrap();
+    assert_eq!(
+        broker.kernel().state_of("worker"),
+        Some(ActorState::Stopped)
+    );
+    // Each exit is recorded once, however long the broker goes on.
+    for _ in 0..5 {
+        broker.step(Duration::from_millis(10));
+    }
+    assert_eq!(events(&broker, "actor_exit").len(), 2);
+    assert_eq!(broker.kernel().system(), SystemState::Running);
+}
+
+#[test]
+fn a_new_run_gets_a_process_for_every_actor_again() {
+    let (worker, worker_answers) = stub(
+        "again",
+        "worker",
+        json!([{"op": "signal", "signal": "note"}, {"stub": "sleep", "ms": 60000}]),
+    );
+    let mut broker = Broker::new(
+        kernel(),
+        vec![worker, asleep("again", "planner"), asleep("again", "safe")],
+    )
+    .unwrap();
+    broker.start().unwrap();
+    until(&mut broker, "the worker's signal", |b| {
+        events(b, "signal").len() == 1
+    });
+    broker.full_stop("op", "button");
+    assert!(!broker.is_open("worker") && !broker.is_open("planner") && broker.is_open("safe"));
+    // Not while the stop is in effect.
+    assert!(broker.start().is_err());
+    assert!(!broker.is_open("worker"));
+    broker.reset_full_stop("op", None).unwrap();
+    assert!(!broker.is_open("worker"), "a reset starts nothing");
+    broker.start().unwrap();
+    assert!(broker.is_open("worker") && broker.is_open("planner") && broker.is_open("safe"));
+    assert_eq!(broker.kernel().system(), SystemState::Running);
+    // The new process is the worker, from its beginning.
+    until(&mut broker, "the new worker's signal", |b| {
+        events(b, "signal").len() == 2
+    });
+    assert_eq!(
+        broker.kernel().state_of("worker"),
+        Some(ActorState::Running)
+    );
+    // What the first process left behind is not taken for the second one's.
+    for _ in 0..10 {
+        broker.step(Duration::from_millis(10));
+    }
+    assert!(broker.is_open("worker"));
+    assert!(events(&broker, "actor_exit").is_empty());
+    assert!(!worker_answers.exists());
+}
+
+#[test]
+fn an_actor_gone_before_the_start_has_a_process_when_the_run_begins() {
+    let (worker, _) = stub("early-exit", "worker", json!([]));
+    let mut broker = Broker::new(kernel(), vec![worker]).unwrap();
+    // It has nothing to do and ends at once; nothing is recorded, as nothing has started.
+    assert!(broker.run_until_ended(&["worker"], LIMIT));
+    assert!(broker.kernel().journal().events.is_empty());
+    broker.start().unwrap();
+    assert!(broker.run_until_ended(&["worker"], LIMIT));
+    assert_eq!(events(&broker, "actor_exit").len(), 1);
 }
 
 #[test]
@@ -535,4 +629,34 @@ fn what_an_operator_puts_in_place_of_a_message_must_fit_where_a_message_fits() {
     // One that fits goes on to the kernel, which knows no such held message.
     let error = broker.replace(0, "op", body(1000)).unwrap_err();
     assert!(!error.to_string().contains("larger than"), "{error}");
+}
+
+/// An actor can end while something it started still holds its pipes open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_that_ends_while_its_child_holds_its_pipes_is_still_seen_to_end() {
+    let pid_file = file("orphan", "worker", "pid");
+    let (worker, worker_answers) = stub(
+        "orphan",
+        "worker",
+        json!([{"stub": "child", "pid_file": pid_file}]),
+    );
+    let mut broker = Broker::new(kernel(), vec![worker]).unwrap();
+    broker.start().unwrap();
+    assert!(broker.run_until_ended(&["worker"], LIMIT));
+    assert!(worker_answers.exists(), "it ended by itself");
+    let exits = events(&broker, "actor_exit");
+    assert_eq!(exits.len(), 1);
+    assert_eq!(exits[0]["reason"], "exited");
+    // And what it started went with it.
+    assert!(gone(&fs::read_to_string(&pid_file).unwrap()));
+}
+
+#[test]
+fn a_closed_broker_starts_nothing_more() {
+    let mut broker = Broker::new(kernel(), vec![asleep("closed", "worker")]).unwrap();
+    broker.close();
+    let error = broker.start().unwrap_err().to_string();
+    assert!(error.contains("the broker is closed"), "{error}");
+    assert!(!broker.is_open("worker"));
 }
