@@ -212,3 +212,40 @@ fn a_clock_before_zero_reads_as_zero() {
     kernel.start().unwrap();
     assert!(kernel.journal().events.iter().all(|event| event.ts_ns == 0));
 }
+
+#[test]
+fn a_journal_is_repaired_where_it_is_while_the_kernel_is_not_serving() {
+    let now = Rc::new(Cell::new(1));
+    let mut kernel = kernel(&now);
+    kernel.start().unwrap();
+    // Not while it is in use.
+    assert!(matches!(
+        kernel.repair_journal("op", |_| Ok(())),
+        Err(Error::Script(_))
+    ));
+    kernel.journal_mut().broken = true;
+    assert!(kernel.send(task("lost")).is_err());
+    assert_eq!(kernel.system(), SystemState::JournalDown);
+    // A repair that fails says why and changes nothing.
+    assert!(matches!(
+        kernel.repair_journal("op", |_| Err("still no disk".into())),
+        Err(Error::JournalUnavailable(why)) if why == "still no disk"
+    ));
+    assert!(kernel.recover_journal("op", None).is_err());
+    // The journal the kernel holds is mended, not replaced: what it held is still there.
+    let held = kernel.journal().events.len();
+    kernel
+        .repair_journal("op", |journal| {
+            journal.broken = false;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        kernel.system(),
+        SystemState::JournalDown,
+        "repairing does not recover"
+    );
+    kernel.recover_journal("op", None).unwrap();
+    assert_eq!(kernel.system(), SystemState::Running);
+    assert!(kernel.journal().events.len() > held);
+}
