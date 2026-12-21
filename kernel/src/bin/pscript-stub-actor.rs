@@ -7,7 +7,8 @@
 //!   until its answer is `ok` with something in it;
 //! - `{"stub": "raw", "text": "..."}`: send these bytes as a frame, whatever they are;
 //! - `{"stub": "huge"}`: announce a frame far too large, then wait to be ended;
-//! - `{"stub": "deaf", "count": n, "request": {...}}`: send the request n times and read no answers, then wait;
+//! - `{"stub": "deaf", "count": n, "request": {...}}`: send the request n times and read no answers, then wait
+//!   (with `"then": "go on"`, do not wait);
 //! - `{"stub": "burst", "requests": [...]}`: send all of them at once, reading answers alongside;
 //! - `{"stub": "env", "name": "..."}`: note what that environment variable holds;
 //! - `{"stub": "child", "pid_file": "..."}`: start a process of its own and write its id there;
@@ -78,7 +79,9 @@ fn run(steps: &[Value]) -> Option<Vec<Value>> {
                     )
                     .ok()?;
                 }
-                sleep(Duration::from_secs(60));
+                if step["then"] != "go on" {
+                    sleep(Duration::from_secs(60));
+                }
             }
             Some("burst") => {
                 // Send every request before reading any answer, with a reader alongside.
