@@ -1,0 +1,585 @@
+//! One run from beginning to end: a policy, the actors as processes, a
+//! journal in a file, and the watchdog.
+//!
+//! A run is described by one table (JSON):
+//!
+//! ```text
+//! {"policy":   { … the policy … },
+//!  "actors":   [{"manifest": { … }, "program": "…", "args": ["…"], "env": {"NAME": "value"}}, …],
+//!  "journal":  "run.pala",
+//!  "watchdog": {"dir": "watch", "silence_ms": 2000, "program": "pscript-watchdog"}}
+//! ```
+//!
+//! Paths that are not absolute are taken from where the description is,
+//! and that is also the directory every actor's process starts in. A
+//! program named without a directory is looked for on the `PATH` of whoever
+//! starts the run, once, before anything starts; an actor's own `PATH` (in
+//! its `env`) plays no part in that. `args` and `env` may be left out, and
+//! so may the watchdog's `program`: it is then looked for beside the program
+//! that is running, where `pscript-launch` must be too. A key that is not
+//! known is refused, so that nothing is thought to be set that is not.
+//!
+//! What happens, in order: the description, the policy and the manifests
+//! are read and checked, and every program is looked for; with anything
+//! wrong nothing is made and nothing starts. Then the journal is begun, or
+//! continued if the file is there; the watchdog and every actor's process
+//! are started; the run begins. A start that fails from here on has left an
+//! opening in the journal. The run goes on until no actor has a process any
+//! more.
+//!
+//! After a full stop the fallback and operator actors are left running, and
+//! the run goes on holding them until they end. They run only as long as
+//! the run does: when its program is ended, the watchdog ends them too.
+//!
+//! The operator's stop is the `stop` file in the watchdog's directory. A
+//! run there can begin again only once that file has been removed.
+//!
+//! There is always a watchdog: nothing runs without the stop within reach.
+//!
+//! What is said on the output never holds the run up: lines that cannot be
+//! written in time are left out, and their number is said.
+//!
+//! Not here yet:
+//!
+//! - no limit on how long a run may take;
+//! - no way for an operator to approve, reject or replace a held message, to
+//!   stop or resume one actor, or to repair the journal, while the run goes on;
+//! - the id of each opening of the journal is made from the time, the
+//!   process and the journal's head, not from a source of randomness.
+
+use std::fmt::Write as _;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::broker::{Broker, Spawn};
+use crate::journal::{Fields, Journal};
+use crate::kernel::{Kernel, SystemState};
+use crate::model::{parse_manifest, ActorManifest};
+use crate::pala::{set_aside_torn_tail, verify_file, PalaJournal};
+use crate::policy::{check, parse_policy, Policy};
+use crate::watch::{Watch, MAX_SILENCE, MIN_SILENCE, STOP_FILE};
+
+/// How a run ended, as the number the program ends with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// Every actor's process ended, and nothing stopped the run.
+    Done = 0,
+    /// Nothing was started: the description, the policy or the journal would not do.
+    Refused = 1,
+    /// A full stop ended the run.
+    FullStop = 3,
+    /// The journal could not be written; the run was ended.
+    JournalDown = 4,
+    /// Every actor's process ended and nothing stopped the run, but a
+    /// process ended by itself with a failure.
+    ActorFailed = 5,
+}
+
+/// How many lines may wait to be written out.
+const LINES: usize = 1024;
+/// How long the end of a run waits for its last lines to be written out.
+const LAST_LINES: Duration = Duration::from_secs(2);
+
+/// Where lines are said without waiting: they are written out by a thread
+/// of their own, and a line there is no room for is left out and counted.
+#[derive(Clone)]
+struct Lines {
+    queue: SyncSender<String>,
+    left_out: Arc<AtomicU64>,
+}
+
+impl Lines {
+    fn new(mut out: impl Write + Send + 'static) -> (Lines, Receiver<()>) {
+        let (queue, lines) = sync_channel::<String>(LINES);
+        let (done, ended) = sync_channel(1);
+        let left_out = Arc::new(AtomicU64::new(0));
+        let count = Arc::clone(&left_out);
+        std::thread::spawn(move || {
+            let mut write = |line: &str| {
+                let missed = count.swap(0, Ordering::Relaxed);
+                if missed > 0 {
+                    let _ = writeln!(
+                        out,
+                        "({missed} line(s) left out: they were not read in time)"
+                    );
+                }
+                let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+            };
+            while let Ok(line) = lines.recv() {
+                write(&line);
+            }
+            let _ = done.send(());
+        });
+        (Lines { queue, left_out }, ended)
+    }
+
+    fn say(&self, line: String) {
+        if let Err(TrySendError::Full(_)) = self.queue.try_send(line) {
+            self.left_out.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A journal that also says what it records, one line an event.
+struct Told {
+    journal: PalaJournal,
+    out: Option<Lines>,
+}
+
+impl Journal for Told {
+    fn append(&mut self, ts_ns: i64, kind: &str, fields: Fields) -> Result<(), String> {
+        let line = self
+            .out
+            .is_some()
+            .then(|| format!("{kind} {}", Value::Object(fields.clone())));
+        self.journal.append(ts_ns, kind, fields)?;
+        // Said only once it is kept, and never waited for: what is shown is not what is kept.
+        if let (Some(out), Some(line)) = (&self.out, line) {
+            out.say(line);
+        }
+        Ok(())
+    }
+}
+
+/// What a description asks for, read and checked.
+struct Plan {
+    policy: Policy,
+    manifests: Vec<ActorManifest>,
+    spawns: Vec<Spawn>,
+    journal: PathBuf,
+    watch: Watch,
+}
+
+fn table<'a>(
+    value: &'a Value,
+    what: &str,
+    keys: &[&str],
+) -> Result<&'a Map<String, Value>, String> {
+    let table = value
+        .as_object()
+        .ok_or_else(|| format!("{what} must be a table"))?;
+    match table.keys().find(|key| !keys.contains(&key.as_str())) {
+        Some(key) => Err(format!("{what} has a key that is not known: {key:?}")),
+        None => Ok(table),
+    }
+}
+
+fn text<'a>(table: &'a Map<String, Value>, what: &str, key: &str) -> Result<&'a str, String> {
+    table
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| format!("{what} needs {key:?}, as text"))
+}
+
+/// A path from the description: as given if absolute, else from where the description is.
+fn placed(base: &Path, path: &str) -> PathBuf {
+    let path = Path::new(path);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
+/// A program from the description, found. Anything with a directory in it
+/// is a path like any other; a bare name is looked for on the `PATH` of
+/// whoever starts the run.
+fn program(base: &Path, name: &str) -> Result<PathBuf, String> {
+    let names = |path: PathBuf| {
+        let mut with = path.clone().into_os_string();
+        with.push(std::env::consts::EXE_SUFFIX);
+        [path, PathBuf::from(with)]
+    };
+    let found = if Path::new(name).components().count() > 1 {
+        names(placed(base, name))
+            .into_iter()
+            .find(|path| path.is_file())
+    } else {
+        std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .flat_map(|dir| names(dir.join(name)))
+                .find(|path| path.is_file())
+        })
+    };
+    found.ok_or_else(|| format!("the program {name:?} is not found"))
+}
+
+/// A text that can be handed to a process.
+fn handable(text: &str) -> bool {
+    !text.contains('\0')
+}
+
+fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
+    let run = table(
+        description,
+        "the run",
+        &["policy", "actors", "journal", "watchdog"],
+    )?;
+    let policy = run.get("policy").ok_or("the run needs a \"policy\"")?;
+    let policy = parse_policy(policy).map_err(|error| error.to_string())?;
+    let actors = run
+        .get("actors")
+        .and_then(Value::as_array)
+        .ok_or("the run needs \"actors\", a list")?;
+    let (mut manifests, mut spawns) = (Vec::new(), Vec::new());
+    for actor in actors {
+        let actor = table(actor, "an actor", &["manifest", "program", "args", "env"])?;
+        let manifest = actor
+            .get("manifest")
+            .ok_or("an actor needs a \"manifest\"")?;
+        let manifest = parse_manifest(manifest).map_err(|error| error.to_string())?;
+        let what = format!("the actor {:?}", manifest.id);
+        let args = match actor.get("args") {
+            None => Vec::new(),
+            Some(args) => args
+                .as_array()
+                .and_then(|args| args.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+                .filter(|args| args.iter().all(|arg| handable(arg)))
+                .ok_or_else(|| format!("{what}: \"args\" must be a list of texts"))?
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        };
+        let env = match actor.get("env") {
+            None => Vec::new(),
+            Some(env) => env
+                .as_object()
+                .and_then(|env| {
+                    env.iter()
+                        .map(|(name, value)| {
+                            let value = value.as_str()?;
+                            let fit = !name.is_empty()
+                                && !name.contains('=')
+                                && handable(name)
+                                && handable(value);
+                            fit.then(|| (name.into(), value.into()))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| format!("{what}: \"env\" must be a table of texts"))?,
+        };
+        if manifests
+            .iter()
+            .any(|earlier: &ActorManifest| earlier.id == manifest.id)
+        {
+            return Err(format!("{what} is there twice"));
+        }
+        spawns.push(Spawn {
+            actor: manifest.id.clone(),
+            program: program(base, text(actor, &what, "program")?)
+                .map_err(|why| format!("{what}: {why}"))?,
+            args,
+            env,
+            dir: Some(base.to_path_buf()),
+        });
+        manifests.push(manifest);
+    }
+    let journal = placed(base, text(run, "the run", "journal")?);
+    let watchdog = run.get("watchdog").ok_or("the run needs a \"watchdog\"")?;
+    let watchdog = table(watchdog, "the watchdog", &["dir", "silence_ms", "program"])?;
+    let silence = watchdog
+        .get("silence_ms")
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis)
+        .filter(|silence| (MIN_SILENCE..=MAX_SILENCE).contains(silence))
+        .ok_or_else(|| {
+            format!(
+                "the watchdog needs \"silence_ms\", a whole number from {} to {}",
+                MIN_SILENCE.as_millis(),
+                MAX_SILENCE.as_millis()
+            )
+        })?;
+    let beside = |name: &str| {
+        let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        std::env::current_exe()
+            .ok()
+            .and_then(|own| Some(own.parent()?.join(&name)))
+            .filter(|path| path.is_file())
+            .ok_or_else(|| format!("{name} is not found beside the program that is running"))
+    };
+    let watch = Watch {
+        program: match watchdog.get("program") {
+            Some(_) => program(base, text(watchdog, "the watchdog", "program")?)
+                .map_err(|why| format!("the watchdog: {why}"))?,
+            None => beside("pscript-watchdog")?,
+        },
+        dir: placed(base, text(watchdog, "the watchdog", "dir")?),
+        silence,
+        launcher: beside("pscript-launch")?,
+    };
+    Ok(Plan {
+        policy,
+        manifests,
+        spawns,
+        journal,
+        watch,
+    })
+}
+
+fn wall_clock_ns() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_nanos()).ok())
+        .unwrap_or(0)
+}
+
+/// An id for one opening of the journal: different each time, because the
+/// time, the process and the journal's own state go into it.
+fn boot_id(journal: &Path) -> [u8; 16] {
+    let mut hasher = Sha256::new();
+    hasher.update(wall_clock_ns().to_le_bytes());
+    hasher.update(std::process::id().to_le_bytes());
+    if let Ok(report) = verify_file(journal) {
+        hasher.update(report.count.to_le_bytes());
+        hasher.update(report.head.unwrap_or([0; 32]));
+    }
+    let mut id = [0; 16];
+    id.copy_from_slice(&hasher.finalize()[..16]);
+    id
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+/// Begin the journal, or continue the one that is there.
+fn journal(path: &Path) -> Result<PalaJournal, String> {
+    let there = std::fs::metadata(path).is_ok_and(|file| file.len() > 0);
+    if there {
+        PalaJournal::open(path, boot_id(path))
+    } else {
+        PalaJournal::create(path, boot_id(path))
+    }
+}
+
+/// Carry out the run a description asks for, saying on `out` what happens.
+/// `echo` says whether each recorded event is shown as well.
+pub fn run(
+    description: &Value,
+    base: &Path,
+    echo: bool,
+    out: impl Write + Send + 'static,
+) -> Ended {
+    let (lines, written) = Lines::new(out);
+    // Whole, so that it means the same to a process started in another directory.
+    let base = std::path::absolute(base).unwrap_or_else(|_| base.to_path_buf());
+    let ended = carry_out(description, &base, echo, &lines);
+    drop(lines);
+    // The last lines are waited for, but not for ever: nobody may be reading.
+    let _ = written.recv_timeout(LAST_LINES);
+    ended
+}
+
+fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> Ended {
+    let say = |line: String| lines.say(line);
+    let plan = match plan(description, base) {
+        Ok(plan) => plan,
+        Err(why) => {
+            say(format!("refused: {why}"));
+            return Ended::Refused;
+        }
+    };
+    let findings = check(&plan.policy, &plan.manifests);
+    if !findings.is_empty() {
+        for finding in &findings {
+            say(format!("{}: {}", finding.code, finding.text));
+        }
+        say(format!(
+            "refused: {} finding(s); this policy may not run",
+            findings.len()
+        ));
+        return Ended::Refused;
+    }
+    let stop_file = plan.watch.dir.join(STOP_FILE);
+    let stopped = || std::fs::symlink_metadata(&stop_file).is_ok();
+    if stopped() {
+        // Said before the journal is touched: a run that is held off leaves no mark in it.
+        say(format!(
+            "refused: a full stop is in effect: remove {} to permit a start",
+            stop_file.display()
+        ));
+        return Ended::Refused;
+    }
+    // A start that fails because everything was stopped meanwhile is a full stop.
+    let not_started = |why: String| {
+        if stopped() {
+            say(format!(
+                "full stop while starting ({why}). No new run until {} is removed",
+                stop_file.display()
+            ));
+            Ended::FullStop
+        } else {
+            say(format!("refused: {why}"));
+            Ended::Refused
+        }
+    };
+    let digest = plan.policy.digest();
+    let journal = match journal(&plan.journal) {
+        Ok(journal) => journal,
+        Err(why) => {
+            say(format!("refused: {why}"));
+            return Ended::Refused;
+        }
+    };
+    say(format!(
+        "run: policy {}, {} actor(s), journal {} at record {}",
+        &digest[..16],
+        plan.manifests.len(),
+        plan.journal.display(),
+        journal.len()
+    ));
+    let told = Told {
+        journal,
+        out: echo.then(|| lines.clone()),
+    };
+    let actors: Vec<String> = plan
+        .spawns
+        .iter()
+        .map(|spawn| spawn.actor.clone())
+        .collect();
+    let kernel = match Kernel::new(plan.policy, plan.manifests, told, Box::new(wall_clock_ns)) {
+        Ok(kernel) => kernel,
+        Err(why) => {
+            say(format!("refused: {why}"));
+            return Ended::Refused;
+        }
+    };
+    let mut broker = match Broker::watched(kernel, plan.spawns, &plan.watch) {
+        Ok(broker) => broker,
+        Err(why) => return not_started(why),
+    };
+    if let Err(why) = broker.start() {
+        broker.close();
+        return not_started(why.to_string());
+    }
+    let mut ended = Ended::Done;
+    while actors.iter().any(|actor| broker.is_open(actor)) {
+        broker.step(Duration::from_millis(100));
+        match broker.kernel().system() {
+            SystemState::FullStop if ended != Ended::FullStop => {
+                ended = Ended::FullStop;
+                let left: Vec<&String> = actors.iter().filter(|a| broker.is_open(a)).collect();
+                say(format!(
+                    "full stop; left running until they end, or this program is ended: {left:?}. No new run until {} is removed",
+                    stop_file.display()
+                ));
+            }
+            SystemState::JournalDown => {
+                // Nobody is here to repair it: the run is ended, and the file is as it was left.
+                ended = Ended::JournalDown;
+                say(format!(
+                    "the journal could not be written: {}. The run is ended",
+                    plan.journal.display()
+                ));
+                break;
+            }
+            _ => {}
+        }
+    }
+    broker.close();
+    if ended == Ended::Done {
+        let failed: Vec<String> = actors
+            .iter()
+            .filter_map(|actor| Some((actor, broker.how(actor)?)))
+            .filter(|(_, how)| how.failed())
+            .map(|(actor, how)| format!("{actor}: {how}"))
+            .collect();
+        if !failed.is_empty() {
+            ended = Ended::ActorFailed;
+            say(format!(
+                "a process ended with a failure: {}",
+                failed.join("; ")
+            ));
+        }
+    }
+    let journal = &broker.kernel().journal().journal;
+    say(format!(
+        "ended: {}; journal: {} record(s), head {}",
+        match ended {
+            Ended::Done => "every actor's process has ended",
+            Ended::ActorFailed => "every actor's process has ended, not all of them well",
+            Ended::FullStop => "full stop",
+            _ => "journal down",
+        },
+        journal.len(),
+        &hex(&journal.head())[..16]
+    ));
+    ended
+}
+
+/// Read a journal file and say whether it holds: 0 if its chain is sound and
+/// it ends in a whole record, 1 if not.
+pub fn verify(path: &Path, mut out: impl Write) -> Ended {
+    match verify_file(path) {
+        Err(why) => {
+            let _ = writeln!(out, "{why}");
+            Ended::Refused
+        }
+        Ok(report) => {
+            let sound = report.chain_ok() && report.whole() && report.bad_bodies.is_empty();
+            let _ = writeln!(
+                out,
+                "{}: {} record(s), {} opening(s), head {}; {}",
+                path.display(),
+                report.count,
+                report.boot_ids.len(),
+                report
+                    .head
+                    .map_or("none".into(), |head| hex(&head)[..16].to_string()),
+                if sound {
+                    "the chain is sound".to_string()
+                } else {
+                    format!(
+                        "NOT sound: {} break(s), {} gap(s), {} violation(s), {} wrong bodies, torn at {:?}, damaged at {:?}",
+                        report.breaks.len(),
+                        report.gaps.len(),
+                        report.violations.len(),
+                        report.bad_bodies.len(),
+                        report.torn_at,
+                        report.damaged_at
+                    )
+                }
+            );
+            if sound {
+                Ended::Done
+            } else {
+                Ended::Refused
+            }
+        }
+    }
+}
+
+/// Set a torn tail of a journal file aside, and say what was done.
+pub fn set_aside(path: &Path, mut out: impl Write) -> Ended {
+    match set_aside_torn_tail(path) {
+        Ok(None) => {
+            let _ = writeln!(
+                out,
+                "{}: ends in a whole record; nothing to do",
+                path.display()
+            );
+            Ended::Done
+        }
+        Ok(Some(aside)) => {
+            let _ = writeln!(out, "the torn tail is now in {}", aside.display());
+            Ended::Done
+        }
+        Err(why) => {
+            let _ = writeln!(out, "{why}");
+            Ended::Refused
+        }
+    }
+}
