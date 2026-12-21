@@ -1,0 +1,20 @@
+# One run: which policy, which actors as which programs, where the journal
+# and the watchdog's directory are. Paths are taken from where this file is,
+# and that is the directory every actor's program is started in. A program
+# named without a directory is looked for on the PATH of whoever starts the run.
+policy = "policy.toml"
+journal = "journal.pala"
+
+[watchdog]
+dir = "watch"
+silence_ms = 2000
+
+[[actor]]
+manifest = "planner.toml"
+program = "python3"
+args = ["actor.py", "planner"]
+
+[[actor]]
+manifest = "worker.toml"
+program = "python3"
+args = ["actor.py", "worker"]
