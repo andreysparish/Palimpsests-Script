@@ -728,7 +728,8 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
                     && (1..=MAX_OVER).contains(&rule.over)
                     && (1..=MAX_WINDOW_MS).contains(&rule.window_ms)
             }
-            (None, Some(signal)) => !signal.is_empty(),
+            // `over` and `window_ms` belong to a budget; on a signal they are left at zero.
+            (None, Some(signal)) => !signal.is_empty() && rule.over == 0 && rule.window_ms == 0,
             _ => false,
         };
         if !sound {
@@ -832,7 +833,10 @@ mod tests {
     #[test]
     fn a_policy_built_without_the_parser_is_held_to_the_same_limits() {
         assert!(check(&policy(), &[]).is_empty());
-        let spoil: [fn(&mut Policy); 10] = [
+        let spoil: [fn(&mut Policy); 13] = [
+            |p| p.stops[1].over = -1,
+            |p| p.stops[1].over = 1,
+            |p| p.stops[1].window_ms = 60_000,
             |p| p.version = -7,
             |p| p.stops[0].window_ms = 0,
             |p| p.stops[0].window_ms = -1,
