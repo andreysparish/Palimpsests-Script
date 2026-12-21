@@ -71,6 +71,7 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "request_stop": ({"by": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_stop": ({"operator": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_resume": ({"operator": "s", "target": "s"}, {}),
+    "actor_exit": ({"actor": "s", "reason": "s"}, {}),
     "signal": ({"actor": "s", "signal": "s"}, {"detail": "s"}),
     "full_stop": ({"operator": "s"}, {"via": "s"}),
     "reset_full_stop": ({"operator": "s"}, {}),
@@ -151,6 +152,8 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.operator_stop(op["operator"], op["target"], StopLevel(op["level"]), op.get("why", ""))
     if name == "operator_resume":
         return kernel.operator_resume(op["operator"], op["target"])
+    if name == "actor_exit":
+        return kernel.actor_exit(op["actor"], op["reason"])
     if name == "signal":
         return kernel.signal(op["actor"], op["signal"], op.get("detail", ""))
     if name == "full_stop":
