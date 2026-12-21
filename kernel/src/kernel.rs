@@ -362,6 +362,8 @@ impl<J: Journal> Kernel<J> {
             )));
         }
         self.states = vec![None; self.actors.len()];
+        // The old run's actors are no longer the watchdog's to stop or to report on.
+        self.watchdog.clear();
         self.late_moves.append(&mut self.run.down_moves);
         self.late_stops.append(&mut self.run.owed);
         self.late_exits.append(&mut self.run.exits);
@@ -1375,8 +1377,14 @@ impl<J: Journal> Kernel<J> {
             return Err(Error::Script(format!("no actor named {actor:?}")));
         };
         match (self.states[i], later) {
-            // No run has begun: there is nothing the exit is an exit from.
-            (None, Some(later)) => return Err(later),
+            // No run is going on: a start failed, or none was made. The process
+            // ended all the same, and the next run that starts says so.
+            (None, Some(later)) => {
+                if matches!(later, Error::StopLatched(_)) && self.run.gone.insert(i) {
+                    self.run.exits.push((i, reason.to_string()));
+                }
+                return Err(later);
+            }
             (None, None) => return Err(Error::Script("the kernel has not been started".into())),
             // The kernel ended it, and said so then.
             (Some(ActorState::Stopped | ActorState::Killed), _) => return Ok(()),
