@@ -35,6 +35,7 @@ Both have the same parts:
 | `watchdog` | The full manual stop: always available, latching, independent of the journal |
 | `journal` | The seam every decision is written through before it takes effect |
 | `wire`, `broker` (Rust only) | Actors as processes of their own: requests as frames on a pipe, answered as the actor the pipe belongs to |
+| `watch` (Rust only) | The watchdog as a process of its own: the full stop made without the kernel, by a `stop` file, when the kernel goes silent or is gone |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
@@ -52,7 +53,11 @@ Both have the same parts:
    refusal is recorded too. Stops only escalate: a weaker one never loosens a
    stronger one.
 5. A human can always stop everything. No policy can switch that off, and a
-   full stop ends the run.
+   full stop ends the run. With the watchdog process the stop needs no
+   kernel: a file named `stop` in the run's directory stops every actor's
+   process and keeps a new run from beginning until it is removed. A kernel
+   that goes silent is stopped the same way, and a kernel that loses its
+   watchdog stops everything itself.
 6. Data that came from outside keeps a label, and the label follows it through
    messages, the shared board and tool results. An actor holding such data
    cannot call tools, have others stopped, or raise a signal that stops anyone.
@@ -68,7 +73,12 @@ Both have the same parts:
 - An actor's process is not confined by the operating system. Over its pipe
   it can only be itself, and cannot do what an operator does; outside the
   kernel it can still do whatever its user can.
+- So an actor can still make the `stop` file (which only stops), remove it
+  where it can write to that directory, and leave behind what it started in
+  a session of its own. Ending a process needs a process to be started.
 - An actor that exits is not yet put on the journal.
+- The report of a stop the watchdog made while the kernel was down stays a
+  file beside the `stop` file; the next run does not put it on the journal.
 - The journal file is a hash chain with nothing outside it: no anchor, no
   witness, no encryption of bodies.
 - Nothing here runs a model.
