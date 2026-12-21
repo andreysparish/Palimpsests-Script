@@ -35,8 +35,16 @@ only the code and the rules it must keep.
 - Its findings and what was done about each go into `reviews/`, one file per
   review, numbered in order.
 - A finding is either fixed, or answered in writing with the reason it stands.
+- For these paths nothing is spared: the reviewer builds and runs the
+  programs, and is not limited to reading the change.
+- What was changed in answer to a review has been seen by its author alone.
+  Such fixes get an independent pass of their own, gathered over no more than
+  three steps of work; until then they stand in `DEFERRED.md` as owed.
 
-Everything outside those paths goes in on the gates alone.
+Everything outside those paths goes in on the gates. A change there that
+brings something a person starts or reads first, such as a command or an
+example, gets a lighter review: the change is read against questions put to
+the reviewer, and the record in `reviews/` says that it was the lighter kind.
 
 ## Conventions
 
