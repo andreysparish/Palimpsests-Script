@@ -70,6 +70,7 @@ fn shape(name: &str) -> Option<Shape> {
             &[("why", Text)],
         ),
         "operator_resume" => (&[("operator", Text), ("target", Text)], &[]),
+        "actor_exit" => (&[("actor", Text), ("reason", Text)], &[]),
         "signal" => (&[("actor", Text), ("signal", Text)], &[("detail", Text)]),
         "full_stop" | "watchdog_stop" => (&[("operator", Text)], &[("via", Text)]),
         "reset_full_stop" | "recover_journal" => (&[("operator", Text)], &[]),
@@ -240,6 +241,9 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
             .map(done),
         "operator_resume" => kernel
             .operator_resume(text(op, "operator")?, text(op, "target")?)
+            .map(done),
+        "actor_exit" => kernel
+            .actor_exit(text(op, "actor")?, text(op, "reason")?)
             .map(done),
         "signal" => kernel
             .signal(
