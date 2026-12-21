@@ -280,6 +280,11 @@ impl<J: Journal> Broker<J> {
     /// Begin a run. Refused if any actor's process is gone: processes are
     /// started once, with the broker, and a new run needs a new broker.
     pub fn start(&mut self) -> Result<(), Error> {
+        let unheard = !self.followed;
+        if let Some(link) = self.link.as_mut().filter(|link| unheard && !link.ended()) {
+            // A stop made a moment ago, which the watchdog has not told of yet, is waited for.
+            link.settle_stop();
+        }
         self.pulse();
         if self.followed {
             // The watchdog serves one run to its stop, and a stop is latched outside the kernel.
