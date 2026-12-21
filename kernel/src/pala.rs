@@ -368,9 +368,14 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
         } else {
             report.next_seq
         };
-        let plausible = could_be_next(&fixed[..have], expected_seq, prev.unwrap_or([0; 32]));
+        let head = prev.unwrap_or([0; 32]);
+        let plausible = could_be_next(&fixed[..have], expected_seq, head);
+        // A record whose bytes arrived only in part can have zeros where the
+        // rest should be. What is judged then is the part before the zeros.
+        let real = have - fixed[..have].iter().rev().take_while(|&&b| b == 0).count();
+        let loosely = could_be_next(&fixed[..real], expected_seq, head);
         if have < FIXED_HEADER_LEN {
-            if plausible {
+            if loosely {
                 report.torn_at = Some(at);
             } else {
                 report.damaged_at = Some(at);
@@ -379,7 +384,12 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
         }
         let header_len = usize::from(u16_at(&fixed, 6));
         if &fixed[..4] != MAGIC || header_len < FIXED_HEADER_LEN {
-            report.damaged_at = Some(at);
+            // Not a header — unless it is the start of one, and zeros from there to the end.
+            if loosely && real < FIXED_HEADER_LEN && only_zeros_left(reader)? {
+                report.torn_at = Some(at);
+            } else {
+                report.damaged_at = Some(at);
+            }
             break;
         }
         let body_len = u64::from(u32_at(&fixed, 120));
@@ -396,9 +406,10 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
         next.feed(&header[FIXED_HEADER_LEN..]);
         // What follows the fixed header, held in case the record ends early.
         let mut held = header[FIXED_HEADER_LEN..FIXED_HEADER_LEN + got].to_vec();
+        // The last byte of the record that was read: zero only where bytes never arrived.
+        let mut last = held.last().copied().unwrap_or(fixed[FIXED_HEADER_LEN - 1]);
         let mut hasher = Sha256::new();
         let mut body = Vec::new();
-        let mut zeros = true;
         let mut left = body_len;
         let mut chunk = [0; 8192];
         while !short && left > 0 {
@@ -406,7 +417,7 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
             let got = fill(reader, &mut chunk[..want])?;
             hasher.update(&chunk[..got]);
             next.feed(&chunk[..got]);
-            zeros = zeros && chunk[..got].iter().all(|&byte| byte == 0);
+            last = chunk[..got].last().copied().unwrap_or(last);
             if held.len() <= HELD {
                 held.extend_from_slice(&chunk[..got]);
             }
@@ -420,13 +431,15 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
         if short {
             // Cut short by a crash, the record is the start of the next one
             // and nothing else: no later record follows in what is there, its
-            // header agrees with itself, and what is there is not a whole
-            // record whose length was damaged.
-            let torn = plausible
+            // header agrees with itself — or ends in zeros that stand for
+            // bytes that never arrived — and what is there is not a whole
+            // record whose length was damaged, with or without such zeros.
+            let arrived = held.len() - held.iter().rev().take_while(|&&b| b == 0).count();
+            let torn = (plausible || (loosely && last == 0))
                 && !next.found
                 && held.len() <= HELD
-                && (body_len == 0) == (digest == [0; 32])
-                && !whole_under_another_length(&held, digest);
+                && ((body_len == 0) == (digest == [0; 32]) || last == 0)
+                && !whole_under_another_length(&held[..arrived], digest);
             if torn {
                 report.torn_at = Some(at);
             } else {
@@ -436,15 +449,34 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
         }
         drop(held);
         let body_digest = hasher.finalize();
-        if plausible && body_len > 0 && zeros && digest != body_digest.as_slice() {
-            // A whole header and, in place of its body, zeros to the end of
-            // the input: the body never arrived. That is a record cut short.
+        let bad_body = body_len > 0 && digest != body_digest.as_slice();
+        let mut damage_follows = false;
+        if loosely && last == 0 && (!plausible || bad_body || !tlvs_fit(&header)) {
+            // A record of the right length that is not sound and ends in
+            // zeros: if only zeros follow to the end of the input, the rest of
+            // it never arrived, and it is a record cut short. No record this
+            // journal writes ends in a zero byte.
+            let mut skipped = 0_u64;
             let mut one = [0; 1];
-            if fill(reader, &mut one)? == 0 {
-                report.torn_at = Some(at);
-                break;
+            let follows = loop {
+                if fill(reader, &mut one)? == 0 {
+                    break None;
+                }
+                if one[0] != 0 {
+                    break Some(one[0]);
+                }
+                skipped += 1;
+            };
+            match follows {
+                None => {
+                    report.torn_at = Some(at);
+                    break;
+                }
+                // Another record follows at once: this one stands, with what is wrong in it.
+                Some(byte) if skipped == 0 => ahead = Some(byte),
+                // Zeros, then something: that is damage after this record.
+                Some(_) => damage_follows = true,
             }
-            ahead = Some(one[0]);
         }
 
         let record_type = u16_at(&header, 8);
@@ -503,7 +535,7 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
                     .push((seq, "TLV items do not end at header_len"));
             }
         }
-        if body_len > 0 && digest != body_digest.as_slice() {
+        if bad_body {
             report.bad_bodies.push(seq);
         }
         let mut boot_id = [0; 16];
@@ -523,6 +555,10 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
             });
         }
         at += header_len as u64 + body_len;
+        if damage_follows {
+            report.damaged_at = Some(at);
+            break;
+        }
     }
     report.head = prev;
     report.whole_len = at;
@@ -1317,7 +1353,7 @@ mod tests {
         // Bytes after the last record that are not the start of the next one.
         let mut zeros_then_more = vec![0; 200];
         zeros_then_more.push(7);
-        for junk in [&b"x"[..], b"PALX", b"PALA\x02\x00", &zeros_then_more] {
+        for junk in [&b"x"[..], b"PALX", b"PALA\x00\x02", &zeros_then_more] {
             damaged(&[&good[..], junk].concat(), good.len());
         }
         // The start of a record with the wrong seq, or not linked to the head.
@@ -1408,6 +1444,61 @@ mod tests {
         bytes[body_at] ^= 1;
         let (report, _) = verify_chain(&bytes);
         assert_eq!((report.torn_at, report.bad_bodies), (None, vec![3]));
+    }
+
+    #[test]
+    fn a_last_record_that_arrived_in_part_with_zeros_for_the_rest_is_a_torn_tail() {
+        let with_boot = {
+            let mut records = chain(2);
+            let head = sha256(&records[2].0.encode());
+            records.push((Header::new(BOOT, 3, [2; 16], head, 0, b""), Vec::new()));
+            records
+        };
+        for (records, has_body) in [(chain(3), true), (with_boot, false)] {
+            let good = bytes_of(&records);
+            let last = bytes_of(&records[..3]).len();
+            for arrived in 1..good.len() - last {
+                // A record with no body, all there but the end of its one item's
+                // value, is a whole record by every rule of the format: it stays.
+                if !has_body && arrived >= FIXED_HEADER_LEN + 3 {
+                    continue;
+                }
+                for padding in [0, 1, 3000] {
+                    let mut bytes = good.clone();
+                    bytes[last + arrived..].fill(0);
+                    bytes.extend(vec![0; padding]);
+                    let (report, _) = verify_chain(&bytes);
+                    assert_eq!(
+                        (report.torn_at, report.damaged_at, report.count),
+                        (Some(last as u64), None, 3),
+                        "{arrived} bytes arrived, {padding} more zeros"
+                    );
+                    assert!(report.chain_ok() && report.bad_bodies.is_empty());
+                }
+            }
+            // The same in the middle of a file is not a tail: nothing there is cut.
+            let mut bytes = good.clone();
+            bytes[last + 30..].fill(0);
+            bytes.extend_from_slice(b"PALA");
+            let (report, _) = verify_chain(&bytes);
+            assert_ne!(report.torn_at, Some(last as u64));
+            assert!(report.damaged_at.is_some() || !report.chain_ok());
+        }
+    }
+
+    #[test]
+    fn no_single_changed_bit_makes_a_whole_last_record_a_torn_tail() {
+        let records = chain(3);
+        let good = bytes_of(&records);
+        let before_last = bytes_of(&records[..2]).len();
+        for at in before_last..good.len() {
+            for bit in 0..8 {
+                let mut bytes = good.clone();
+                bytes[at] ^= 1 << bit;
+                let (report, _) = verify_chain(&bytes);
+                assert_eq!(report.torn_at, None, "byte {at}, bit {bit}");
+            }
+        }
     }
 
     #[test]
