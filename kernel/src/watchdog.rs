@@ -79,6 +79,11 @@ impl Watchdog {
         self.handles.push((actor.to_string(), stays));
     }
 
+    /// An actor that is not there any more is not stopped, nor reported as left running.
+    pub fn forget(&mut self, actor: &str) {
+        self.handles.retain(|(known, _)| known != actor);
+    }
+
     /// Stop everything. Always succeeds.
     ///
     /// The clock is read last, after everything is stopped, and a clock that
