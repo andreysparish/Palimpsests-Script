@@ -456,7 +456,16 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
                 and 1 <= rule.window_ms <= MAX_WINDOW_MS
             )
         else:
-            sound = rule.budget is None and isinstance(rule.signal, str) and rule.signal != ""
+            sound = (
+                rule.budget is None
+                and isinstance(rule.signal, str)
+                and rule.signal != ""
+                # `over` and `window_ms` belong to a budget; on a signal they are left at zero.
+                and type(rule.over) is int
+                and rule.over == 0
+                and type(rule.window_ms) is int
+                and rule.window_ms == 0
+            )
         if not sound:
             found.append(Finding("bad-rule", f"stop[{i}]: not a budget within its limits, nor a named signal"))
 
