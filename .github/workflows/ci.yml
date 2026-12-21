@@ -123,6 +123,19 @@ jobs:
           cd /tmp
           /tmp/clean/bin/pscript --version
           /tmp/clean/bin/pscript demo
+      # A whole run: actors as processes, a journal in a file, the watchdog.
+      - run: cargo build --locked --release --bins --manifest-path kernel/Cargo.toml
+      - working-directory: examples/hello
+        run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript pack run.toml -o run.json
+          ../../kernel/target/release/pscript-run run.json | tee shown.txt
+          ../../kernel/target/release/pscript-run --verify journal.pala
+          # The exchange took place: a task, a report, and a refusal on the record.
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '^delivered ' shown.txt)" = 2
+          grep -q '^denied ' shown.txt
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
 
   ci-complete:
     if: always()
