@@ -181,6 +181,7 @@ fn sync_dir(dir: &Path) {
 
 /// Write the `stop` file if nothing is there. Says whether the latch is in place.
 pub(crate) fn latch(dir: &Path, operator: &str, via: &str) -> bool {
+    let _ = fs::create_dir_all(dir); // a directory that was taken away is put back
     let path = dir.join(STOP_FILE);
     if present(&path) {
         return true;
@@ -347,12 +348,16 @@ impl Dog {
             return UNNAMED.to_string();
         }
         let (tell, told) = channel();
-        thread::spawn(move || {
+        let reader = thread::Builder::new().spawn(move || {
             let mut text = Vec::new();
             let read =
                 fs::File::open(path).and_then(|file| file.take(NAME_BYTES).read_to_end(&mut text));
             let _ = tell.send(read.map(|_| text));
         });
+        if reader.is_err() {
+            // No thread can be started, as when the system is full of them: the stop goes on unnamed.
+            return UNNAMED.to_string();
+        }
         let text = match told.recv_timeout(NAME_WAIT) {
             Ok(Ok(text)) => text,
             _ => return UNNAMED.to_string(),
