@@ -30,6 +30,7 @@ pub const RESUMED: &str = "resumed";
 pub const FULL_STOP: &str = "full_stop";
 pub const FULL_STOP_RESET: &str = "full_stop_reset";
 pub const JOURNAL_RECOVERED: &str = "journal_recovered";
+pub const ACTOR_EXIT: &str = "actor_exit";
 
 pub type Fields = Map<String, Value>;
 
