@@ -52,6 +52,7 @@ fn new_chain(seq: u64) -> Chain {
         seq: Some(seq),
         count: 0,
         head: [0; 32],
+        first: [0; 32],
         last_ns: 0,
         whole_len: 0,
         broken: false,
@@ -138,6 +139,7 @@ fn a_sound_chain_reads_clean() {
         next_seq: Some(4),
         boot_ids: BTreeSet::from([[1; 16]]),
         whole_len: bytes_of(&records).len() as u64,
+        first: Some(sha256(&records[0].0.encode())),
         ..Report::default()
     };
     assert_eq!(report, expected);
@@ -498,8 +500,8 @@ fn written(test: &str) -> (PalaJournal, PathBuf, Vec<u8>, usize) {
     journal.append(6, "delivered", fields).unwrap();
     // Through the journal's own handle: where a lock keeps everyone else out, it is the only way in.
     let mut bytes = Vec::new();
-    journal.file.seek(SeekFrom::Start(0)).unwrap();
-    journal.file.read_to_end(&mut bytes).unwrap();
+    journal.disk.file.seek(SeekFrom::Start(0)).unwrap();
+    journal.disk.file.read_to_end(&mut bytes).unwrap();
     (journal, path, bytes, last)
 }
 
@@ -555,13 +557,13 @@ fn a_journal_never_takes_what_it_wrote_whole_for_a_torn_tail() {
         .map(|(_, bytes)| bytes)
         .find(|bytes| verify_chain(bytes).0.torn_at.is_some())
         .expect("a change that reads as a torn tail");
-    journal.file.seek(SeekFrom::Start(0)).unwrap();
-    journal.file.write_all(&changed).unwrap();
+    journal.disk.file.seek(SeekFrom::Start(0)).unwrap();
+    journal.disk.file.write_all(&changed).unwrap();
     let error = journal.reopen([2; 16]).unwrap_err();
     assert!(error.contains("damaged"), "{error}");
     let mut after = Vec::new();
-    journal.file.seek(SeekFrom::Start(0)).unwrap();
-    journal.file.read_to_end(&mut after).unwrap();
+    journal.disk.file.seek(SeekFrom::Start(0)).unwrap();
+    journal.disk.file.read_to_end(&mut after).unwrap();
     assert_eq!(after, changed, "nothing was cut");
     drop(journal);
     std::fs::remove_file(&path).unwrap();
@@ -608,7 +610,7 @@ fn a_journal_takes_its_own_file_up_again_after_a_failed_write() {
     journal.append(5, "x", Fields::new()).unwrap();
     // A write that failed part-way and could not be taken back.
     let part = Header::new(EVENT, 2, [1; 16], journal.head(), 6, b"{}").encode();
-    journal.file.write_all(&part[..90]).unwrap();
+    journal.disk.file.write_all(&part[..90]).unwrap();
     journal.chain.broken = true;
     assert!(journal.append(7, "y", Fields::new()).is_err());
     // Nobody else can have the file, and the journal need not let go of it.
@@ -650,6 +652,117 @@ impl Store for Failing {
         self.written.extend_from_slice(record);
         Ok(())
     }
+}
+
+/// A store that keeps a head, and can fail to.
+struct Headed {
+    written: Vec<u8>,
+    marks: Vec<Mark>,
+    fail: bool,
+}
+
+impl Store for Headed {
+    fn put(&mut self, record: &[u8]) -> io::Result<()> {
+        self.written.extend_from_slice(record);
+        Ok(())
+    }
+
+    fn note(&mut self, mark: &Mark) -> io::Result<()> {
+        if self.fail {
+            return Err(io::Error::other("no room"));
+        }
+        self.marks.push(*mark);
+        Ok(())
+    }
+
+    fn take_back(&mut self, to: u64, _not_noted: &Mark) {
+        self.written.truncate(usize::try_from(to).unwrap());
+    }
+}
+
+#[test]
+fn a_record_whose_head_could_not_be_noted_is_taken_back() {
+    let mut store = Headed {
+        written: Vec::new(),
+        marks: Vec::new(),
+        fail: false,
+    };
+    let mut chain = new_chain(0);
+    chain.write(&mut store, GENESIS, 0, &[]).unwrap();
+    chain.event(&mut store, 5, "x", Fields::new()).unwrap();
+    // The head follows each record: how many, how long, the last and the first.
+    let first = sha256(&store.written[..WRITTEN_HEADER_LEN]);
+    assert_eq!(
+        store.marks,
+        [
+            Mark {
+                count: 1,
+                whole_len: WRITTEN_HEADER_LEN as u64,
+                head: first,
+                first,
+            },
+            Mark {
+                count: 2,
+                whole_len: store.written.len() as u64,
+                head: chain.head,
+                first,
+            },
+        ]
+    );
+    let (head, len) = (chain.head, store.written.len());
+    store.fail = true;
+    let error = chain.event(&mut store, 6, "y", Fields::new()).unwrap_err();
+    assert!(
+        error.contains("cannot write the head file: no room"),
+        "{error}"
+    );
+    // Nobody was told of the record, and it is not there.
+    assert_eq!(store.written.len(), len);
+    assert_eq!(
+        (chain.head, chain.count, chain.whole_len),
+        (head, 2, len as u64)
+    );
+    store.fail = false;
+    assert!(chain
+        .event(&mut store, 7, "z", Fields::new())
+        .unwrap_err()
+        .contains("failed earlier"));
+    assert_eq!(store.marks.len(), 2);
+}
+
+/// On disk: the record is taken back only when that leaves the head file
+/// true, so the head file is never ahead of the journal.
+#[test]
+fn a_record_is_taken_back_only_if_the_head_file_still_holds_the_mark_before() {
+    let dir = std::env::temp_dir().join(format!("pscript-pala-{}-taken", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (path, head) = (dir.join("journal"), dir.join("head"));
+    let mut journal = PalaJournal::create_with_head(&path, &head, [1; 16]).unwrap();
+    journal.append(1, "note", Fields::new()).unwrap();
+    let before = journal.chain.whole_len;
+    let next = Mark {
+        count: 3,
+        whole_len: before + 7,
+        head: [9; 32],
+        first: journal.chain.first,
+    };
+
+    // The mark never reached the head file: the record goes, and the head file is as it was.
+    journal.disk.put(b"records").unwrap();
+    journal.disk.take_back(before, &next);
+    assert_eq!(journal.disk.file.metadata().unwrap().len(), before);
+    let held = journal.head_held().unwrap().unwrap();
+    assert_eq!((held.mark.count, held.other_spoilt), (2, false));
+
+    // The mark reached the head file though its write was said to fail: the record stays.
+    journal.disk.put(b"records").unwrap();
+    journal.disk.note(&next).unwrap();
+    journal.disk.take_back(before, &next);
+    assert_eq!(journal.disk.file.metadata().unwrap().len(), before + 7);
+    assert_eq!(journal.head_held().unwrap().unwrap().mark, next);
+    drop(journal);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
