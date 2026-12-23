@@ -38,6 +38,17 @@ def test_a_run_is_packed_into_one_table(run_dir: Path, capsys: pytest.CaptureFix
     assert json.loads(out.read_text(encoding="utf-8")) == packed
 
 
+def test_a_head_file_kept_elsewhere_is_passed_on(run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run = run_dir / "run.toml"
+    text = run.read_text(encoding="utf-8")
+    run.write_text(
+        text.replace('journal = "journal.pala"', 'journal = "journal.pala"\njournal_head = "kept/head"'),
+        encoding="utf-8",
+    )
+    assert main(["pack", str(run)]) == 0
+    assert json.loads(capsys.readouterr().out)["journal_head"] == "kept/head"
+
+
 def test_a_run_with_findings_is_not_packed(run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run = (run_dir / "run.toml").read_text(encoding="utf-8")
     # Without the worker, the policy has rules about an actor that is not there.
@@ -71,8 +82,18 @@ def test_a_run_with_findings_is_not_packed(run_dir: Path, capsys: pytest.Capture
             lambda run: run.replace("[watchdog]", "[kept]").replace("journal = ", 'watchdog = "w"\njournal = '),
             "not known",
         ),
-        (lambda run: run.replace('journal = "journal.pala"', "journal = 7"), "'journal' is a path"),
-        (lambda run: run.replace('journal = "journal.pala"', 'journal = ""'), "'journal' is a path"),
+        (lambda run: run.replace('journal = "journal.pala"', "journal = 7"), "'journal' and 'journal_head' are paths"),
+        (lambda run: run.replace('journal = "journal.pala"', 'journal = ""'), "'journal' and 'journal_head' are paths"),
+        (
+            lambda run: run.replace('journal = "journal.pala"', 'journal = "journal.pala"\njournal_head = 7'),
+            "are paths",
+        ),
+        (
+            lambda run: run.replace(
+                'journal = "journal.pala"', 'journal = "journal.pala"\njournal_head = "journal.pala"'
+            ),
+            "'journal_head' is the journal itself",
+        ),
         (lambda run: run.replace('args = ["actor.py", "planner"]', 'args = ["actor.py", 7]'), "list of texts"),
         (lambda run: run.replace('args = ["actor.py", "planner"]', 'args = "actor.py"'), "list of texts"),
         (lambda run: run.replace('args = ["actor.py", "planner"]', "env = {A = 1}"), "table of texts"),
