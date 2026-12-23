@@ -9,6 +9,7 @@
 pub mod broker;
 pub mod canon;
 pub mod error;
+pub mod head;
 pub mod journal;
 pub mod kernel;
 pub mod model;
