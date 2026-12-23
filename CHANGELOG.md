@@ -80,3 +80,9 @@
   are looked for on the operator's `PATH`; an actor's process starts in the
   description's directory; the run's output never holds the run up.
 - A journal taking up its own file never cuts below what it wrote whole.
+- The journal keeps its head in a file of its own, written after every
+  record: a tail cut off between records, another journal in its place, or
+  a journal whose head file is gone, is not continued, and `--verify` says
+  so. `--give-head` gives a journal begun without a head file one, and
+  `--no-head` reads a journal alone. The id of each opening of the journal
+  takes in the system's randomness.
