@@ -1,10 +1,16 @@
 //! Carry out one run, or look after a journal file.
 //!
 //! ```text
-//! pscript-run [--quiet] <run.json>     carry out the run the file describes
-//! pscript-run --verify <journal>       read a journal and say whether it holds
-//! pscript-run --set-aside <journal>    set a torn tail of a journal aside
+//! pscript-run [--quiet] <run.json>                  carry out the run the file describes
+//! pscript-run --verify <journal> [<head file>]      read a journal and say whether it holds
+//! pscript-run --set-aside <journal> [<head file>]   set a torn tail of a journal aside
+//! pscript-run --give-head <journal> [<head file>]   give a journal begun without a head file one
 //! ```
+//!
+//! A journal's head file is the one beside it, under its name with `.head`
+//! added, unless another is named. `--verify` and `--set-aside` are refused
+//! when it is not there: a journal is gone by alone only when `--no-head`
+//! stands in the head file's place, and then they say what cannot be told.
 //!
 //! Everything it does is in `pscript_kernel::run`. It ends with 0 when every
 //! actor's process ended and nothing stopped the run (or the journal holds,
@@ -16,14 +22,37 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use pscript_kernel::run::{run, set_aside, verify};
+use pscript_kernel::run::{give, run, set_aside, verify, With};
+
+/// Which head file the words after a journal's name ask for.
+fn with<'a>(words: &'a [&'a str]) -> Option<With<'a>> {
+    match words {
+        [] => Some(With::Beside),
+        ["--no-head"] => Some(With::Alone),
+        [named] if !named.starts_with("--") => Some(With::Named(Path::new(named))),
+        _ => None,
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let ended = match args[..] {
-        ["--verify", journal] => verify(Path::new(journal), std::io::stdout()),
-        ["--set-aside", journal] => set_aside(Path::new(journal), std::io::stdout()),
+        ["--verify", journal, ref head @ ..] if with(head).is_some() => verify(
+            Path::new(journal),
+            with(head).unwrap_or(With::Beside),
+            std::io::stdout(),
+        ),
+        ["--set-aside", journal, ref head @ ..] if with(head).is_some() => set_aside(
+            Path::new(journal),
+            with(head).unwrap_or(With::Beside),
+            std::io::stdout(),
+        ),
+        ["--give-head", journal, ref head @ ..] if head.len() < 2 => give(
+            Path::new(journal),
+            head.first().map(Path::new),
+            std::io::stdout(),
+        ),
         ["--quiet", file] | [file] if !file.starts_with("--") => {
             let description = std::fs::read_to_string(file)
                 .map_err(|error| error.to_string())
@@ -43,7 +72,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: pscript-run [--quiet] <run.json> | --verify <journal> | --set-aside <journal>"
+                "usage: pscript-run [--quiet] <run.json> | --verify <journal> [<head file> | --no-head] | --set-aside <journal> [<head file> | --no-head] | --give-head <journal> [<head file>]"
             );
             return ExitCode::from(2);
         }
