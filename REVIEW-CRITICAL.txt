@@ -8,6 +8,7 @@ kernel/src/policy.rs
 kernel/src/watchdog.rs
 kernel/src/journal.rs
 kernel/src/pala.rs
+kernel/src/head.rs
 kernel/src/canon.rs
 kernel/src/wire.rs
 kernel/src/broker.rs
