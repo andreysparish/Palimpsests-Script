@@ -10,8 +10,10 @@ kernel, which checks it against a policy and records it before it takes effect.
 **Status: pre-alpha.** A run goes from a policy to a journal with actors as
 processes of their own, but the actors are stand-ins: no model runs under it
 yet. The Rust kernel can write its journal as a PALA-1 chain, which
-shows a change to what the file holds; it is not yet encrypted, anchored or
-witnessed, so it does not show a tail cut off between records.
+shows a change to what the file holds, and keeps the chain's head in a file
+of its own, which shows a tail cut off between records or another journal
+put in its place. Neither is encrypted, signed or witnessed: someone who
+can write both files can make them agree.
 
 ## What is here
 
@@ -38,6 +40,7 @@ Both have the same parts:
 | `wire`, `broker` (Rust only) | Actors as processes of their own: requests as frames on a pipe, answered as the actor the pipe belongs to |
 | `watch` (Rust only) | The watchdog as a process of its own: the full stop made without the kernel, by a `stop` file, when the kernel goes silent or is gone |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
+| `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
@@ -88,14 +91,17 @@ Both have the same parts:
   Linux), an exit is seen only when the actor's pipes close.
 - The report of a stop the watchdog made while the kernel was down stays a
   file beside the `stop` file; the next run does not put it on the journal.
-- The journal file is a hash chain with nothing outside it: no anchor, no
-  witness, no encryption of bodies.
+- The journal's head file is the only thing outside the journal, and it is
+  not signed: no witness, no key, no encryption of bodies. Someone able to
+  write both files can make them agree, and both put back together to an
+  earlier state agree too. Writing it costs a second write to disk for
+  every record.
 - While a run goes on, an operator can stop everything and nothing else:
   no approving of a held message, no stopping or resuming of one actor, no
   repair of the journal. A run whose journal fails is ended. A run has no
   limit of time.
-- Read with nothing outside the file to compare with, a last record of the
-  journal that was changed in two places at once can pass for one cut short.
+- A journal read without its head file, a last record that was changed in
+  two places at once can pass for one cut short.
 - Nothing here runs a model.
 
 ## Try it
@@ -135,6 +141,14 @@ journal could not be written. To stop everything while it runs, make a file
 named `stop` in `examples/hello/watch/`; no run starts there again until
 that file is removed.
 
+The run keeps `journal.pala.head` beside the journal: where the journal
+stands after its last record. `--verify` reads both, and a journal that is
+not what its head file says is not continued by the next run. Kept on
+another disk (`journal_head` in `run.toml`), it is harder to change together
+with the journal; it is then named after the journal on the command line.
+Without its head file a journal is neither passed nor continued; `--no-head`
+in its place reads the journal alone and says what that cannot show.
+
 ## Develop
 
 The reference kernel:
@@ -162,7 +176,7 @@ cargo build --release --features harness --manifest-path kernel/Cargo.toml
 python tools/fuzz_kernels.py --count 3000 --seed 1
 ```
 
-And the tests against themselves — 189 deliberate faults put into the Rust
+And the tests against themselves — 217 deliberate faults put into the Rust
 kernel one at a time, each of which the tests must catch:
 
 ```
