@@ -7,7 +7,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pscript_kernel::pala::verify_file;
+use pscript_kernel::head;
+use pscript_kernel::pala::{verify_chain, verify_file};
 use serde_json::{json, Value};
 
 const RUN: &str = env!("CARGO_BIN_EXE_pscript-run");
@@ -128,13 +129,186 @@ fn a_run_goes_from_its_description_to_a_journal_that_holds() {
         said.contains("2 opening(s)") && said.contains("the chain is sound"),
         "{said}"
     );
+    assert!(
+        said.contains("journal.pala.head: the journal is what it says"),
+        "{said}"
+    );
+}
+
+/// The journal's head file is kept by the run, and a journal that is not
+/// what it says is neither continued nor passed as holding.
+#[test]
+fn a_run_keeps_the_journals_head_file_and_holds_to_it() {
+    let dir = dir("headed");
+    let file = described(&dir, exchange(&dir));
+    let run = |dir: &Path| {
+        // The stub actors write their answers once; a second run needs them gone.
+        for name in ["planner.answers.json", "worker.answers.json"] {
+            let _ = fs::remove_file(dir.join(name));
+        }
+        pscript_run(&["--quiet", file.to_str().unwrap()])
+    };
+    let (journal, head) = (dir.join("journal.pala"), dir.join("journal.pala.head"));
+    assert_eq!(run(&dir).0, 0);
+    let whole = fs::read(&journal).unwrap();
+    let (report, records) = verify_chain(&whole);
+    let mark = head::read(&head).unwrap().mark;
+    assert_eq!(
+        (mark.count, mark.head),
+        (report.count, report.head.unwrap())
+    );
+    assert_eq!(mark.whole_len, whole.len() as u64);
+
+    // The last three records cut off: read alone, the journal is sound.
+    let cut = records[records.len() - 3].offset as usize;
+    fs::write(&journal, &whole[..cut]).unwrap();
+    assert!(verify_file(&journal).unwrap().chain_ok());
+    let (code, said) = pscript_run(&["--verify", journal.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("the chain is sound"), "{said}");
+    assert!(
+        said.contains("NOT what it says") && said.contains("a tail was cut off"),
+        "{said}"
+    );
+    let (code, said) = run(&dir);
+    assert_eq!(code, 1, "{said}");
+    assert!(
+        said.contains("refused:") && said.contains("a tail was cut off"),
+        "{said}"
+    );
+    assert_eq!(
+        fs::read(&journal).unwrap(),
+        &whole[..cut],
+        "nothing was added"
+    );
+
+    // The journal put back, the head file gone: not continued either.
+    fs::write(&journal, &whole).unwrap();
+    fs::remove_file(&head).unwrap();
+    let (code, said) = run(&dir);
+    assert_eq!(code, 1, "{said}");
+    assert!(
+        said.contains("head file") && said.contains("is not there"),
+        "{said}"
+    );
+    assert_eq!(fs::read(&journal).unwrap(), whole);
+    assert!(
+        !head.exists(),
+        "no head file is made for a journal that is there"
+    );
+    // Nor is it passed, or a tail set aside, as if there had never been one.
+    for what in ["--verify", "--set-aside"] {
+        let (code, said) = pscript_run(&[what, journal.to_str().unwrap()]);
+        assert_eq!(code, 1, "{said}");
+        assert!(
+            said.contains("is not there") && said.contains("--no-head"),
+            "{said}"
+        );
+    }
+    // Asked in so many words, the journal is read alone, and that is said.
+    let (code, said) = pscript_run(&["--verify", journal.to_str().unwrap(), "--no-head"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("read alone: a tail cut off"), "{said}");
+
+    // A head file is given by a deliberate act, and says what it cannot say.
+    let (code, said) = pscript_run(&["--give-head", journal.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("Whether anything was cut off before now"),
+        "{said}"
+    );
+    assert!(
+        head::read(&head).unwrap().mark == mark,
+        "it is the head the run had left"
+    );
+    assert_eq!(
+        pscript_run(&["--give-head", journal.to_str().unwrap()]).0,
+        1
+    );
+    assert_eq!(run(&dir).0, 0);
+    assert_eq!(verify_file(&journal).unwrap().boot_ids.len(), 2);
+
+    // A head file kept elsewhere is named in the description, and on the command line.
+    let dir = self::dir("headed-elsewhere");
+    fs::create_dir(dir.join("kept")).unwrap();
+    let mut described: Value =
+        serde_json::from_slice(&fs::read(self::described(&dir, exchange(&dir))).unwrap()).unwrap();
+    described["journal_head"] = json!("kept/head");
+    let file = dir.join("run.json");
+    fs::write(&file, described.to_string()).unwrap();
+    let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    let (journal, head) = (dir.join("journal.pala"), dir.join("kept").join("head"));
+    assert!(head.exists() && !dir.join("journal.pala.head").exists());
+    let (code, said) = pscript_run(&[
+        "--verify",
+        journal.to_str().unwrap(),
+        head.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("the journal is what it says"), "{said}");
+    // A head file that is named and is not there is not passed over.
+    let (code, said) = pscript_run(&["--verify", journal.to_str().unwrap(), "no-such-head"]);
+    assert_eq!(code, 1, "{said}");
+    // The one beside the journal is not there either, here: the journal is not passed without it.
+    assert_eq!(pscript_run(&["--verify", journal.to_str().unwrap()]).0, 1);
+
+    // A torn tail is set aside by the head file that is named, and not below what it holds.
+    let whole = fs::read(&journal).unwrap();
+    let mut zeroed = whole.clone();
+    *zeroed.last_mut().unwrap() = 0;
+    fs::write(&journal, &zeroed).unwrap();
+    let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    let named = [
+        "--set-aside",
+        journal.to_str().unwrap(),
+        head.to_str().unwrap(),
+    ];
+    let (code, said) = pscript_run(&named);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("nothing was changed"), "{said}");
+    assert_eq!(fs::read(&journal).unwrap(), zeroed);
+    // Read alone, the same record would have been cut off.
+    let mut longer = whole.clone();
+    longer.extend_from_slice(&[0; 30]);
+    fs::write(&journal, &longer).unwrap();
+    let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    // The run says how to set the tail aside, head file and all.
+    assert!(
+        said.contains(&format!(
+            "pscript-run --set-aside {} {}",
+            journal.display(),
+            head.display()
+        )),
+        "{said}"
+    );
+    let (code, said) = pscript_run(&named);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(fs::read(&journal).unwrap(), whole);
+
+    // A head file given to a journal goes where it is named.
+    let dir = self::dir("headed-given");
+    let (journal, head) = (dir.join("journal.pala"), dir.join("the-head"));
+    drop(pscript_kernel::pala::PalaJournal::create(&journal, [1; 16]).unwrap());
+    let given = [
+        "--give-head",
+        journal.to_str().unwrap(),
+        head.to_str().unwrap(),
+    ];
+    assert_eq!(pscript_run(&given).0, 0);
+    assert!(head.exists() && !dir.join("journal.pala.head").exists());
 }
 
 #[test]
 fn a_run_that_would_not_do_starts_nothing() {
     let dir = dir("refused");
-    let nothing_made =
-        |dir: &Path| !dir.join("journal.pala").exists() && !dir.join("watch").exists();
+    let nothing_made = |dir: &Path| {
+        !dir.join("journal.pala").exists()
+            && !dir.join("journal.pala.head").exists()
+            && !dir.join("watch").exists()
+    };
     // A policy with a finding: a rule about an actor that is not there.
     let file = described(
         &dir,
@@ -148,7 +322,13 @@ fn a_run_that_would_not_do_starts_nothing() {
     );
     assert!(nothing_made(&dir));
 
-    let spoil: [Spoil; 14] = [
+    let spoil: [Spoil; 16] = [
+        ("\"journal_head\" is the journal itself", |run| {
+            run["journal_head"] = json!("journal.pala")
+        }),
+        ("needs \"journal_head\"", |run| {
+            run["journal_head"] = json!(7)
+        }),
         ("is not found", |run| {
             run["actors"][1]["program"] = json!("./no-such-program")
         }),
