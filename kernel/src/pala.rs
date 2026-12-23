@@ -19,10 +19,13 @@
 //!   record carries the last time written and its body says what the clock
 //!   read (`"clock_ns"`). The opening record itself carries 0.
 //!
-//! What it is not, yet: bodies are not encrypted, the head is not written to
-//! an anchor, and nothing is witnessed. So the file shows a change to what
-//! it holds, and does not show a tail cut off between records or a file
-//! replaced by a fresh one.
+//! What it is not, yet: bodies are not encrypted, and nothing is signed or
+//! witnessed. The file alone shows a change to what it holds, and does not
+//! show a tail cut off between records or a file replaced by another whole
+//! chain. A journal made with a head file (see `head`) writes where it
+//! stands to that file after every record, and a reader holding both sees
+//! those two things as well; someone able to write both files can still make
+//! them agree.
 //!
 //! `append` returns only after the record is on disk. After any failed
 //! write the journal refuses further appends until the file is opened
@@ -38,6 +41,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::head::{self, sync_folder_of, HeadFile, Held, Mark};
 use crate::journal::{Fields, Journal};
 
 pub const MAGIC: &[u8; 4] = b"PALA";
@@ -59,7 +63,7 @@ pub const ROLE: &str = "script.kernel";
 pub type Hash = [u8; 32];
 pub type BootId = [u8; 16];
 
-fn sha256(bytes: &[u8]) -> Hash {
+pub(crate) fn sha256(bytes: &[u8]) -> Hash {
     Sha256::digest(bytes).into()
 }
 
@@ -199,6 +203,11 @@ pub struct Report {
     pub damaged_at: Option<u64>,
     /// How many bytes, from the start, are whole records.
     pub whole_len: u64,
+    /// The hash of the first record's header.
+    pub first: Option<Hash>,
+    /// Where a place asked about falls: how many records end there, and the
+    /// hash of the last of them. `None` if no record ends there.
+    pub at_mark: Option<(u64, Hash)>,
 }
 
 impl Report {
@@ -372,8 +381,20 @@ fn only_zeros_left(reader: &mut impl Read) -> io::Result<bool> {
 /// Bodies are read through, checked against their digests, and kept only if
 /// `keep` is given. Nothing but the last record's state is held otherwise,
 /// so a file of any size can be read.
-fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Result<Report> {
+fn scan(reader: &mut impl Read, keep: Option<&mut Vec<Record>>) -> io::Result<Report> {
+    scan_to(reader, keep, None)
+}
+
+/// As `scan`, and says what stands at `mark` bytes from the start.
+fn scan_to(
+    reader: &mut impl Read,
+    mut keep: Option<&mut Vec<Record>>,
+    mark: Option<u64>,
+) -> io::Result<Report> {
     let mut report = Report::default();
+    if mark == Some(0) {
+        report.at_mark = Some((0, [0; 32]));
+    }
     let mut prev: Option<Hash> = None;
     let mut at: u64 = 0;
     // A byte read to see whether the input had ended, when it had not.
@@ -584,7 +605,11 @@ fn scan(reader: &mut impl Read, mut keep: Option<&mut Vec<Record>>) -> io::Resul
         boot_id.copy_from_slice(&header[20..36]);
         report.boot_ids.insert(boot_id);
         prev = Some(sha256(&header));
+        report.first = report.first.or(prev);
         report.count += 1;
+        if mark == Some(at + header_len as u64 + body_len) {
+            report.at_mark = prev.map(|head| (report.count, head));
+        }
         if let Some(records) = keep.as_deref_mut() {
             let monotonic_ns = u64_at(&header, 100);
             records.push(Record {
@@ -645,36 +670,93 @@ pub fn event_of(record: &Record) -> Option<(String, Fields)> {
 trait Store {
     /// Put one whole record down so that it survives a loss of power, or say why not.
     fn put(&mut self, record: &[u8]) -> io::Result<()>;
+
+    /// Note where the chain stands after a record was put down.
+    fn note(&mut self, _mark: &Mark) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// The chain's place could not be noted: take back the record just put
+    /// down, which nobody was told of, if that leaves what was noted before
+    /// true. `to` is where the record began.
+    fn take_back(&mut self, _to: u64, _not_noted: &Mark) {}
 }
 
-impl Store for File {
+/// The journal's file, and its head file if it has one.
+#[derive(Debug)]
+struct Disk {
+    file: File,
+    head: Option<HeadFile>,
+}
+
+impl Store for Disk {
     fn put(&mut self, record: &[u8]) -> io::Result<()> {
         // One write at the end, then to disk, before anyone is told the record exists.
-        let before = self.seek(SeekFrom::End(0))?;
-        let put = self.write_all(record).and_then(|()| self.sync_data());
+        let before = self.file.seek(SeekFrom::End(0))?;
+        let put = self
+            .file
+            .write_all(record)
+            .and_then(|()| self.file.sync_data());
         if put.is_err() {
             // Whatever part of it reached the file was never reported as
             // written. It is taken back if that can be done; if not, the
             // next opening finds it.
-            let _ = self.set_len(before).and_then(|()| self.sync_data());
+            self.cut(before);
         }
         put
     }
+
+    fn note(&mut self, mark: &Mark) -> io::Result<()> {
+        match self.head.as_mut() {
+            Some(head) => head.put(mark),
+            None => Ok(()),
+        }
+    }
+
+    fn take_back(&mut self, to: u64, not_noted: &Mark) {
+        // The head file must never be left ahead of the journal: that is
+        // what a journal with its tail cut off looks like. A write that
+        // failed may have reached the file all the same, so the record is
+        // taken back only once the head file is seen to hold the mark
+        // before, and the place the failed write went to has been emptied.
+        // Otherwise the record stays: one record more than the head file
+        // knows is what a loss of power leaves too, and every opening
+        // takes it.
+        let Some(head) = self.head.as_mut() else {
+            return;
+        };
+        if matches!(head.held(), Ok(held) if held.mark.count < not_noted.count)
+            && head.clear(not_noted.count).is_ok()
+        {
+            self.cut(to);
+        }
+    }
 }
 
-/// Make a new entry in a folder survive a loss of power.
-fn sync_folder_of(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        let folder = match path.parent() {
-            Some(folder) if !folder.as_os_str().is_empty() => folder,
-            _ => Path::new("."),
+impl Disk {
+    /// Bring the head file up to a journal found one record ahead of it,
+    /// before anything is added: so it is never left more than one behind,
+    /// whatever happens to the next write.
+    fn catch_up(&mut self, chain: &Chain, held: Option<&Held>) -> Result<(), String> {
+        let (Some(head), Some(held)) = (self.head.as_mut(), held) else {
+            return Ok(());
         };
-        File::open(folder)?.sync_all()?;
+        if chain.count == held.mark.count {
+            return Ok(());
+        }
+        let mark = Mark {
+            count: chain.count,
+            whole_len: chain.whole_len,
+            head: chain.head,
+            first: chain.first,
+        };
+        head.put(&mark)
+            .map_err(|error| format!("cannot write the head file: {error}"))
     }
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
+
+    fn cut(&mut self, to: u64) {
+        let _ = self.file.set_len(to).and_then(|()| self.file.sync_data());
+    }
 }
 
 /// Take the file for this journal alone, or say that someone else has it.
@@ -691,6 +773,8 @@ struct Chain {
     seq: Option<u64>,
     count: u64,
     head: Hash,
+    /// The hash of the chain's first record; zeros before there is one.
+    first: Hash,
     /// The last time written, so that time in the file never steps back within an opening.
     last_ns: u64,
     /// How many bytes of the file are records known to be whole.
@@ -731,11 +815,28 @@ impl Chain {
             self.broken = true;
             return Err(format!("cannot write: {error}"));
         }
-        self.head = sha256(&header);
+        let head = sha256(&header);
+        let mark = Mark {
+            count: self.count + 1,
+            whole_len: self.whole_len + record.len() as u64,
+            head,
+            first: if self.count == 0 { head } else { self.first },
+        };
+        if let Err(error) = store.note(&mark) {
+            // The record is not reported as written, so it is taken back
+            // if it can be. If not, the next opening finds one record more
+            // than the head file knows, which is what a loss of power
+            // between the two writes leaves as well.
+            store.take_back(self.whole_len, &mark);
+            self.broken = true;
+            return Err(format!("cannot write the head file: {error}"));
+        }
+        self.head = head;
+        self.first = mark.first;
         self.seq = seq.checked_add(1);
-        self.count += 1;
+        self.count = mark.count;
         self.last_ns = monotonic_ns;
-        self.whole_len += record.len() as u64;
+        self.whole_len = mark.whole_len;
         Ok(())
     }
 
@@ -762,7 +863,7 @@ impl Chain {
 #[derive(Debug)]
 pub struct PalaJournal {
     path: PathBuf,
-    file: File,
+    disk: Disk,
     chain: Chain,
 }
 
@@ -772,8 +873,50 @@ impl PalaJournal {
     ///
     /// `boot_id` must be unique to this opening and not all zero; the caller
     /// draws it from the system's random source.
+    ///
+    /// A journal made this way has no head file: see `create_with_head`.
     pub fn create(path: impl AsRef<Path>, boot_id: BootId) -> Result<Self, String> {
-        let path = path.as_ref().to_path_buf();
+        Self::begin(path.as_ref(), None, boot_id)
+    }
+
+    /// Begin a new journal that keeps a head file. The head file must not
+    /// exist either, unless it is the one a crash left while such a journal
+    /// was being made: one that says there are no records yet.
+    ///
+    /// A head file that speaks of records, beside a journal that is not
+    /// there or is empty, is a journal that was removed: that is refused.
+    pub fn create_with_head(
+        path: impl AsRef<Path>,
+        head: impl AsRef<Path>,
+        boot_id: BootId,
+    ) -> Result<Self, String> {
+        let (path, head) = (path.as_ref(), head.as_ref());
+        // The journal is taken first: whoever holds it is the one writer of both.
+        let journal = Self::begin_file(path, boot_id)?;
+        let head = if head::is_there(head) {
+            let (file, held) = HeadFile::open(head)?;
+            if held.mark != Mark::default() || held.other_spoilt {
+                return Err(format!(
+                    "{}: holds the head of a journal of {} record(s), and {} is empty: the journal was removed or replaced",
+                    head.display(),
+                    held.mark.count,
+                    path.display()
+                ));
+            }
+            file
+        } else {
+            HeadFile::create(head, &Mark::default())?
+        };
+        Self::begun(journal, Some(head))
+    }
+
+    fn begin(path: &Path, head: Option<HeadFile>, boot_id: BootId) -> Result<Self, String> {
+        Self::begun(Self::begin_file(path, boot_id)?, head)
+    }
+
+    /// The first half of beginning: the file, taken and found empty.
+    fn begin_file(path: &Path, boot_id: BootId) -> Result<(PathBuf, File, Chain), String> {
+        let path = path.to_path_buf();
         if boot_id == [0; 16] {
             return Err("a boot id of all zeros is not an id".into());
         }
@@ -800,12 +943,22 @@ impl PalaJournal {
             seq: Some(0),
             count: 0,
             head: [0; 32],
+            first: [0; 32],
             last_ns: 0,
             whole_len: 0,
             broken: false,
         };
-        let mut journal = PalaJournal { path, file, chain };
-        journal.chain.write(&mut journal.file, GENESIS, 0, &[])?;
+        Ok((path, file, chain))
+    }
+
+    /// The second half: the first record.
+    fn begun(
+        (path, file, chain): (PathBuf, File, Chain),
+        head: Option<HeadFile>,
+    ) -> Result<Self, String> {
+        let disk = Disk { file, head };
+        let mut journal = PalaJournal { path, disk, chain };
+        journal.chain.write(&mut journal.disk, GENESIS, 0, &[])?;
         // The record is on disk; now make sure the file's name is too.
         sync_folder_of(&journal.path).map_err(|error| {
             format!(
@@ -824,8 +977,27 @@ impl PalaJournal {
     /// does not start at `seq` 0, or that already holds this `boot_id`.
     /// Nothing is appended to a history that cannot be trusted.
     /// `set_aside_torn_tail` deals with a record cut short by a crash.
+    ///
+    /// A journal opened this way has no head file: see `open_with_head`.
     pub fn open(path: impl AsRef<Path>, boot_id: BootId) -> Result<Self, String> {
-        let path = path.as_ref().to_path_buf();
+        Self::take_up(path.as_ref(), None, boot_id)
+    }
+
+    /// Continue a journal that keeps a head file. As `open`, and refused as
+    /// well if the head file is missing or is not one, or if the journal is
+    /// not what its head file says: it ends before the place the head file
+    /// names, holds another record there, begins with another record, or
+    /// holds more than one record the head file does not know.
+    pub fn open_with_head(
+        path: impl AsRef<Path>,
+        head: impl AsRef<Path>,
+        boot_id: BootId,
+    ) -> Result<Self, String> {
+        Self::take_up(path.as_ref(), Some(head.as_ref()), boot_id)
+    }
+
+    fn take_up(path: &Path, head: Option<&Path>, boot_id: BootId) -> Result<Self, String> {
+        let path = path.to_path_buf();
         let fail = |what: &str, error: io::Error| format!("{}: {what}: {error}", path.display());
         let mut file = OpenOptions::new()
             .read(true)
@@ -840,10 +1012,18 @@ impl PalaJournal {
             return Err(format!("{}: not a file", path.display()));
         }
         lock(&file, &path)?;
-        let (report, _) = settle(&mut file, &path, false, 0)?;
+        let head = head.map(HeadFile::open).transpose()?;
+        let held = head.as_ref().map(|(_, held)| *held);
+        let (report, _) = settle(&mut file, &path, false, 0, held.as_ref())?;
         let chain = continued(&report, boot_id, &path)?;
-        let mut journal = PalaJournal { path, file, chain };
-        journal.chain.write(&mut journal.file, BOOT, 0, &[])?;
+        let mut disk = Disk {
+            file,
+            head: head.map(|(head, _)| head),
+        };
+        disk.catch_up(&chain, held.as_ref())
+            .map_err(|why| format!("{}: {why}", path.display()))?;
+        let mut journal = PalaJournal { path, disk, chain };
+        journal.chain.write(&mut journal.disk, BOOT, 0, &[])?;
         Ok(journal)
     }
 
@@ -859,9 +1039,22 @@ impl PalaJournal {
         self.chain.broken = true; // until the file has been read again, nothing is written
                                   // Everything up to here was written whole by this journal: only what
                                   // lies after it can be what a failed write left.
-        let (report, aside) = settle(&mut self.file, &self.path, true, self.chain.whole_len)?;
+        let held = match self.disk.head.as_mut() {
+            Some(head) => Some(head.held()?),
+            None => None,
+        };
+        let (report, aside) = settle(
+            &mut self.disk.file,
+            &self.path,
+            true,
+            self.chain.whole_len,
+            held.as_ref(),
+        )?;
         let mut chain = continued(&report, boot_id, &self.path)?;
-        let written = chain.write(&mut self.file, BOOT, 0, &[]);
+        self.disk
+            .catch_up(&chain, held.as_ref())
+            .map_err(|why| format!("{}: {why}", self.path.display()))?;
+        let written = chain.write(&mut self.disk, BOOT, 0, &[]);
         self.chain = chain;
         written
             .map(|()| aside)
@@ -885,12 +1078,22 @@ impl PalaJournal {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Where the journal's head file is, if it keeps one.
+    pub fn head_path(&self) -> Option<&Path> {
+        self.disk.head.as_ref().map(HeadFile::path)
+    }
+
+    /// What the journal's head file holds now, if it keeps one.
+    pub fn head_held(&mut self) -> Option<Result<Held, String>> {
+        self.disk.head.as_mut().map(HeadFile::held)
+    }
 }
 
 impl Journal for PalaJournal {
     fn append(&mut self, ts_ns: i64, kind: &str, fields: Fields) -> Result<(), String> {
         self.chain
-            .event(&mut self.file, ts_ns, kind, fields)
+            .event(&mut self.disk, ts_ns, kind, fields)
             .map_err(|why| format!("{}: {why}", self.path.display()))
     }
 }
@@ -901,19 +1104,33 @@ impl Journal for PalaJournal {
 ///
 /// `known` is how much of the file is known to be whole records: a tail that
 /// begins before that is not a tail, and nothing is cut.
+///
+/// `held` is what the journal's head file holds, if it keeps one: a journal
+/// that does not agree with it is refused, and nothing is cut.
 fn settle(
     file: &mut File,
     path: &Path,
     cut: bool,
     known: u64,
+    held: Option<&Held>,
 ) -> Result<(Report, Option<PathBuf>), String> {
     let fail = |what: &str, error: io::Error| format!("{}: {what}: {error}", path.display());
     let read = |file: &mut File| {
         file.seek(SeekFrom::Start(0))
-            .and_then(|_| scan(&mut BufReader::new(&*file), None))
+            .and_then(|_| {
+                scan_to(
+                    &mut BufReader::new(&*file),
+                    None,
+                    held.map(|held| held.mark.whole_len),
+                )
+            })
             .map_err(|error| fail("cannot read", error))
     };
     let report = read(file)?;
+    if let Some(held) = held {
+        agrees(&report, held)
+            .map_err(|why| format!("{}: {why}; nothing was changed", path.display()))?;
+    }
     if let Some(at) = report.damaged_at {
         return Err(format!(
             "{}: damaged at byte {at}: what is there is not a record, nor the start of the next one; nothing was changed",
@@ -944,6 +1161,56 @@ fn settle(
         ));
     }
     Ok((report, Some(aside)))
+}
+
+/// How a journal stands to its head file when the two agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agreement {
+    /// The head file holds the journal's last record.
+    Same,
+    /// The journal holds one record more: what a loss of power between the
+    /// two writes leaves.
+    OneAhead,
+}
+
+/// Whether a journal as read is what its head file says it is.
+///
+/// The journal is written before its head file, and whoever opens a journal
+/// found one record ahead brings the head file up first. So the journal may
+/// hold one record more than the head file knows, not two, and never fewer.
+///
+/// A head file for no records agrees with a journal of none or one,
+/// whatever that one is: that is a journal whose making was interrupted.
+pub fn agrees(report: &Report, held: &Held) -> Result<Agreement, String> {
+    let mark = &held.mark;
+    let Some((count, head)) = report.at_mark else {
+        return Err(format!(
+            "no record ends at byte {}, where its head file says record {} of the journal does: a tail was cut off, or this is not that journal",
+            mark.whole_len, mark.count
+        ));
+    };
+    if count != mark.count || head != mark.head {
+        return Err(format!(
+            "what ends at byte {} is not the record its head file holds: this is not that journal",
+            mark.whole_len
+        ));
+    }
+    if mark.count > 0 && report.first != Some(mark.first) {
+        return Err(
+            "its first record is not the one its head file holds: this is not that journal".into(),
+        );
+    }
+    match report.count - mark.count {
+        0 if held.other_spoilt => Err(
+            "ends where the older mark in its head file says, and the place of the newer mark is spoilt: a last record may have been cut off, and that cannot be told"
+                .into(),
+        ),
+        0 => Ok(Agreement::Same),
+        1 => Ok(Agreement::OneAhead),
+        more => Err(format!(
+            "holds {more} records its head file does not know of; at most one can be"
+        )),
+    }
 }
 
 /// The chain a new opening continues, if what was read can be continued.
@@ -980,6 +1247,7 @@ fn continued(report: &Report, boot_id: BootId, path: &Path) -> Result<Chain, Str
         seq: report.next_seq,
         count: report.count,
         head,
+        first: report.first.unwrap_or(head),
         last_ns: 0,
         whole_len: report.whole_len,
         broken: false,
@@ -1051,14 +1319,82 @@ fn cut_tail(file: &mut File, path: &Path, at: u64) -> Result<PathBuf, String> {
 /// a whole record and nothing was done. Safe to run again after a crash
 /// part-way through.
 pub fn set_aside_torn_tail(path: impl AsRef<Path>) -> Result<Option<PathBuf>, String> {
-    let path = path.as_ref();
+    set_aside(path.as_ref(), None)
+}
+
+/// As `set_aside_torn_tail`, for a journal that keeps a head file: nothing
+/// is cut from a journal that does not agree with it, and nothing below
+/// what it names.
+pub fn set_aside_torn_tail_with_head(
+    path: impl AsRef<Path>,
+    head: impl AsRef<Path>,
+) -> Result<Option<PathBuf>, String> {
+    set_aside(path.as_ref(), Some(head::read(head)?))
+}
+
+fn set_aside(path: &Path, held: Option<Held>) -> Result<Option<PathBuf>, String> {
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
         .open(path)
         .map_err(|error| format!("{}: cannot open: {error}", path.display()))?;
     lock(&file, path)?;
-    settle(&mut file, path, true, 0).map(|(_, aside)| aside)
+    settle(&mut file, path, true, 0, held.as_ref()).map(|(_, aside)| aside)
+}
+
+/// Check a journal's file against its head file. Gives what reading the
+/// journal found, and whether the two agree.
+///
+/// Refused for a journal that is being written to meanwhile: the two are
+/// read one after the other, and would not be of one moment.
+pub fn verify_file_with_head(
+    path: impl AsRef<Path>,
+    head: impl AsRef<Path>,
+) -> Result<(Report, Result<Agreement, String>), String> {
+    let (path, head) = (path.as_ref(), head.as_ref());
+    let held = head::read(head)?;
+    let fail = |error: io::Error| format!("{}: cannot read: {error}", path.display());
+    let file = File::open(path).map_err(fail)?;
+    if !file.metadata().map_err(fail)?.is_file() {
+        return Err(format!("{}: not a file", path.display()));
+    }
+    let report =
+        scan_to(&mut BufReader::new(file), None, Some(held.mark.whole_len)).map_err(fail)?;
+    if head::read(head)? != held {
+        return Err(format!(
+            "{}: its head file changed while it was read: the journal is in use",
+            path.display()
+        ));
+    }
+    let agreed = agrees(&report, &held);
+    Ok((report, agreed))
+}
+
+/// Give a journal that has no head file one, from the journal as it stands.
+/// This is for a journal begun without one, and it is a statement by whoever
+/// does it that the journal is whole as it is: nothing can check that.
+///
+/// Refused if the head file is there already, or if the journal is in use,
+/// empty, not sound, or does not end in a whole record.
+pub fn give_head(path: impl AsRef<Path>, head: impl AsRef<Path>) -> Result<Mark, String> {
+    let (path, head) = (path.as_ref(), head.as_ref());
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| format!("{}: cannot open: {error}", path.display()))?;
+    lock(&file, path)?;
+    let (report, _) = settle(&mut file, path, false, 0, None)?;
+    // Everything an opening asks of a journal, with an id no journal holds.
+    let chain = continued(&report, [0xff; 16], path)?;
+    let mark = Mark {
+        count: chain.count,
+        whole_len: chain.whole_len,
+        head: chain.head,
+        first: chain.first,
+    };
+    HeadFile::create(head, &mark)?;
+    Ok(mark)
 }
 
 #[cfg(test)]
