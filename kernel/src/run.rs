@@ -43,9 +43,15 @@
 //!
 //! - no limit on how long a run may take;
 //! - no way for an operator to approve, reject or replace a held message, to
-//!   stop or resume one actor, or to repair the journal, while the run goes on;
-//! - the id of each opening of the journal is made from the time, the
-//!   process and the journal's head, not from a source of randomness.
+//!   stop or resume one actor, or to repair the journal, while the run goes on.
+//!
+//! The journal keeps a head file (see `head`): beside the journal, named
+//! after it with `.head` added, or where `"journal_head"` in the description
+//! says. A journal that is there without it, or that is not what it says, is
+//! not continued. The id of each opening of the journal is made from the
+//! time, the process and the keys the standard library draws for its hash
+//! maps, which it takes from the system's randomness where the system has
+//! any.
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -59,10 +65,14 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::broker::{Broker, Spawn};
+use crate::head;
 use crate::journal::{Fields, Journal};
 use crate::kernel::{Kernel, SystemState};
 use crate::model::{parse_manifest, ActorManifest};
-use crate::pala::{set_aside_torn_tail, verify_file, PalaJournal};
+use crate::pala::{
+    give_head, set_aside_torn_tail, set_aside_torn_tail_with_head, verify_file,
+    verify_file_with_head, Agreement, PalaJournal,
+};
 use crate::policy::{check, parse_policy, Policy};
 use crate::watch::{Watch, MAX_SILENCE, MIN_SILENCE, STOP_FILE};
 
@@ -154,6 +164,8 @@ struct Plan {
     manifests: Vec<ActorManifest>,
     spawns: Vec<Spawn>,
     journal: PathBuf,
+    /// The journal's head file.
+    head: PathBuf,
     watch: Watch,
 }
 
@@ -222,7 +234,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     let run = table(
         description,
         "the run",
-        &["policy", "actors", "journal", "watchdog"],
+        &["policy", "actors", "journal", "journal_head", "watchdog"],
     )?;
     let policy = run.get("policy").ok_or("the run needs a \"policy\"")?;
     let policy = parse_policy(policy).map_err(|error| error.to_string())?;
@@ -284,6 +296,13 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         manifests.push(manifest);
     }
     let journal = placed(base, text(run, "the run", "journal")?);
+    let head = match run.get("journal_head") {
+        Some(_) => placed(base, text(run, "the run", "journal_head")?),
+        None => head_beside(&journal),
+    };
+    if head == journal {
+        return Err("\"journal_head\" is the journal itself".into());
+    }
     let watchdog = run.get("watchdog").ok_or("the run needs a \"watchdog\"")?;
     let watchdog = table(watchdog, "the watchdog", &["dir", "silence_ms", "program"])?;
     let silence = watchdog
@@ -321,6 +340,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         manifests,
         spawns,
         journal,
+        head,
         watch,
     })
 }
@@ -333,16 +353,26 @@ fn wall_clock_ns() -> i64 {
         .unwrap_or(0)
 }
 
-/// An id for one opening of the journal: different each time, because the
-/// time, the process and the journal's own state go into it.
-fn boot_id(journal: &Path) -> [u8; 16] {
+/// Where a journal's head file is when nothing says otherwise: beside it,
+/// under its name with `.head` added.
+fn head_beside(journal: &Path) -> PathBuf {
+    let mut name = journal.as_os_str().to_owned();
+    name.push(".head");
+    PathBuf::from(name)
+}
+
+/// An id for one opening of the journal. The time and the process go into
+/// it, and a number the standard library keys with what it drew from the
+/// system's randomness, where the system has any: on the systems this runs
+/// on, about 128 bits a process. An id that was used before in the same
+/// journal is refused by the journal, not taken.
+fn boot_id() -> [u8; 16] {
+    use std::hash::{BuildHasher, RandomState};
     let mut hasher = Sha256::new();
+    hasher.update(b"pscript opening");
     hasher.update(wall_clock_ns().to_le_bytes());
     hasher.update(std::process::id().to_le_bytes());
-    if let Ok(report) = verify_file(journal) {
-        hasher.update(report.count.to_le_bytes());
-        hasher.update(report.head.unwrap_or([0; 32]));
-    }
+    hasher.update(RandomState::new().hash_one(0_u8).to_le_bytes());
     let mut id = [0; 16];
     id.copy_from_slice(&hasher.finalize()[..16]);
     id
@@ -355,14 +385,31 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// Begin the journal, or continue the one that is there.
-fn journal(path: &Path) -> Result<PalaJournal, String> {
+/// Begin the journal, or continue the one that is there. Either way it
+/// keeps its head file.
+fn journal(path: &Path, head: &Path) -> Result<PalaJournal, String> {
     let there = std::fs::metadata(path).is_ok_and(|file| file.len() > 0);
-    if there {
-        PalaJournal::open(path, boot_id(path))
-    } else {
-        PalaJournal::create(path, boot_id(path))
+    if !there {
+        return PalaJournal::create_with_head(path, head, boot_id());
     }
+    if !head::is_there(head) {
+        return Err(format!(
+            "{}: the journal's head file {} is not there. If it was removed, the journal cannot be told from one cut short. A journal begun without a head file is given one with --give-head",
+            path.display(),
+            head.display()
+        ));
+    }
+    PalaJournal::open_with_head(path, head, boot_id()).map_err(|why| {
+        if why.contains("set the torn tail aside") {
+            format!(
+                "{why}: pscript-run --set-aside {} {}",
+                path.display(),
+                head.display()
+            )
+        } else {
+            why
+        }
+    })
 }
 
 /// Carry out the run a description asks for, saying on `out` what happens.
@@ -427,7 +474,7 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         }
     };
     let digest = plan.policy.digest();
-    let journal = match journal(&plan.journal) {
+    let journal = match journal(&plan.journal, &plan.head) {
         Ok(journal) => journal,
         Err(why) => {
             say(format!("refused: {why}"));
@@ -520,51 +567,107 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
     ended
 }
 
-/// Read a journal file and say whether it holds: 0 if its chain is sound and
-/// it ends in a whole record, 1 if not.
-pub fn verify(path: &Path, mut out: impl Write) -> Ended {
-    match verify_file(path) {
+/// Which head file to read a journal with, as asked on the command line.
+#[derive(Debug, Clone, Copy)]
+pub enum With<'a> {
+    /// The one beside the journal, under its name with `.head` added.
+    Beside,
+    /// This one.
+    Named(&'a Path),
+    /// None: the journal alone, which was asked for in so many words.
+    Alone,
+}
+
+/// The head file asked for, which must be there; `None` for the journal alone.
+fn head_for(journal: &Path, with: With) -> Result<Option<PathBuf>, String> {
+    let head = match with {
+        With::Alone => return Ok(None),
+        With::Named(named) => named.to_path_buf(),
+        With::Beside => head_beside(journal),
+    };
+    if head::is_there(&head) {
+        Ok(Some(head))
+    } else {
+        Err(format!(
+            "{}: the journal's head file {} is not there. Name the head file after the journal, or say --no-head to go by the journal alone: then a tail cut off between records, or another journal in its place, does not show",
+            journal.display(),
+            head.display()
+        ))
+    }
+}
+
+/// Read a journal file and say whether it holds: 0 if its chain is sound,
+/// it ends in a whole record and it is what its head file says, 1 if not.
+/// Read alone, the last of these cannot be told, and that is said.
+pub fn verify(path: &Path, with: With, mut out: impl Write) -> Ended {
+    let read = head_for(path, with).and_then(|head| match &head {
+        Some(file) => {
+            verify_file_with_head(path, file).map(|(report, agreed)| (report, Some(agreed), head))
+        }
+        None => verify_file(path).map(|report| (report, None, head)),
+    });
+    let (report, agreed, head) = match read {
+        Ok(read) => read,
         Err(why) => {
             let _ = writeln!(out, "{why}");
-            Ended::Refused
+            return Ended::Refused;
         }
-        Ok(report) => {
-            let sound = report.chain_ok() && report.whole() && report.bad_bodies.is_empty();
-            let _ = writeln!(
-                out,
-                "{}: {} record(s), {} opening(s), head {}; {}",
-                path.display(),
-                report.count,
-                report.boot_ids.len(),
-                report
-                    .head
-                    .map_or("none".into(), |head| hex(&head)[..16].to_string()),
-                if sound {
-                    "the chain is sound".to_string()
-                } else {
-                    format!(
-                        "NOT sound: {} break(s), {} gap(s), {} violation(s), {} wrong bodies, torn at {:?}, damaged at {:?}",
-                        report.breaks.len(),
-                        report.gaps.len(),
-                        report.violations.len(),
-                        report.bad_bodies.len(),
-                        report.torn_at,
-                        report.damaged_at
-                    )
-                }
-            );
-            if sound {
-                Ended::Done
-            } else {
-                Ended::Refused
-            }
+    };
+    let sound = report.chain_ok() && report.whole() && report.bad_bodies.is_empty();
+    let _ = writeln!(
+        out,
+        "{}: {} record(s), {} opening(s), head {}; {}",
+        path.display(),
+        report.count,
+        report.boot_ids.len(),
+        report
+            .head
+            .map_or("none".into(), |head| hex(&head)[..16].to_string()),
+        if sound {
+            "the chain is sound".to_string()
+        } else {
+            format!(
+                "NOT sound: {} break(s), {} gap(s), {} violation(s), {} wrong bodies, torn at {:?}, damaged at {:?}",
+                report.breaks.len(),
+                report.gaps.len(),
+                report.violations.len(),
+                report.bad_bodies.len(),
+                report.torn_at,
+                report.damaged_at
+            )
         }
+    );
+    let head = head.as_deref().map(Path::display);
+    let _ = match (&head, &agreed) {
+        (Some(head), Some(Ok(Agreement::Same))) => {
+            writeln!(out, "{head}: the journal is what it says")
+        }
+        (Some(head), Some(Ok(Agreement::OneAhead))) => writeln!(
+            out,
+            "{head}: the journal holds one record more than it knows: what a loss of power between the two writes leaves. The next opening brings it up"
+        ),
+        (Some(head), Some(Err(why))) => {
+            writeln!(out, "{head}: NOT what it says: the journal {why}")
+        }
+        _ => writeln!(
+            out,
+            "read alone: a tail cut off between records, or another journal in its place, would not show"
+        ),
+    };
+    if sound && !matches!(agreed, Some(Err(_))) {
+        Ended::Done
+    } else {
+        Ended::Refused
     }
 }
 
 /// Set a torn tail of a journal file aside, and say what was done.
-pub fn set_aside(path: &Path, mut out: impl Write) -> Ended {
-    match set_aside_torn_tail(path) {
+pub fn set_aside(path: &Path, with: With, mut out: impl Write) -> Ended {
+    let done = head_for(path, with).and_then(|head| match head {
+        Some(head) => set_aside_torn_tail_with_head(path, head),
+        None => set_aside_torn_tail(path),
+    });
+    match done {
         Ok(None) => {
             let _ = writeln!(
                 out,
@@ -575,6 +678,27 @@ pub fn set_aside(path: &Path, mut out: impl Write) -> Ended {
         }
         Ok(Some(aside)) => {
             let _ = writeln!(out, "the torn tail is now in {}", aside.display());
+            Ended::Done
+        }
+        Err(why) => {
+            let _ = writeln!(out, "{why}");
+            Ended::Refused
+        }
+    }
+}
+
+/// Give a journal that was begun without a head file one, and say so.
+pub fn give(path: &Path, head: Option<&Path>, mut out: impl Write) -> Ended {
+    let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);
+    match give_head(path, &head) {
+        Ok(mark) => {
+            let _ = writeln!(
+                out,
+                "{}: holds the head of {} as it stands: {} record(s). Whether anything was cut off before now, it cannot say",
+                head.display(),
+                path.display(),
+                mark.count
+            );
             Ended::Done
         }
         Err(why) => {
