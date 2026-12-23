@@ -275,17 +275,21 @@ FAULTS = [
     # --- the PALA-1 journal: the writer
     ("pala", "body_digest: if body.is_empty() {", "body_digest: if false {"),
     ("pala", "            tlvs: tlv(ORIGIN_ROLE, ROLE.as_bytes()),", "            tlvs: Vec::new(),"),
-    ("pala", "            self.broken = true;", ""),
+    (
+        "pala",
+        '            self.broken = true;\n            return Err(format!("cannot write: {error}"));',
+        '            return Err(format!("cannot write: {error}"));',
+    ),
     ("pala", "        if self.broken {", "        if false {"),
-    ("pala", "        self.head = sha256(&header);", ""),
+    ("pala", "        self.head = head;\n", ""),
     ("pala", "        self.seq = seq.checked_add(1);", "        self.seq = Some(seq.wrapping_add(1));"),
     ("pala", "        self.last_ns = monotonic_ns;", ""),
     ("pala", ".max(self.last_ns);", ";"),
     ("pala", "        if i128::from(monotonic_ns) != i128::from(ts_ns) {", "        if false {"),
     (
         "pala",
-        "journal.chain.write(&mut journal.file, BOOT, 0, &[])?;",
-        "journal.chain.write(&mut journal.file, GENESIS, 0, &[])?;",
+        "journal.chain.write(&mut journal.disk, BOOT, 0, &[])?;",
+        "journal.chain.write(&mut journal.disk, GENESIS, 0, &[])?;",
     ),
     (
         "pala",
@@ -458,7 +462,7 @@ FAULTS = [
         "Some(large) if number.is_f64() && large.abs() > f64::MAX => {",
     ),
     ("pala", "    if at < known {", "    if false {"),
-    ("pala", "        self.whole_len += record.len() as u64;\n", ""),
+    ("pala", "        self.whole_len = mark.whole_len;\n", ""),
     (
         "pala",
         "let ours = !(arrived > items && whole_table(&held[items..arrived]));",
@@ -485,6 +489,82 @@ FAULTS = [
         "                ended = Ended::FullStop;\n                broker.close();\n                let left",
     ),
     ("run", "        .filter(|args| args.iter().all(|arg| handable(arg)))\n", ""),
+    (
+        "head",
+        ".filter(|mark| place_of(mark.count) == place_of(index as u64))",
+        ".filter(|_| true)",
+    ),
+    (
+        "head",
+        "if Sha256::digest(&place[..CHECKED])[..] != place[CHECKED..CHECKED + 32] {",
+        "if false {",
+    ),
+    (
+        "head",
+        "[Some(one), Some(other)] if one.count > other.count => Some(held(0, one)),",
+        "[Some(one), Some(_)] => Some(held(0, one)),",
+    ),
+    ("head", "        if is_there(&path) {", "        if false {"),
+    ("head", ".seek(SeekFrom::Start(place_of(mark.count) as u64))?;", ".seek(SeekFrom::Start(0))?;"),
+    ("head", "other_spoilt: marks[1 - index].is_none() && !empty(1 - index),", "other_spoilt: false,"),
+    ("head", "        Ok(found) if found.is_file() => Ok(()),", "        Ok(_) => Ok(()),"),
+    (
+        "head",
+        "if bytes.len() != LEN || bytes[PLACE..SECOND].iter().any(|&byte| byte != 0) {",
+        "if bytes.len() < LEN {",
+    ),
+    ("head", "        file.try_lock()\n", "        Ok::<(), std::io::Error>(())\n"),
+    ("pala", "if count != mark.count || head != mark.head {", "if count != mark.count {"),
+    ("pala", "if mark.count > 0 && report.first != Some(mark.first) {", "if false {"),
+    ("pala", "        1 => Ok(Agreement::OneAhead),", "        1 | 2 => Ok(Agreement::OneAhead),"),
+    ("pala", "        0 if held.other_spoilt => Err(", "        0 if false => Err("),
+    ("pala", "            store.take_back(self.whole_len, &mark);\n", ""),
+    (
+        "pala",
+        "if matches!(head.held(), Ok(held) if held.mark.count < not_noted.count)",
+        "if matches!(head.held(), Ok(_))",
+    ),
+    ("pala", "        if chain.count == held.mark.count {", "        if true {"),
+    (
+        "pala",
+        "    if let Some(held) = held {\n        agrees",
+        "    if let Some(held) = held.filter(|_| false) {\n        agrees",
+    ),
+    (
+        "pala",
+        "            if held.mark != Mark::default() || held.other_spoilt {",
+        "            if false {",
+    ),
+    ("pala", "        if mark == Some(at + header_len as u64 + body_len) {", "        if mark == Some(at) {"),
+    (
+        "pala",
+        "            Some(head) => Some(head.held()?),\n            None => None,\n        };\n        let (report, aside) = settle(",
+        "            Some(_) => None,\n            None => None,\n        };\n        let (report, aside) = settle(",
+    ),
+    (
+        "pala",
+        "    let chain = continued(&report, [0xff; 16], path)?;\n",
+        "    let chain = continued(&report, [0xff; 16], path).unwrap_or_else(|_| unreachable!());\n",
+    ),
+    (
+        "run",
+        "    if !head::is_there(head) {\n        return Err(format!(",
+        "    if false {\n        return Err(format!(",
+    ),
+    ("run", "        With::Alone => return Ok(None),", "        With::Alone | With::Beside => return Ok(None),"),
+    ("run", "    if head::is_there(&head) {\n        Ok(Some(head))", "    if true {\n        Ok(None)"),
+    ("run", "    if head == journal {", "    if false {"),
+    ("run", "    if sound && !matches!(agreed, Some(Err(_))) {", "    if sound {"),
+    (
+        "run",
+        "        Some(head) => set_aside_torn_tail_with_head(path, head),",
+        "        Some(_) => set_aside_torn_tail(path),",
+    ),
+    (
+        "run",
+        "    let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);",
+        "    let head = head_beside(path);",
+    ),
 ]
 
 
