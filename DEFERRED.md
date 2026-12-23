@@ -28,17 +28,15 @@ after the fact.
 
 ## Next in the code, no decision needed
 
-- For the PALA-1 journal: where the boot id comes from, an anchor for the
-  head, encryption of bodies. The writer itself is there; decision 3 decides
-  only what the event bodies are called in a profile.
+- For the PALA-1 journal: a head that is signed or witnessed, so that it
+  holds against someone who can write both files; encryption of bodies. The
+  writer and its head file are there; decision 3 decides only what the
+  event bodies are called in a profile.
 - For the process boundary: confinement of an actor's process by the
   operating system; seeing that a process has ended, while its pipes are
   held open, on systems other than Linux.
 - For a run: what an operator can do while it goes on, beyond stopping
-  everything; where the id of each opening of the journal comes from; a
-  limit on how long a run may take.
-- For the journal: its head kept outside the file, so that a last record
-  changed in two places is told from one cut short.
+  everything; a limit on how long a run may take.
 - For the watchdog process: putting the report of a stop made without the
   kernel on the journal of the next run; ending processes without having to
   start one, and ending what left an actor's process group (both come with
@@ -47,7 +45,7 @@ after the fact.
 - The total size of the labels on one message is not tied to the largest
   answer.
 - Loops through the board in the pre-run cycle check.
-- An independent pass over the fixes of reviews 0011 and 0012.
+- An independent pass over the fixes of reviews 0011, 0012 and 0013.
 
 ## Not started on purpose
 
