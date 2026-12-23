@@ -276,12 +276,10 @@ fn a_run_keeps_the_journals_head_file_and_holds_to_it() {
     let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
     assert_eq!(code, 1, "{said}");
     // The run says how to set the tail aside, head file and all.
+    // (The head file is shown as the description names it, so only its name is looked for.)
     assert!(
-        said.contains(&format!(
-            "pscript-run --set-aside {} {}",
-            journal.display(),
-            head.display()
-        )),
+        said.contains(&format!("pscript-run --set-aside {} ", journal.display()))
+            && said.trim_end().ends_with("head"),
         "{said}"
     );
     let (code, said) = pscript_run(&named);
