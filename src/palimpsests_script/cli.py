@@ -68,7 +68,7 @@ def _pack(args: argparse.Namespace) -> int:
     if args.output and Path(args.output).resolve().parent != base.resolve():
         raise ScriptError(f"{args.output}: the JSON is written beside {source}: its paths are taken from there")
     run = read(source)
-    unknown = set(run) - {"policy", "journal", "watchdog", "actor"}
+    unknown = set(run) - {"policy", "journal", "journal_head", "watchdog", "actor"}
     if unknown:
         raise ScriptError(f"{source}: keys that are not known: {sorted(unknown)}")
     for key in ("policy", "journal", "watchdog", "actor"):
@@ -76,8 +76,10 @@ def _pack(args: argparse.Namespace) -> int:
             raise ScriptError(f"{source}: needs {key!r}")
     if not isinstance(run["policy"], str) or not isinstance(run["actor"], list):
         raise ScriptError(f"{source}: 'policy' is a path, and each actor is an [[actor]] table")
-    if not isinstance(run["journal"], str) or not run["journal"]:
-        raise ScriptError(f"{source}: 'journal' is a path")
+    if not all(isinstance(run.get(key, "-"), str) and run.get(key, "-") for key in ("journal", "journal_head")):
+        raise ScriptError(f"{source}: 'journal' and 'journal_head' are paths")
+    if run.get("journal_head") == run["journal"]:
+        raise ScriptError(f"{source}: 'journal_head' is the journal itself")
     watchdog = run["watchdog"]
     if not isinstance(watchdog, dict) or set(watchdog) - {"dir", "silence_ms", "program"}:
         raise ScriptError(f"{source}: [watchdog] has 'dir' and 'silence_ms', and may have 'program'")
@@ -111,6 +113,8 @@ def _pack(args: argparse.Namespace) -> int:
         print(f"{len(findings)} finding(s); this policy may not run", file=sys.stderr)
         return 1
     packed_run = {"policy": raw_policy, "actors": actors, "journal": run["journal"], "watchdog": run["watchdog"]}
+    if "journal_head" in run:
+        packed_run["journal_head"] = run["journal_head"]
     try:
         text = json.dumps(packed_run, indent=2, sort_keys=True, allow_nan=False) + "\n"
     except (TypeError, ValueError) as exc:
