@@ -31,6 +31,10 @@
 //! large one. Two actors given exactly the same paths, started in the same
 //! place, share a name and are not kept from each other.
 //!
+//! The system makes no such process unless the one that starts it has
+//! `LOCALAPPDATA` in its environment, so the kernel passes that one on to
+//! the launcher.
+//!
 //! What it leaves behind: the AppContainer is made known to the system
 //! under its name (an entry in the user's settings, and an empty directory
 //! among the user's local application data), and that and the entries in
@@ -191,6 +195,11 @@ pub fn run(spec: &Spec, program: &Path, args: &[std::ffi::OsString]) -> Result<i
             "{}: a batch file is not started confined",
             program.display()
         ));
+    }
+    if std::env::var_os("LOCALAPPDATA").is_none() {
+        return Err(
+            "LOCALAPPDATA is not set: the system makes no confined process without it".into(),
+        );
     }
     let starts_in = std::env::current_dir().map_err(|error| format!("where this is: {error}"))?;
     let name: Vec<u16> = container_name(spec, &starts_in).encode_utf16().collect();
