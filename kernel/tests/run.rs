@@ -168,7 +168,7 @@ fn a_run_keeps_the_journals_head_file_and_holds_to_it() {
     assert_eq!(run(&dir).0, 0);
     let whole = fs::read(&journal).unwrap();
     let (report, records) = verify_chain(&whole);
-    let mark = head::read(&head).unwrap().mark;
+    let mark = head::read(&head, None).unwrap().mark;
     assert_eq!(
         (mark.count, mark.head),
         (report.count, report.head.unwrap())
@@ -234,7 +234,7 @@ fn a_run_keeps_the_journals_head_file_and_holds_to_it() {
         "{said}"
     );
     assert!(
-        head::read(&head).unwrap().mark == mark,
+        head::read(&head, None).unwrap().mark == mark,
         "it is the head the run had left"
     );
     assert_eq!(
