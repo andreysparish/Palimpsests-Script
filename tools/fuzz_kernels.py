@@ -46,6 +46,7 @@ KINDS = [
     "board_read",
     "tool_call",
     "actor_exit",
+    "run_ended",
 ]
 VALUES = [0, 1, -1, "x", "ю", True, None, [], [1, {"a": None}], {"k": "v"}, 0.5, 2**63, -(2**63), '\u0001"\\']
 
@@ -137,8 +138,14 @@ def one_op(rng: random.Random) -> dict:
             "body": body(rng),
         }
     if roll < 0.895:
-        if rng.random() < 0.5:
+        how = rng.random()
+        if how < 0.4:
             return {"op": "journal", "broken": True}
+        if how < 0.6:
+            return {"op": "journal", "fail_keep": True}
+        if how < 0.75:
+            # A run's last record, in whatever state the kernel is.
+            return {"op": "end_run", "how": pick(["done", "asked", "full-stop", ""])}
         return {"op": "journal", "fail_kind": pick(KINDS)}
     if roll < 0.93:
         return {"op": "journal", "broken": False}
