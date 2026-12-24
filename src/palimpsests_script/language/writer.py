@@ -33,7 +33,8 @@ from .backend import Backend, Entry
 from .grammar import Grammar, Position
 
 SEQUENCE = 0
-# How many tokens of what it is to read a model is given in one pass.
+# How many tokens of what it is to read a model is given in one pass, when
+# whoever makes the writer does not say. An actor says: see its own default.
 READ_AT_ONCE = 32
 # How many places the tokens allowed there are remembered for.
 REMEMBERED = 4096
