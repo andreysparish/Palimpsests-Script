@@ -688,6 +688,12 @@ impl<J: Journal> Broker<J> {
         self.enforce();
     }
 
+    /// The run is over, and how it ended: its last record. Said when every
+    /// actor's process has ended.
+    pub fn end_run(&mut self, how: &str) -> Result<(), Error> {
+        self.kernel.end_run(how)
+    }
+
     pub fn reset_full_stop(&mut self, operator: &str, journal: Option<J>) -> Result<(), Error> {
         self.pulse();
         self.kernel.reset_full_stop(operator, journal)
