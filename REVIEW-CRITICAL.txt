@@ -9,6 +9,8 @@ kernel/src/watchdog.rs
 kernel/src/journal.rs
 kernel/src/pala.rs
 kernel/src/head.rs
+kernel/src/key.rs
+kernel/src/profile.rs
 kernel/src/bodies.rs
 kernel/src/canon.rs
 kernel/src/wire.rs
