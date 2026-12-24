@@ -33,7 +33,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use crate::{Probe, Spec};
+use crate::{Means, Probe, Spec};
 
 mod sys;
 
@@ -92,7 +92,7 @@ pub fn probe() -> Probe {
     Probe {
         files: landlock >= OLDEST && sys::machine_here().is_some(),
         signals: landlock >= 6,
-        landlock,
+        means: Means::Landlock(landlock),
     }
 }
 
@@ -142,7 +142,9 @@ pub fn apply(spec: &Spec) -> Result<(), String> {
                 .into(),
         );
     }
-    let version = found.landlock;
+    let Means::Landlock(version) = found.means else {
+        return Err("this kernel has no Landlock".into());
+    };
     sys::no_new_privileges().map_err(|error| format!("no new privileges: {error}"))?;
     let ruleset = sys::landlock_ruleset(handled(version), version)
         .map_err(|error| format!("the rules cannot be made: {error}"))?;
