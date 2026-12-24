@@ -868,8 +868,10 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn launched(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
     use std::io::Write as _;
+    // With nothing of this process's environment, as the kernel starts it.
     let mut launched = Command::new(env!("CARGO_BIN_EXE_pscript-launch"))
         .args(args)
+        .env_clear()
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -1166,6 +1168,22 @@ fn a_confined_actor_on_windows_reaches_what_it_was_given_and_nothing_else() {
         fs::read_to_string(own.join("none.answers.json")).unwrap(),
         "[]"
     );
+    // And with what the run below gives: a file to read beside the directory.
+    let (code, said) = launched(
+        &plain,
+        &[
+            "--confine",
+            "--read",
+            &path(&given),
+            "--write",
+            &path(&own),
+            "--",
+            STUB,
+            "own/none.json",
+            "own/none.answers.json",
+        ],
+    );
+    assert_eq!(code, Some(0), "the launcher said: {said}");
 
     let run = json!({
         "policy": {"version": 1},
