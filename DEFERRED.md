@@ -7,12 +7,12 @@ Nothing here blocks work on the code.
 
 | # | Question | Default taken meanwhile |
 |---|---|---|
-| 1 | Licence | None granted; README says so |
-| 2 | Terms for outside contributions | Not accepted |
-| 3 | Journal events: a profile of their own, or a revision of an existing one | Events are named, not numbered, behind a seam |
-| 4 | Whether message bodies are always stored | Only digests are recorded |
-| 5 | What the full stop's safe state is for a software-only run | No new outputs or actions |
-| 6 | What follows when a fallback actor's process ends during a run | Nothing but the record: it is no longer switched to; an actor already switched to it stays switched |
+| 1 | Licence | Decided: Apache-2.0 (`LICENSE`, `NOTICE`) |
+| 2 | Terms for outside contributions | Decided: the project's licence and the Developer Certificate of Origin (`CONTRIBUTING.md`) |
+| 3 | Journal events: a profile of their own, or a revision of an existing one | Decided: a versioned profile kept in this repository, fixed at the release. Not built yet: events are named, not numbered, behind a seam |
+| 4 | Whether message bodies are always stored | Decided: digests in the journal, bodies in a store of their own beside it, kept by default and removable. Not built yet: only digests are recorded |
+| 5 | What the full stop's safe state is for a software-only run | Decided: every actor's process ended, nothing going out, a last record in the journal, the `stop` file left for the operator. Not built yet: no new outputs or actions |
+| 6 | What follows when a fallback actor's process ends during a run | Decided: a full stop. Not built yet: nothing but the record |
 
 ## Repository settings
 
