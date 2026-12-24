@@ -431,3 +431,48 @@ fn a_head_file_belongs_to_one_journal_at_a_time() {
         "{error}"
     );
 }
+
+/// The file a head file is first written as is made, never opened: what lies
+/// under that name, or what the name leads to, is not written through.
+#[cfg(unix)]
+#[test]
+fn making_a_head_file_does_not_write_through_what_lies_in_its_way() {
+    let (path, head) = place("in-the-way");
+    let mut journal = PalaJournal::create(&path, [1; 16]).unwrap();
+    journal.append(1, "note", fields("x")).unwrap();
+    drop(journal);
+    let other = head.with_file_name("other");
+    fs::write(&other, "not to be written over").unwrap();
+    let mut being_made = head.as_os_str().to_owned();
+    being_made.push(".being-made");
+    std::os::unix::fs::symlink(&other, &being_made).unwrap();
+    let mark = give_head(&path, &head).unwrap();
+    assert_eq!(mark_of(&head), mark);
+    assert_eq!(fs::read(&other).unwrap(), b"not to be written over");
+    assert!(fs::symlink_metadata(&head).unwrap().is_file());
+    assert!(fs::symlink_metadata(&being_made).is_err());
+    // Nor is a head file made over one that is there, however it came to be.
+    assert!(HeadFile::create(&head, &mark)
+        .unwrap_err()
+        .contains("there already"));
+}
+
+/// A journal's path that is not a file is refused before it is opened: a
+/// pipe that nothing writes to would be waited on for ever.
+#[cfg(unix)]
+#[test]
+fn what_is_not_a_file_is_not_waited_on() {
+    let (path, head) = place("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&path).status();
+    if !made.is_ok_and(|status| status.success()) {
+        return; // nothing here to make one with
+    }
+    assert!(verify_file(&path).unwrap_err().contains("not a file"));
+    let mut journal =
+        PalaJournal::create_with_head(head.with_file_name("j"), &head, [1; 16]).unwrap();
+    journal.append(1, "note", fields("x")).unwrap();
+    drop(journal);
+    assert!(verify_file_with_head(&path, &head)
+        .unwrap_err()
+        .contains("not a file"));
+}
