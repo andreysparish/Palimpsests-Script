@@ -68,7 +68,7 @@ def _pack(args: argparse.Namespace) -> int:
     if args.output and Path(args.output).resolve().parent != base.resolve():
         raise ScriptError(f"{args.output}: the JSON is written beside {source}: its paths are taken from there")
     run = read(source)
-    unknown = set(run) - {"policy", "journal", "journal_head", "watchdog", "actor"}
+    unknown = set(run) - {"policy", "journal", "journal_head", "watchdog", "actor", "confine"}
     if unknown:
         raise ScriptError(f"{source}: keys that are not known: {sorted(unknown)}")
     for key in ("policy", "journal", "watchdog", "actor"):
@@ -94,13 +94,19 @@ def _pack(args: argparse.Namespace) -> int:
     raw_policy = read(base / run["policy"])
     actors = []
     for actor in run["actor"]:
-        if not isinstance(actor, dict) or set(actor) - {"manifest", "program", "args", "env"}:
-            raise ScriptError(f"{source}: an actor has 'manifest', 'program', and may have 'args' and 'env'")
+        if not isinstance(actor, dict) or set(actor) - {"manifest", "program", "args", "env", "reads", "writes"}:
+            raise ScriptError(
+                f"{source}: an actor has 'manifest', 'program', and may have 'args', 'env', 'reads' and 'writes'"
+            )
         if not isinstance(actor.get("manifest"), str) or not isinstance(actor.get("program"), str):
             raise ScriptError(f"{source}: an actor needs 'manifest' and 'program', as text")
         if not actor["program"] or not texts(actor.get("args", [])) or not names(actor.get("env", {})):
             raise ScriptError(f"{source}: an actor's 'args' is a list of texts, and its 'env' a table of texts")
-        packed = {key: actor[key] for key in ("program", "args", "env") if key in actor}
+        for key in ("reads", "writes"):
+            paths = actor.get(key, [])
+            if not texts(paths) or not all(paths):
+                raise ScriptError(f"{source}: an actor's '{key}' is a list of paths")
+        packed = {key: actor[key] for key in ("program", "args", "env", "reads", "writes") if key in actor}
         actors.append({"manifest": read(base / actor["manifest"]), **packed})
     manifests = [parse_manifest(actor["manifest"]) for actor in actors]
     twice = sorted({one.id for n, one in enumerate(manifests) if any(one.id == other.id for other in manifests[:n])})
@@ -113,8 +119,11 @@ def _pack(args: argparse.Namespace) -> int:
         print(f"{len(findings)} finding(s); this policy may not run", file=sys.stderr)
         return 1
     packed_run = {"policy": raw_policy, "actors": actors, "journal": run["journal"], "watchdog": run["watchdog"]}
-    if "journal_head" in run:
-        packed_run["journal_head"] = run["journal_head"]
+    if run.get("confine", "none") not in ("required", "none"):
+        raise ScriptError(f'{source}: \'confine\' is "required" or "none"')
+    for key in ("journal_head", "confine"):
+        if key in run:
+            packed_run[key] = run[key]
     try:
         text = json.dumps(packed_run, indent=2, sort_keys=True, allow_nan=False) + "\n"
     except (TypeError, ValueError) as exc:
