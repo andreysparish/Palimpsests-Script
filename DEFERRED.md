@@ -32,8 +32,8 @@ after the fact.
   holds against someone who can write both files; encryption of bodies. The
   writer and its head file are there; decision 3 decides only what the
   event bodies are called in a profile.
-- For the process boundary: confinement of an actor's process on Windows
-  and macOS; limits on memory, processor time and the number of processes;
+- For the process boundary: taking the entries a confined run on Windows
+  adds to access lists off again; limits on memory, processor time and the number of processes;
   a process in a namespace of its own, so that other processes are not
   there to be reached at all instead of each way to them being refused;
   how a run was confined, on its journal; seeing that a process has ended,
