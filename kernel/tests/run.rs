@@ -867,11 +867,20 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
 /// Start the launcher by hand, told to go: how it ended and what it said.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn launched(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    launched_with(dir, args, &[])
+}
+
+/// The same, with these of this process's environment variables and no others.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn launched_with(dir: &Path, args: &[&str], kept: &[&str]) -> (Option<i32>, String) {
     use std::io::Write as _;
-    // With nothing of this process's environment, as the kernel starts it.
+    let kept = kept
+        .iter()
+        .filter_map(|name| Some((name, std::env::var_os(name)?)));
     let mut launched = Command::new(env!("CARGO_BIN_EXE_pscript-launch"))
         .args(args)
         .env_clear()
+        .envs(kept)
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -1151,6 +1160,59 @@ fn a_confined_actor_on_windows_reaches_what_it_was_given_and_nothing_else() {
 
     // First by hand, where what the launcher says is seen.
     fs::write(own.join("none.json"), "[]").unwrap();
+    // What of the environment the system needs to make such a process.
+    let sets: [&[&str]; 6] = [
+        &["SystemRoot"],
+        &["SystemRoot", "LOCALAPPDATA"],
+        &["SystemRoot", "LOCALAPPDATA", "USERPROFILE"],
+        &["SystemRoot", "LOCALAPPDATA", "USERPROFILE", "APPDATA"],
+        &[
+            "SystemRoot",
+            "LOCALAPPDATA",
+            "USERPROFILE",
+            "APPDATA",
+            "TEMP",
+            "TMP",
+        ],
+        &[
+            "SystemRoot",
+            "LOCALAPPDATA",
+            "USERPROFILE",
+            "APPDATA",
+            "TEMP",
+            "TMP",
+            "ProgramData",
+            "ALLUSERSPROFILE",
+            "PUBLIC",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "USERNAME",
+            "USERDOMAIN",
+            "COMPUTERNAME",
+            "SystemDrive",
+            "windir",
+        ],
+    ];
+    let tried: Vec<String> = sets
+        .iter()
+        .map(|set| {
+            let (code, said) = launched_with(
+                &plain,
+                &[
+                    "--confine",
+                    "--write",
+                    &path(&own),
+                    "--",
+                    STUB,
+                    &path(&own.join("none.json")),
+                    &path(&own.join("none.answers.json")),
+                ],
+                set,
+            );
+            format!("{set:?}: {code:?} {said}")
+        })
+        .collect();
+    assert!(tried[0].contains("Some(0)"), "{tried:#?}");
     let (code, said) = launched(
         &plain,
         &[
