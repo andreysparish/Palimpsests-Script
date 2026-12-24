@@ -7,9 +7,15 @@
 //! holds for that program and everything it starts, and cannot be taken
 //! off.
 //!
-//! What is here is for Linux (see `linux`). On every other system `probe`
-//! says that nothing is available and `apply` refuses: whoever asks for a
-//! confined process and cannot have one gets none, not an unconfined one.
+//! What is here is for Linux (see `linux`), for macOS (see `macos`) and
+//! for Windows (see `windows`). On every other system `probe` says that
+//! nothing is available and `prepare` refuses: whoever asks for a confined process and cannot have one gets
+//! none, not an unconfined one.
+//!
+//! What follows is what holds on Linux, where a process confines itself.
+//! On macOS the same is asked of the system's own sandbox, and on Windows
+//! the process is made in an AppContainer; what those give and do not give
+//! is set out in `macos` and in `windows`.
 //!
 //! What a confined process is left with:
 //!
@@ -57,22 +63,42 @@
 //! when it is opened is refused.
 //!
 //! This is the only crate of the project with `unsafe` in it: the system
-//! calls have no other door. It is kept to one module, `linux::sys`.
+//! calls have no other door. It is kept to the module that makes them:
+//! `linux::sys`, and `windows::sys`.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+pub mod macos;
+pub mod windows;
 
 /// What a process is to be left with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Spec {
     /// Paths it may read, and run programs from. A directory stands for
-    /// everything under it.
+    /// everything under it. Each is given as it really is: whole, and with
+    /// no links in it.
     pub reads: Vec<PathBuf>,
     /// Paths it may read and write. A directory stands for everything under
     /// it, and what is made under it later.
     pub writes: Vec<PathBuf>,
+}
+
+/// By what a process is confined on this system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Means {
+    /// By nothing: there is no way here.
+    #[default]
+    Nothing,
+    /// Linux: Landlock, of this version of its interface, and a filter of
+    /// system calls.
+    Landlock(u32),
+    /// macOS: the system's sandbox, given a profile.
+    Profile,
+    /// Windows: a process made in an AppContainer.
+    AppContainer,
 }
 
 /// What this system can do, found without changing anything.
@@ -83,20 +109,22 @@ pub struct Probe {
     pub files: bool,
     /// Whether signals to processes outside can be stopped.
     pub signals: bool,
-    /// What this was found from, for people: the version of the kernel's
-    /// interface, or 0.
-    pub landlock: u32,
+    /// By what.
+    pub means: Means,
 }
 
 impl Probe {
     /// What can be said to an operator about it, in one line.
     pub fn told(&self) -> String {
-        if !self.files {
-            return "not available on this system".into();
-        }
+        let how = match self.means {
+            _ if !self.files => return "not available on this system".into(),
+            Means::Nothing => return "not available on this system".into(),
+            Means::Landlock(version) => format!("Landlock {version}, seccomp"),
+            Means::Profile => "the system's sandbox".into(),
+            Means::AppContainer => "an AppContainer".into(),
+        };
         format!(
-            "files and sockets (Landlock {}, seccomp){}",
-            self.landlock,
+            "files and sockets ({how}){}",
             if self.signals {
                 ", signals"
             } else {
@@ -112,20 +140,105 @@ pub fn probe() -> Probe {
     {
         linux::probe()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let there = std::path::Path::new(macos::SANDBOX_EXEC).is_file();
+        Probe {
+            files: there,
+            signals: there,
+            means: if there {
+                Means::Profile
+            } else {
+                Means::Nothing
+            },
+        }
+    }
+    #[cfg(windows)]
+    {
+        let there = windows::available();
+        Probe {
+            files: there,
+            signals: there,
+            means: if there {
+                Means::AppContainer
+            } else {
+                Means::Nothing
+            },
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Probe::default()
     }
 }
 
-/// Confine this process, for good. On an error the process may be partly
-/// confined: it must not go on to do what it was to be confined for.
-pub fn apply(spec: &Spec) -> Result<(), String> {
+/// How the program is to be started, once `prepare` has done its part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// This process is confined now, for good: the program is started in
+    /// it, or takes its place.
+    Here,
+    /// The program is started through another, which confines itself and
+    /// then becomes the program: that one is started with these arguments,
+    /// then the program's whole path, then the program's own arguments.
+    Through {
+        program: PathBuf,
+        args: Vec<OsString>,
+    },
+    /// The system makes a process confined, and nothing confines itself:
+    /// `Confined::run` starts the program and waits for it.
+    Run(Confined),
+}
+
+/// What it takes to start a program confined where the system makes the
+/// process so (Windows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confined(Spec);
+
+impl Confined {
+    /// Start the program confined, wait for it, and give the code it ended
+    /// with. `program` is its whole path.
+    pub fn run(&self, program: &std::path::Path, args: &[OsString]) -> Result<i32, String> {
+        #[cfg(windows)]
+        {
+            windows::run(&self.0, program, args)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (&self.0, program, args);
+            Err("a process is not made confined on this system".into())
+        }
+    }
+}
+
+/// Make ready to start a program confined, and say how it is started.
+///
+/// On Linux this confines the calling process, for good. On an error the
+/// process may be partly confined: it must not go on to do what it was to
+/// be confined for.
+pub fn prepare(spec: &Spec) -> Result<Start, String> {
     #[cfg(target_os = "linux")]
     {
-        linux::apply(spec)
+        linux::apply(spec).map(|()| Start::Here)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        if !probe().files {
+            return Err(format!("{} is not there", macos::SANDBOX_EXEC));
+        }
+        Ok(Start::Through {
+            program: macos::SANDBOX_EXEC.into(),
+            args: vec!["-p".into(), macos::profile_of(spec)?.into()],
+        })
+    }
+    #[cfg(windows)]
+    {
+        if !probe().files {
+            return Err("no AppContainer can be had on this system".into());
+        }
+        Ok(Start::Run(Confined(spec.clone())))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = spec;
         Err("confinement is not available on this system".into())
