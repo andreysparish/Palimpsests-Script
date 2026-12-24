@@ -91,7 +91,11 @@
 //! The journal keeps a head file (see `head`): beside the journal, named
 //! after it with `.head` added, or where `"journal_head"` in the description
 //! says. A journal that is there without it, or that is not what it says, is
-//! not continued. The id of each opening of the journal is made from the
+//! not continued. With `"journal_key"`, the file of a key (see `key`), the
+//! head file's marks are made with that key, and a journal and head file
+//! written by someone who cannot read it are refused; no actor is given a
+//! path that takes the key in. A journal is kept with a key from its first
+//! record or not at all. The id of each opening of the journal is made from the
 //! time, the process and the keys the standard library draws for its hash
 //! maps, which it takes from the system's randomness where the system has
 //! any.
@@ -110,15 +114,17 @@ use sha2::{Digest, Sha256};
 
 use crate::bodies::Bodies;
 use crate::broker::{Broker, Spawn};
-use crate::head;
+use crate::head::{self, Keyed};
 use crate::journal::{Fields, Journal};
 use crate::kernel::{Kernel, SystemState};
+use crate::key::Key;
 use crate::model::{parse_manifest, ActorManifest};
 use crate::pala::{
-    event_of, give_head, set_aside_torn_tail, set_aside_torn_tail_with_head, verify_chain,
-    verify_file, verify_file_with_head, Agreement, PalaJournal,
+    event_of, give_keyed_head, set_aside_torn_tail, set_aside_torn_tail_with_keyed_head,
+    verify_chain, verify_file, verify_file_with_keyed_head, Agreement, PalaJournal, UNMARKED,
 };
 use crate::policy::{check, parse_policy, Policy, StopLevel, ALL};
+use crate::profile;
 use crate::watch::{Watch, MAX_SILENCE, MIN_SILENCE, STOP_FILE};
 
 /// How a run ended, as the number the program ends with.
@@ -245,6 +251,10 @@ struct Plan {
     journal: PathBuf,
     /// The journal's head file.
     head: PathBuf,
+    /// The file of the key the head file's marks are made with, if any.
+    key: Option<PathBuf>,
+    /// Whether the actors' processes are confined by the operating system.
+    confined: bool,
     /// Where what the journal names by its digest is kept; `None` if it is not kept.
     bodies: Option<PathBuf>,
     watch: Watch,
@@ -351,6 +361,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "actors",
             "journal",
             "journal_head",
+            "journal_key",
             "bodies",
             "watchdog",
             "confine",
@@ -470,6 +481,16 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     if head == journal {
         return Err("\"journal_head\" is the journal itself".into());
     }
+    let key = match run.get("journal_key") {
+        Some(_) => Some(placed(base, text(run, "the run", "journal_key")?)),
+        None => None,
+    };
+    if key
+        .as_ref()
+        .is_some_and(|key| *key == journal || *key == head)
+    {
+        return Err("\"journal_key\" is the journal or its head file".into());
+    }
     // What the journal names by its digest is kept beside it unless the run
     // says where, or says that it is not to be kept.
     let bodies = match run.get("bodies") {
@@ -490,6 +511,14 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             return Err(
                 "\"bodies\" is a directory of its own: the journal or its head file lies in it"
                     .into(),
+            );
+        }
+        if key
+            .as_ref()
+            .is_some_and(|key| really(key).starts_with(&dir))
+        {
+            return Err(
+                "\"bodies\" is a directory of its own: the journal's key lies in it".into(),
             );
         }
     }
@@ -535,6 +564,12 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             );
         }
     }
+    if key
+        .as_ref()
+        .is_some_and(|key| really(key).starts_with(really(&watch.dir)))
+    {
+        return Err("\"journal_key\" lies in the watchdog's directory".into());
+    }
     // What the run itself is kept in is given to no actor, whole or in part.
     let mut programs = vec![watch.program.clone(), watch.launcher.clone()];
     programs.extend(std::env::current_exe());
@@ -560,6 +595,9 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         if let Some(bodies) = &bodies {
             kept.push((bodies, "what the journal names is kept", true));
         }
+        if let Some(key) = &key {
+            kept.push((key, "the journal's key", false));
+        }
         for (own, what, within) in kept {
             let own = really(own);
             if own.starts_with(&path)
@@ -580,8 +618,10 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         spawns,
         journal,
         head,
+        key,
         bodies,
         watch,
+        confined,
         confinement: if confined {
             able.told()
         } else {
@@ -640,10 +680,10 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Begin the journal, or continue the one that is there. Either way it
 /// keeps its head file.
-fn journal(path: &Path, head: &Path) -> Result<PalaJournal, String> {
+fn journal(path: &Path, head: &Path, key: Option<&Key>) -> Result<PalaJournal, String> {
     let there = std::fs::metadata(path).is_ok_and(|file| file.len() > 0);
     if !there {
-        return PalaJournal::create_with_head(path, head, boot_id());
+        return PalaJournal::create_with_keyed_head(path, head, key, boot_id());
     }
     if !head::is_there(head) {
         return Err(format!(
@@ -652,10 +692,15 @@ fn journal(path: &Path, head: &Path) -> Result<PalaJournal, String> {
             head.display()
         ));
     }
-    PalaJournal::open_with_head(path, head, boot_id()).map_err(|why| {
+    PalaJournal::open_with_keyed_head(path, head, key, boot_id()).map_err(|why| {
         if why.contains("set the torn tail aside") {
             format!(
-                "{why}: pscript-run --set-aside {} {}",
+                "{why}: pscript-run {}--set-aside {} {}",
+                if key.is_some() {
+                    "--key <the run's key file> "
+                } else {
+                    ""
+                },
                 path.display(),
                 head.display()
             )
@@ -737,19 +782,34 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         }
     };
     let digest = plan.policy.digest();
-    let journal = match journal(&plan.journal, &plan.head) {
-        Ok(journal) => journal,
+    let key = match plan.key.as_ref().map(Key::read).transpose() {
+        Ok(key) => key,
+        Err(why) => {
+            say(format!("refused: {why}"));
+            return Ended::Refused;
+        }
+    };
+    let journal = match journal(&plan.journal, &plan.head, key.as_ref()) {
+        Ok(journal) => journal.under_profile(),
         Err(why) => {
             say(format!("refused: {why}"));
             return Ended::Refused;
         }
     };
     say(format!(
-        "run: policy {}, {} actor(s), journal {} at record {}",
+        "run: policy {}, {} actor(s), journal {} at record {}, its head file marked {}",
         &digest[..16],
         plan.manifests.len(),
         plan.journal.display(),
-        journal.len()
+        journal.len(),
+        match &key {
+            Some(key) if plan.confined => format!("with key {}", key.id_text()),
+            Some(key) => format!(
+                "with key {}, which the actors' processes can read: they are not confined",
+                key.id_text()
+            ),
+            None => "without a key".into(),
+        }
     ));
     say(format!("confinement: {}", plan.confinement));
     let bodies = match plan.bodies.as_ref().map(Bodies::open) {
@@ -1093,6 +1153,26 @@ pub enum With<'a> {
     Alone,
 }
 
+/// Which key to check a head file's marks with, as asked on the command line.
+#[derive(Debug, Clone, Copy)]
+pub enum Check<'a> {
+    /// Nothing was said: marks that say a key made them are then refused.
+    Unasked,
+    /// The key in this file.
+    With(&'a Path),
+    /// None, which was asked for in so many words.
+    Without,
+}
+
+impl Check<'_> {
+    fn key(self) -> Result<Option<Key>, String> {
+        match self {
+            Check::With(file) => Key::read(file).map(Some),
+            _ => Ok(None),
+        }
+    }
+}
+
 /// The head file asked for, which must be there; `None` for the journal alone.
 fn head_for(journal: &Path, with: With) -> Result<Option<PathBuf>, String> {
     let head = match with {
@@ -1114,14 +1194,20 @@ fn head_for(journal: &Path, with: With) -> Result<Option<PathBuf>, String> {
 /// Read a journal file and say whether it holds: 0 if its chain is sound,
 /// it ends in a whole record and it is what its head file says, 1 if not.
 /// Read alone, the last of these cannot be told, and that is said.
-pub fn verify(path: &Path, with: With, mut out: impl Write) -> Ended {
-    let read = head_for(path, with).and_then(|head| match &head {
-        Some(file) => {
-            verify_file_with_head(path, file).map(|(report, agreed)| (report, Some(agreed), head))
+///
+/// A head file whose marks say a key made them is checked with that key.
+/// Without it the marks are what anyone could have written: that is refused
+/// unless it was asked for, and then it is said.
+pub fn verify(path: &Path, with: With, check: Check, mut out: impl Write) -> Ended {
+    let read = head_for(path, with).and_then(|head| {
+        let key = check.key()?;
+        match &head {
+            Some(file) => verify_file_with_keyed_head(path, file, key.as_ref())
+                .map(|(report, agreed, keyed)| (report, Some(agreed), Some(keyed), head)),
+            None => verify_file(path).map(|report| (report, None, None, head)),
         }
-        None => verify_file(path).map(|report| (report, None, head)),
     });
-    let (report, agreed, head) = match read {
+    let (report, agreed, keyed, head) = match read {
         Ok(read) => read,
         Err(why) => {
             let _ = writeln!(out, "{why}");
@@ -1152,11 +1238,47 @@ pub fn verify(path: &Path, with: With, mut out: impl Write) -> Ended {
             )
         }
     );
+    // What the events say, held against the profile they name.
+    let events = &report.events;
+    if events.follow + events.other + events.unnamed + events.off > 0 {
+        let mut told = format!(
+            "events: {} follow the profile {}",
+            events.follow,
+            profile::name()
+        );
+        if events.other > 0 {
+            let _ = write!(
+                told,
+                "; {} name another profile or version, and were not read against it",
+                events.other
+            );
+        }
+        if events.unnamed > 0 {
+            let _ = write!(
+                told,
+                "; {} name NO profile: a run did not write them",
+                events.unnamed
+            );
+        }
+        let _ = writeln!(out, "{told}");
+    }
+    if let Some((seq, why)) = &events.first_off {
+        let _ = writeln!(
+            out,
+            "events: {} do NOT follow the profile they name; the first is record {seq}: {why}",
+            events.off
+        );
+    }
+    let sound = sound && events.off == 0 && events.unnamed == 0;
     let head = head.as_deref().map(Path::display);
     let _ = match (&head, &agreed) {
         (Some(head), Some(Ok(Agreement::Same))) => {
             writeln!(out, "{head}: the journal is what it says")
         }
+        (Some(head), Some(Ok(Agreement::OneAhead))) if keyed != Some(Keyed::No) => writeln!(
+            out,
+            "{head}: NOT what its key marked: the journal {UNMARKED}. It is set aside as a torn tail is, with the key"
+        ),
         (Some(head), Some(Ok(Agreement::OneAhead))) => writeln!(
             out,
             "{head}: the journal holds one record more than it knows: what a loss of power between the two writes leaves. The next opening brings it up"
@@ -1169,7 +1291,24 @@ pub fn verify(path: &Path, with: With, mut out: impl Write) -> Ended {
             "read alone: a tail cut off between records, or another journal in its place, would not show"
         ),
     };
-    if sound && !matches!(agreed, Some(Err(_))) {
+    let unchecked = keyed == Some(Keyed::Unchecked);
+    let _ = match (&head, keyed) {
+        (Some(head), Some(Keyed::Checked)) => writeln!(out, "{head}: its marks are the key's"),
+        (Some(head), Some(Keyed::Unchecked)) => writeln!(
+            out,
+            "{head}: its marks say a key made them, and they were not checked with it: whoever can write the file could have written them.{}",
+            if matches!(check, Check::Without) { "" } else { " Name the key with --key, or say --no-key to go by them unchecked" }
+        ),
+        (Some(head), Some(Keyed::No)) => writeln!(
+            out,
+            "{head}: its marks were made without a key: whoever can write the journal and it can make them agree"
+        ),
+        _ => Ok(()),
+    };
+    // With a key, a record after the newest mark is nobody's.
+    let unmarked = keyed != Some(Keyed::No) && agreed == Some(Ok(Agreement::OneAhead));
+    let refused = unmarked || (unchecked && !matches!(check, Check::Without));
+    if sound && !matches!(agreed, Some(Err(_))) && !refused {
         Ended::Done
     } else {
         Ended::Refused
@@ -1177,7 +1316,7 @@ pub fn verify(path: &Path, with: With, mut out: impl Write) -> Ended {
 }
 
 /// Set a torn tail of a journal file aside, and say what was done.
-pub fn set_aside(path: &Path, with: With, mut out: impl Write) -> Ended {
+pub fn set_aside(path: &Path, with: With, check: Check, mut out: impl Write) -> Ended {
     let alone = matches!(with, With::Alone);
     let beside = head_beside(path);
     if alone && head::is_there(&beside) {
@@ -1196,8 +1335,19 @@ pub fn set_aside(path: &Path, with: With, mut out: impl Write) -> Ended {
             "read alone: a tail cut off between records, or another journal in its place, would not show"
         );
     }
+    // A whole record that the key never marked is not a torn tail, and is not set aside as if it were.
+    let mut whole = None;
     let done = head_for(path, with).and_then(|head| match head {
-        Some(head) => set_aside_torn_tail_with_head(path, head),
+        Some(head) => {
+            let key = check.key()?;
+            if let Ok((_, Ok(Agreement::OneAhead), keyed)) =
+                verify_file_with_keyed_head(path, &head, key.as_ref())
+            {
+                let spoilt = head::read(&head, key.as_ref()).is_ok_and(|held| held.other_spoilt);
+                whole = (keyed != Keyed::No).then_some(spoilt);
+            }
+            set_aside_torn_tail_with_keyed_head(path, head, key.as_ref())
+        }
         None => set_aside_torn_tail(path),
     });
     match done {
@@ -1206,6 +1356,19 @@ pub fn set_aside(path: &Path, with: With, mut out: impl Write) -> Ended {
                 out,
                 "{}: ends in a whole record; nothing to do",
                 path.display()
+            );
+            Ended::Done
+        }
+        Ok(Some(aside)) if whole.is_some() => {
+            let _ = writeln!(
+                out,
+                "a WHOLE record that the key never marked is now in {}, with anything that lay after it. It was the journal's last, written and not yet marked when power was lost, or it was put there without the key{}. Look at it before removing it",
+                aside.display(),
+                if whole == Some(true) {
+                    ". The place where its mark would be held something that was no mark: a mark cut short as it was written, or one that was spoilt afterwards; if no power was lost, the record may have been the journal's own, marked and acted on"
+                } else {
+                    ""
+                }
             );
             Ended::Done
         }
@@ -1221,9 +1384,12 @@ pub fn set_aside(path: &Path, with: With, mut out: impl Write) -> Ended {
 }
 
 /// Give a journal that was begun without a head file one, and say so.
-pub fn give(path: &Path, head: Option<&Path>, mut out: impl Write) -> Ended {
+pub fn give(path: &Path, head: Option<&Path>, check: Check, mut out: impl Write) -> Ended {
     let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);
-    match give_head(path, &head) {
+    match check
+        .key()
+        .and_then(|key| give_keyed_head(path, &head, key.as_ref()))
+    {
         Ok(mark) => {
             let _ = writeln!(
                 out,
