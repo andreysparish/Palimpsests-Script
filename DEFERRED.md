@@ -32,9 +32,12 @@ after the fact.
   holds against someone who can write both files; encryption of bodies. The
   writer and its head file are there; decision 3 decides only what the
   event bodies are called in a profile.
-- For the process boundary: confinement of an actor's process by the
-  operating system; seeing that a process has ended, while its pipes are
-  held open, on systems other than Linux.
+- For the process boundary: confinement of an actor's process on Windows
+  and macOS; limits on memory, processor time and the number of processes;
+  a process in a namespace of its own, so that other processes are not
+  there to be reached at all instead of each way to them being refused;
+  how a run was confined, on its journal; seeing that a process has ended,
+  while its pipes are held open, on systems other than Linux.
 - For a run: what an operator can do while it goes on, beyond stopping
   everything; a limit on how long a run may take.
 - For the watchdog process: putting the report of a stop made without the
@@ -45,7 +48,7 @@ after the fact.
 - The total size of the labels on one message is not tied to the largest
   answer.
 - Loops through the board in the pre-run cycle check.
-- An independent pass over the fixes of reviews 0011, 0012 and 0013.
+- An independent pass over the fixes of reviews 0011, 0012, 0013 and 0014.
 
 ## Not started on purpose
 
