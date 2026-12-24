@@ -64,6 +64,9 @@ once can be set (`read_at_once`); with the model of 1.1 billion weights:
 | 8 | 0.25 s | 21.2 s |
 | 1 | 0.17 s | 46.1 s |
 
+Everything above was measured with 32 read at once, which was what an
+actor did unless told otherwise. Since then it is 8.
+
 A pause in the middle of work: with the policy's budget on the worker's
 steps set to 20, the worker was paused at its twentieth step, after three
 stretches read and seventeen tokens written, in the middle of a message.
