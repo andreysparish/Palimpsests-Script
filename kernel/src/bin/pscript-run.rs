@@ -16,8 +16,9 @@
 //! actor's process ended and nothing stopped the run (or the journal holds,
 //! or was dealt with), 1 when nothing was started (or the journal does not
 //! hold), 2 when it was started wrongly, 3 after a full stop, 4 when the
-//! journal could not be written, and 5 when the run came to its end but an
-//! actor's process had ended by itself with a failure.
+//! journal could not be written, 5 when the run came to its end but an
+//! actor's process had ended by itself with a failure, and 6 when the run
+//! was asked to end by the `end` file in the watchdog's directory and did.
 
 use std::path::Path;
 use std::process::ExitCode;
