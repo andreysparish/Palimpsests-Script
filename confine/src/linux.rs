@@ -259,10 +259,26 @@ mod tests {
             assert_eq!(NEW_WORLDS.count_ones(), 7);
             assert_eq!(on(machine.clone3, [0; 6]), NOT_THERE);
             // What reaches another process, or a file by name: on itself only.
-            for &(name, number, which) in machine.only_on_itself {
-                assert_eq!(on(number, with(which, 0, u64::MAX)), ALLOW, "{name}");
+            for &(name, number, which, must) in machine.only_on_itself {
+                // Nothing in that argument, and, where it matters, one
+                // process meant by it.
+                let mut itself = with(which, 0, u64::MAX);
+                if let Some((other, value)) = must {
+                    itself[other as usize] = u64::from(value);
+                }
+                assert_eq!(on(number, itself), ALLOW, "{name}");
                 for other in [1, 4321, 1 << 32, 0xffff_ffff_0000_0000, u64::MAX] {
-                    assert_eq!(on(number, with(which, other, 0)), REFUSE, "{name} {other}");
+                    let mut another = itself;
+                    another[which as usize] = other;
+                    assert_eq!(on(number, another), REFUSE, "{name} {other}");
+                }
+                if let Some((other, value)) = must {
+                    // Nothing, but standing for a group or a user: refused.
+                    for meant in [value + 1, value + 2, 7, u32::MAX] {
+                        let mut all = itself;
+                        all[other as usize] = u64::from(meant);
+                        assert_eq!(on(number, all), REFUSE, "{name} for {meant}");
+                    }
                 }
             }
             // Every call of the list, whatever its arguments.
@@ -279,6 +295,45 @@ mod tests {
             ];
             named.extend(machine.refused.iter().map(|call| call.1));
             named.extend(machine.only_on_itself.iter().map(|call| call.1));
+            // As the system counts them: for a priority, 0 is one process,
+            // 1 a group, 2 a user; for the disk, 1, 2 and 3.
+            let number_of = |name: &str| {
+                let found = machine.only_on_itself.iter().find(|call| call.0 == name);
+                found.map(|call| call.1).unwrap()
+            };
+            let (priority, disk) = (number_of("setpriority"), number_of("ioprio_set"));
+            assert_eq!(on(priority, [0, 0, 5, 0, 0, 0]), ALLOW);
+            assert_eq!(on(disk, [1, 0, 5, 0, 0, 0]), ALLOW);
+            for all in [[1, 0, 5, 0, 0, 0], [2, 0, 5, 0, 0, 0]] {
+                assert_eq!(on(priority, all), REFUSE);
+            }
+            for all in [[0, 0, 5, 0, 0, 0], [2, 0, 5, 0, 0, 0], [3, 0, 5, 0, 0, 0]] {
+                assert_eq!(on(disk, all), REFUSE);
+            }
+            // What was once left out, and must stay in.
+            for name in [
+                "shmat",
+                "shmctl",
+                "semop",
+                "semctl",
+                "msgsnd",
+                "msgrcv",
+                "msgctl",
+                "mq_unlink",
+                "setsid",
+                "setpgid",
+                "sched_setparam",
+            ] {
+                let listed = machine.refused.iter().any(|call| call.0 == name)
+                    || machine.only_on_itself.iter().any(|call| call.0 == name);
+                assert!(listed, "{name}");
+            }
+            let both = ["setpriority", "ioprio_set"];
+            let both = machine
+                .only_on_itself
+                .iter()
+                .filter(|call| both.contains(&call.0));
+            assert_eq!(both.filter(|call| call.3.is_some()).count(), 2);
             for number in (0..600).filter(|number| !named.contains(number)) {
                 assert_eq!(on(number, [2; 6]), ALLOW, "call {number}");
             }
