@@ -68,6 +68,7 @@ fn stub(test: &str, actor: &str, steps: Value) -> (Spawn, PathBuf) {
         args: vec![steps_file.into(), answers.clone().into()],
         env: Vec::new(),
         dir: None,
+        confine: None,
     };
     (spawn, answers)
 }
