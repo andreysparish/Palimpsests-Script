@@ -5,8 +5,14 @@ is wrong. Each entry below is a small wrong change to one file of the crate.
 For each, the change is made, `cargo test` is run, and the file is put back.
 Every fault must be caught.
 
-    python tools/faults.py            # all of them; a few minutes
-    python tools/faults.py 3 17       # only these
+    python tools/faults.py                  # all of them; most of an hour
+    python tools/faults.py 3 17             # only these
+    python tools/faults.py --in pala,head   # only those in these files
+    python tools/faults.py --part 2/4       # every fourth, beginning with the second
+
+For each fault the tests nearest to the file are run first, since they are
+the ones most likely to notice. Only if they pass is the whole suite run:
+a fault counts as not caught only when everything passes.
 
 A fault whose text is no longer found in the file is reported too: the list
 has to follow the code.
@@ -568,12 +574,55 @@ FAULTS = [
 ]
 
 
+# The tests nearest to each file: run first, because they are the most likely to notice.
+NEAREST = {
+    "pala": ["--lib", "--test", "pala", "--test", "head"],
+    "head": ["--lib", "--test", "head"],
+    "wire": ["--lib", "--test", "wire"],
+    "broker": ["--test", "broker"],
+    "watch": ["--test", "watch"],
+    "run": ["--test", "run"],
+}
+# Everything else is the kernel's own rules.
+RULES = ["--lib", "--test", "api", "--test", "vectors"]
+
+
+def noticed(name: str) -> tuple[bool, str]:
+    """Whether the tests fail as the crate stands now, and what they said."""
+    output = ""
+    for tests in (NEAREST.get(name, RULES), []):
+        done = subprocess.run(["cargo", "test", *tests], cwd=KERNEL, capture_output=True, text=True, check=False)
+        output = done.stdout + done.stderr
+        if done.returncode != 0:
+            return True, output
+    return False, output
+
+
 def main() -> int:
-    only = set(sys.argv[1:])
-    survived = stale = 0
+    args = sys.argv[1:]
+    only: set[int] = set()
+    files: set[str] = set()
+    part = (1, 1)
+    while args:
+        arg = args.pop(0)
+        if arg == "--in" and args:
+            files = set(args.pop(0).split(","))
+        elif arg == "--part" and args:
+            which, _, of = args.pop(0).partition("/")
+            part = (int(which), int(of))
+        elif arg.isdigit():
+            only.add(int(arg))
+        else:
+            print(__doc__)
+            return 2
+    if not 1 <= part[0] <= part[1] or files - {name for name, _, _ in FAULTS}:
+        print("no such part, or no faults in such a file")
+        return 2
+    tried = survived = stale = 0
     for number, (name, right, wrong) in enumerate(FAULTS):
-        if only and str(number) not in only:
+        if (only and number not in only) or (files and name not in files) or number % part[1] != part[0] - 1:
             continue
+        tried += 1
         path = KERNEL / "src" / f"{name}.rs"
         keep = path.read_text(encoding="utf-8")
         if keep.count(right) != 1:
@@ -582,17 +631,15 @@ def main() -> int:
             continue
         path.write_text(keep.replace(right, wrong), encoding="utf-8", newline="\n")
         try:
-            done = subprocess.run(["cargo", "test"], cwd=KERNEL, capture_output=True, text=True, check=False)
+            caught, output = noticed(name)
         finally:
             path.write_text(keep, encoding="utf-8", newline="\n")
-        output = done.stdout + done.stderr
         if "could not compile" in output:
             print(f"{number:2} does not compile, so proves nothing: {right[:60]!r}")
             stale += 1
-        elif done.returncode == 0:
+        elif not caught:
             print(f"{number:2} NOT CAUGHT in {name}.rs: {right[:60]!r}")
             survived += 1
-    tried = len(only) or len(FAULTS)
     print(f"{tried} faults tried, {survived} not caught, {stale} stale")
     return 1 if survived or stale else 0
 
