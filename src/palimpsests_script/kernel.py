@@ -202,6 +202,7 @@ class Kernel:
         self.system = SystemState.READY
         self.states: dict[str, ActorState] = {}
         self._run = 0
+        self._open = False  # a run has been started and its end not yet recorded
         self._generation = self.watchdog.generation
         self._tracked = frozenset(rule.budget for rule in policy.stops if rule.budget)
         # What a full stop cut short: moves and stops of the run before that
@@ -291,6 +292,7 @@ class Kernel:
             self.system = SystemState.READY  # nothing started; the start can be tried again
             raise
         self._run += 1
+        self._open = True
         self.watchdog.clear()
         for actor_id in self.actors:
             self.states[actor_id] = ActorState.RUNNING
@@ -338,6 +340,23 @@ class Kernel:
         except Exception as exc:
             self._journal_down()
             raise JournalUnavailable(f"could not record {kind}: {exc}") from exc
+
+    def _keep(self, digest: str, body: object) -> None:
+        """Have the journal keep what the next record names by its digest.
+
+        If it cannot, that is the journal failing: nothing is recorded of
+        what could not be kept, and nothing done. A journal that keeps
+        nothing has no `keep`.
+        """
+        keep = getattr(self._journal, "keep", None)
+        if keep is None:
+            return
+        try:
+            # A copy: what the journal keeps is not what is delivered.
+            keep(digest, _plain(body))
+        except Exception as exc:
+            self._journal_down()
+            raise JournalUnavailable(f"could not keep what a record names: {exc}") from exc
 
     def _journal_down(self) -> None:
         self.system = SystemState.JOURNAL_DOWN
@@ -537,11 +556,13 @@ class Kernel:
 
         labels = frozenset(self._taint[message.sender] | extra)
         stamped = Message(message.sender, message.to, message.schema, body, labels)
+        digest = stamped.digest()
+        self._keep(digest, body)
         fields = {
             "from": stamped.sender,
             "to": stamped.to,
             "schema": stamped.schema,
-            "digest": stamped.digest(),
+            "digest": digest,
             "labels": sorted(labels),
             "rule": rule,
         }
@@ -611,9 +632,11 @@ class Kernel:
         except (TypeError, ValueError, SchemaError) as exc:
             raise self._deny(f"operator:{operator}", "replace", f"body rejected: {_why(exc)}", hold=hold_id) from exc
         replaced = Message(original.sender, original.to, original.schema, copy, original.labels)
+        now = replaced.digest()
+        self._keep(now, copy)
         self._record(
             j.MESSAGE_REPLACED,
-            {"hold": hold_id, "operator": operator, "was": original.digest(), "now": replaced.digest()},
+            {"hold": hold_id, "operator": operator, "was": original.digest(), "now": now},
         )
         del self._held[hold_id]
         self._queues[replaced.to].append(replaced)
@@ -637,9 +660,11 @@ class Kernel:
         if rule.mode == "latest" and set(copy) != {"value"}:
             raise self._deny(actor_id, "board_patch", 'a "latest" area holds one key named "value"', area=area)
         labels = sorted(self._taint[actor_id])
+        digest = canonical_digest(copy)
+        self._keep(digest, copy)
         self._record(
             j.BOARD_PATCH,
-            {"actor": actor_id, "area": area, "digest": canonical_digest(copy), "labels": labels},
+            {"actor": actor_id, "area": area, "digest": digest, "labels": labels},
         )
         # Labels belong to the area, not the key: removing a key says something
         # too, so everything a writer brought stays with the area for the run.
@@ -697,13 +722,15 @@ class Kernel:
         try:
             if not isinstance(args, Mapping):
                 raise TypeError("arguments are a table")
-            digest = canonical_digest(_plain(dict(args)))
+            plain_args = _plain(dict(args))
+            digest = canonical_digest(plain_args)
         except (TypeError, ValueError) as exc:
             raise self._deny(actor_id, "tool_call", f"arguments rejected: {_why(exc)}", tool=tool) from exc
         # The label is given when the call is authorised, not when a result is
         # reported: the actor may read the result without ever telling the kernel.
         labels = [f"{UNTRUSTED_PREFIX}tool:{tool}"] if self.policy.tools[rule].returns_untrusted else []
         call_id = self._next_id
+        self._keep(digest, plain_args)
         self._record(
             j.TOOL_CALL,
             {"actor": actor_id, "tool": tool, "call": call_id, "digest": digest, "rule": rule, "labels": labels},
@@ -726,11 +753,13 @@ class Kernel:
             named = call_id if _is_id(call_id) else None
             raise self._deny(actor_id, "tool_result", "no such open call of this actor", call=named)
         try:
-            digest = canonical_digest(_plain(result))
+            plain_result = _plain(result)
+            digest = canonical_digest(plain_result)
         except (TypeError, ValueError) as exc:
             raise self._deny(actor_id, "tool_result", f"result rejected: {_why(exc)}", call=call_id) from exc
         untrusted = self.policy.tools[call.rule].returns_untrusted
         labels = [f"{UNTRUSTED_PREFIX}tool:{call.tool}"] if untrusted else []
+        self._keep(digest, plain_result)
         self._record(j.TOOL_RESULT, {"actor": actor_id, "call": call_id, "digest": digest, "labels": labels})
         del self._calls[call_id]
 
@@ -831,7 +860,10 @@ class Kernel:
         self._gone.add(actor_id)
         self.watchdog.forget(actor_id)
         if later is not None:
-            self._exits.append((actor_id, reason))
+            # Owed only while the run's end has not been recorded: nothing
+            # of a run is written after its last record.
+            if self._open:
+                self._exits.append((actor_id, reason))
             # With the journal out the rule holds all the same; a full stop
             # is in effect already if that is what `later` says.
             if isinstance(later, JournalUnavailable):
@@ -945,6 +977,56 @@ class Kernel:
             self._queues[actor_id].clear()
         return True
 
+    # ---- the end of a run -------------------------------------------------
+
+    def end_run(self, how: str) -> None:
+        """The run is over, and how it ended: the last record of a run.
+
+        Whoever carries the run out says so, when every actor's process has
+        ended; no actor can. A journal with a run in it that has no such
+        record shows a run that was cut off.
+
+        From a run that was going on, the system becomes ready: nothing more
+        is served until a start. After a full stop the record is added and
+        the stop stays in effect; a record of the stop still owed comes
+        first. With the journal out there is nothing to add it to.
+        """
+        self._operator(how)
+        # A full stop that came through the watchdog alone is taken up
+        # first, as every call takes it up: the run did not end in order.
+        stopped = self.watchdog.latched or self.watchdog.generation != self._generation
+        if stopped and self.system is not SystemState.READY:
+            self.system = SystemState.FULL_STOP
+        # Who was still there when the run was ended, and was ended with it.
+        # After a full stop that is who the stop spared: everyone else it ended.
+        after_stop = self.system is SystemState.FULL_STOP
+        there = [
+            actor_id
+            for actor_id, manifest in self.actors.items()
+            if self.states.get(actor_id) not in (None, ActorState.STOPPED, ActorState.KILLED)
+            and (not after_stop or manifest.cls in _PROTECTED)
+        ]
+        ended = {"how": how, "run": self._run, "ended_with_it": there}
+        if self.system is SystemState.RUNNING:
+            self._record(j.RUN_ENDED, ended)
+            self.system = SystemState.READY
+            self._open = False
+            return
+        if self.system is SystemState.FULL_STOP and self._open:
+            now = self._now()
+            try:
+                while self.watchdog.pending:
+                    self._journal.append(now, j.FULL_STOP, self.watchdog.pending[0].as_fields())
+                    self.watchdog.pending.pop(0)
+                self._journal.append(now, j.RUN_ENDED, ended)
+            except Exception as exc:
+                raise JournalUnavailable(f"could not record the end of the run: {exc}") from exc
+            self._open = False
+            return
+        if self.system is SystemState.JOURNAL_DOWN:
+            raise JournalUnavailable("the journal is unavailable: the end of the run is not recorded")
+        raise ScriptError("no run is going on")
+
     # ---- the full manual stop --------------------------------------------
 
     def full_stop(self, operator: str, via: str = "interface") -> None:
@@ -977,3 +1059,5 @@ class Kernel:
             raise JournalUnavailable(f"could not record the reset; the stop stays in effect: {exc}") from exc
         self.watchdog.reset()
         self.system = SystemState.READY
+        # The run the stop ended is over, whether or not its end was said.
+        self._open = False
