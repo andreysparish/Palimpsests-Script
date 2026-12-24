@@ -46,6 +46,8 @@ Both have the same parts:
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
 | `bodies` (Rust only) | What the journal names by its digest, kept beside it one file each, named by the digest |
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
+| `key` (Rust only) | The key a head file's marks are made with, so that a head file written without it is refused |
+| `profile` (Rust only) | The profile of events, with its version: what each event says, built in from `profile/pscript-events.json`, and a journal read back held against it |
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `language` (Python only) | An actor that is a language model: it asks before every token, writes under the grammar of the message it sends, and chooses tokens by a rule with no chance in it |
@@ -165,10 +167,21 @@ Both have the same parts:
   file. Nothing says in the journal that something was removed, or who
   removed it. A run that is told to keep nothing (`bodies = false`) leaves
   a journal of digests that nothing can be read back from.
-- The journal's head file is not signed: no witness, no key. Someone able to
-  write both files can make them agree, and both put back together to an
-  earlier state agree too. Writing it costs a second write to disk for
-  every record.
+- The journal's head file has no witness outside the machine. Without a
+  key, someone able to write both files can make them agree. With one
+  (`journal_key`), they cannot unless they can read the key: the key is a
+  file, one secret for writing and for checking, readable by whatever runs
+  as its owner and is not confined. Both files put back together to an
+  earlier state agree either way. Someone who can write the head file
+  can spoil its newest mark: the last record is then set aside by hand
+  before the journal goes on, and is kept. After a loss of power between
+  a record and its mark, a run kept with a key waits for that too. A key
+  that is lost leaves a journal that cannot be continued; two journals
+  kept with one key can be put in each other's place. Writing the head file costs a second write to disk
+  for every record.
+- The profile of events is at version 0 and may change until the first
+  release. A journal is held against the version its events name, and
+  events of another version are counted and not judged.
 - While a run goes on, an operator can stop everything (the `stop` file)
   or ask the run to end in order (the `end` file), and nothing else: no
   approving of a held message, no stopping or resuming of one actor, no
@@ -291,6 +304,22 @@ another disk (`journal_head` in `run.toml`), it is harder to change together
 with the journal; it is then named after the journal on the command line.
 Without its head file a journal is neither passed nor continued; `--no-head`
 in its place reads the journal alone and says what that cannot show.
+
+With `journal_key` in `run.toml`, the file of a key, the head file's marks
+are made with that key, and a journal whose head file was written without
+it is not passed and not continued. `pscript key keys/journal.key` makes a
+key; `pscript init` makes one with the run. The journal is then read back
+with `pscript-run --key keys/journal.key --verify journal.pala`. Keep the
+key where no actor is given anything, and keep it: without it the journal
+is not continued, and is read back only as one whose marks were not
+checked (`--no-key`). A record that the key never marked, which a loss of
+power between a record and its mark leaves, is not the journal's: the run
+does not begin until `pscript-run --key keys/journal.key --set-aside
+journal.pala` has set it aside.
+
+`--verify` also holds every event against the profile of events it names
+(`profile/pscript-events.json`), and does not pass a journal with an event
+that does not follow it.
 
 ## Develop
 
