@@ -44,6 +44,7 @@ Both have the same parts:
 | `wire`, `broker` (Rust only) | Actors as processes of their own: requests as frames on a pipe, answered as the actor the pipe belongs to |
 | `watch` (Rust only) | The watchdog as a process of its own: the full stop made without the kernel, by a `stop` file, when the kernel goes silent or is gone |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
+| `bodies` (Rust only) | What the journal names by its digest, kept beside it one file each, named by the digest |
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
@@ -57,7 +58,12 @@ Both have the same parts:
 1. Actors have no direct channels. Each is a process of its own, and the
    kernel knows who is calling by whose pipe the call came in on.
 2. The record comes before the effect. If the journal cannot be written, the
-   kernel puts every actor in its safe state and stops serving.
+   kernel puts every actor in its safe state and stops serving. The journal
+   holds digests; what they are digests of (a message's body, a patch to the
+   board, a tool's arguments and result) is kept beside it before the record
+   is written, and what cannot be kept is not recorded: that is the journal
+   failing. What is kept can be removed and the journal still holds. A run's
+   last record says how it ended; a run without one was cut off.
 3. Whatever the policy does not allow is denied, and the denial is recorded.
    An actor that is not running has its first call recorded and its repeats
    not, so that a stopped actor cannot fill the journal.
@@ -71,8 +77,9 @@ Both have the same parts:
    process and keeps a new run from beginning until it is removed. A kernel
    that goes silent is stopped the same way, and a kernel that loses its
    watchdog stops everything itself. No actor's program runs that the
-   watchdog does not hold, and none runs without a kernel: what a full stop
-   leaves running is ended when the kernel is gone.
+   watchdog does not hold, and none runs without a kernel. A full stop
+   spares the fallback and operator actors; the run then ends them too, so
+   that after a full stop no actor's process is left.
 6. Data that came from outside keeps a label, and the label follows it through
    messages, the shared board and tool results. An actor holding such data
    cannot call tools, have others stopped, or raise a signal that stops anyone.
@@ -153,8 +160,12 @@ Both have the same parts:
   Linux), an exit is seen only when the actor's pipes close.
 - The report of a stop the watchdog made while the kernel was down stays a
   file beside the `stop` file; the next run does not put it on the journal.
-- The journal's head file is the only thing outside the journal, and it is
-  not signed: no witness, no key, no encryption of bodies. Someone able to
+- What is kept beside the journal is kept as it was said: not encrypted,
+  readable by whoever can read the directory, and removed by removing the
+  file. Nothing says in the journal that something was removed, or who
+  removed it. A run that is told to keep nothing (`bodies = false`) leaves
+  a journal of digests that nothing can be read back from.
+- The journal's head file is not signed: no witness, no key. Someone able to
   write both files can make them agree, and both put back together to an
   earlier state agree too. Writing it costs a second write to disk for
   every record.
