@@ -865,7 +865,7 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
 }
 
 /// Start the launcher by hand, told to go: how it ended and what it said.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launched(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
     launched_with(dir, args, &[])
 }
@@ -1160,90 +1160,47 @@ fn a_confined_actor_on_windows_reaches_what_it_was_given_and_nothing_else() {
 
     // First by hand, where what the launcher says is seen.
     fs::write(own.join("none.json"), "[]").unwrap();
-    // What of the environment the system needs to make such a process.
-    let sets: [&[&str]; 6] = [
-        &["SystemRoot"],
-        &["SystemRoot", "LOCALAPPDATA"],
-        &["SystemRoot", "LOCALAPPDATA", "USERPROFILE"],
-        &["SystemRoot", "LOCALAPPDATA", "USERPROFILE", "APPDATA"],
-        &[
-            "SystemRoot",
-            "LOCALAPPDATA",
-            "USERPROFILE",
-            "APPDATA",
-            "TEMP",
-            "TMP",
-        ],
-        &[
-            "SystemRoot",
-            "LOCALAPPDATA",
-            "USERPROFILE",
-            "APPDATA",
-            "TEMP",
-            "TMP",
-            "ProgramData",
-            "ALLUSERSPROFILE",
-            "PUBLIC",
-            "HOMEDRIVE",
-            "HOMEPATH",
-            "USERNAME",
-            "USERDOMAIN",
-            "COMPUTERNAME",
-            "SystemDrive",
-            "windir",
-        ],
-    ];
-    let tried: Vec<String> = sets
-        .iter()
-        .map(|set| {
-            let (code, said) = launched_with(
-                &plain,
-                &[
-                    "--confine",
-                    "--write",
-                    &path(&own),
-                    "--",
-                    STUB,
-                    &path(&own.join("none.json")),
-                    &path(&own.join("none.answers.json")),
-                ],
-                set,
-            );
-            format!("{set:?}: {code:?} {said}")
-        })
-        .collect();
-    assert!(tried[0].contains("Some(0)"), "{tried:#?}");
-    let (code, said) = launched(
-        &plain,
-        &[
-            "--confine",
-            "--write",
-            &path(&own),
-            "--",
-            STUB,
-            &path(&own.join("none.json")),
-            &path(&own.join("none.answers.json")),
-        ],
+    // The system makes no such process without this of the environment,
+    // and the launcher says so.
+    const KEPT: [&str; 2] = ["SystemRoot", "LOCALAPPDATA"];
+    let (own_path, given_path) = (path(&own), path(&given));
+    let (none, none_answers) = (
+        path(&own.join("none.json")),
+        path(&own.join("none.answers.json")),
     );
+    let by_hand: [&str; 7] = [
+        "--confine",
+        "--write",
+        &own_path,
+        "--",
+        STUB,
+        &none,
+        &none_answers,
+    ];
+    let (code, said) = launched_with(&plain, &by_hand, &KEPT[..1]);
+    assert_eq!(code, Some(124), "{said}");
+    assert!(said.contains("LOCALAPPDATA is not set"), "{said}");
+    let (code, said) = launched_with(&plain, &by_hand, &KEPT);
     assert_eq!(code, Some(0), "the launcher said: {said}");
     assert_eq!(
         fs::read_to_string(own.join("none.answers.json")).unwrap(),
         "[]"
     );
     // And with what the run below gives: a file to read beside the directory.
-    let (code, said) = launched(
+    let (code, said) = launched_with(
         &plain,
         &[
             "--confine",
             "--read",
-            &path(&given),
+            &given_path,
             "--write",
-            &path(&own),
+            &own_path,
             "--",
             STUB,
             "own/none.json",
             "own/none.answers.json",
         ],
+        &KEPT,
     );
     assert_eq!(code, Some(0), "the launcher said: {said}");
 
