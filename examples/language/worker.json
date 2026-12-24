@@ -1,0 +1,11 @@
+{
+  "backend": {"kind": "toy", "seed": 2},
+  "system": "You are the worker. You do the task and report on it.",
+  "to": "planner",
+  "schema": "report/1",
+  "fields": {"text": "str", "steps_taken": "int"},
+  "turns": 2,
+  "max_tokens": 24,
+  "max_text": 120,
+  "wait_s": 20
+}
