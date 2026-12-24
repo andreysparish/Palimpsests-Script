@@ -729,9 +729,11 @@ FAULTS = [
     ("confine:windows", "        if part.contains(&0) {", "        if part.is_empty() {"),
     (
         "confine:windows",
-        "        take(starts_in.as_os_str().as_encoded_bytes());\n",
+        "        take(starts_in);\n",
         "",
     ),
+    ("confine:windows", "        take(spec.apart.as_bytes());\n", ""),
+    ("confine:windows", "        take(&(starts_in.len() as u64).to_le_bytes());\n", ""),
     (
         "confine:windows",
         'extension.eq_ignore_ascii_case("bat") || extension.eq_ignore_ascii_case("cmd")',
