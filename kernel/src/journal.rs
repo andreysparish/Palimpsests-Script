@@ -31,6 +31,7 @@ pub const FULL_STOP: &str = "full_stop";
 pub const FULL_STOP_RESET: &str = "full_stop_reset";
 pub const JOURNAL_RECOVERED: &str = "journal_recovered";
 pub const ACTOR_EXIT: &str = "actor_exit";
+pub const RUN_ENDED: &str = "run_ended";
 
 pub type Fields = Map<String, Value>;
 
@@ -57,6 +58,16 @@ impl Event {
 pub trait Journal {
     /// Record one event durably, or say why it could not be.
     fn append(&mut self, ts_ns: i64, kind: &str, fields: Fields) -> Result<(), String>;
+
+    /// Keep what the next record names by its digest, or say why it could
+    /// not be kept. The journal holds digests alone; what they are digests
+    /// of is kept beside it, where it can be removed without the journal
+    /// ceasing to hold. The kernel asks before it records, and takes a
+    /// failure here as it takes a failure to record. A journal that keeps
+    /// nothing says nothing.
+    fn keep(&mut self, _digest: &str, _body: &Value) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Keeps events in a list, and can be told to refuse writes. For tests.
@@ -67,6 +78,10 @@ pub struct MemoryJournal {
     pub broken: bool,
     /// Break on the first event of this kind, and stay broken.
     pub fail_kind: Option<String>,
+    /// What was given to keep, by its digest.
+    pub kept: std::collections::BTreeMap<String, Value>,
+    /// Break when next given something to keep, and stay broken.
+    pub fail_keep: bool,
 }
 
 impl MemoryJournal {
@@ -92,6 +107,21 @@ impl Journal for MemoryJournal {
             kind: kind.to_string(),
             fields,
         });
+        Ok(())
+    }
+
+    fn keep(&mut self, digest: &str, body: &Value) -> Result<(), String> {
+        if self.fail_keep {
+            self.broken = true;
+        }
+        if self.broken {
+            return Err("journal refused to keep".into());
+        }
+        // What is kept under a digest is what the digest is of.
+        if crate::canon::digest(body) != digest {
+            return Err("not the digest of what was given to keep".into());
+        }
+        self.kept.insert(digest.to_string(), body.clone());
         Ok(())
     }
 }
