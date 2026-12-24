@@ -114,7 +114,7 @@
   read it, and takes the highest-scored token the grammar allows. With a
   model that has no weights, for trying it without one, and the
   Palimpsests library's backend over llama.cpp for a model in a file
-  (`palimpsests-script[native]`; not run here). Example: `examples/language`.
+  (`palimpsests-script[native]`). Example: `examples/language`.
 - `pscript pack --reads PATH` names what every actor may read besides its
   own, such as where Python packages are installed.
 - An actor's process is confined on Windows too: its program runs in an
@@ -137,3 +137,11 @@
   journal. Making a head file never writes through what lies under the
   name it is first written as. A journal path that is a pipe is refused,
   not waited on.
+- A language actor can leave a report when it ends (`report` in its
+  description): how it ended and why, and how long its passes over the
+  model took. How many tokens it reads in one pass can be set
+  (`read_at_once`).
+- `tools/model_run.py` runs two language actors on a model in a GGUF file
+  under the kernel with one command and says what was measured;
+  `tools/make_gguf.py` makes a model file of a given shape with weights
+  drawn at random. What was measured with them is in `docs/measured/`.
