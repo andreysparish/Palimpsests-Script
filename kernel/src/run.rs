@@ -36,6 +36,29 @@
 //!
 //! There is always a watchdog: nothing runs without the stop within reach.
 //!
+//! A run is asked to end in order by the `end` file in the same directory:
+//! every actor is stopped, as by an operator and on the record, the
+//! processes are ended, and the program ends with 6. Nothing is latched,
+//! so the run can be begun again; that is the difference from a full stop,
+//! and from the program being ended from outside. It is for a machine
+//! being shut down. After a full stop it ends what the stop left running,
+//! and the run still ends as a full stop; a full stop or a failing journal
+//! that comes while the run is ending is what it ended by. The file is
+//! removed when it has been heeded, and one left from before is removed
+//! when a run begins. An actor that is not confined can make the file, as
+//! it can make the `stop` file.
+//!
+//! While a run goes on, the file `running` is in that directory. It is made
+//! before any actor is started and removed when the run has come to an end
+//! it can tell of: every process ended, a full stop with the `stop` file
+//! in place, or being asked to end. No run begins while it is there. So a
+//! run is held off, until an operator has removed a file, after each of
+//! these: a full stop (`stop`); the journal failing (`running`); the run's
+//! program being ended or failing (`running`, and `stop` if the watchdog
+//! outlived it); the machine losing power in the middle of a run
+//! (`running`). After a run that ended by itself, also with an actor's
+//! process having failed, or was asked to end, nothing holds the next off.
+//!
 //! What is said on the output never holds the run up: lines that cannot be
 //! written in time are left out, and their number is said.
 //!
@@ -76,6 +99,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fs, io};
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -89,7 +113,7 @@ use crate::pala::{
     give_head, set_aside_torn_tail, set_aside_torn_tail_with_head, verify_file,
     verify_file_with_head, Agreement, PalaJournal,
 };
-use crate::policy::{check, parse_policy, Policy};
+use crate::policy::{check, parse_policy, Policy, StopLevel, ALL};
 use crate::watch::{Watch, MAX_SILENCE, MIN_SILENCE, STOP_FILE};
 
 /// How a run ended, as the number the program ends with.
@@ -106,7 +130,24 @@ pub enum Ended {
     /// Every actor's process ended and nothing stopped the run, but a
     /// process ended by itself with a failure.
     ActorFailed = 5,
+    /// The run was asked to end, by the `end` file, and did. Nothing is
+    /// latched: it may be begun again.
+    Asked = 6,
 }
+
+/// The file in the watchdog's directory that asks a run to end in order:
+/// every actor is stopped, on the record, and the run ends without a full
+/// stop, so that it may be begun again. It is for what ends a run from
+/// outside without anything being wrong: the machine being shut down.
+pub const END_FILE: &str = "end";
+/// The file in the watchdog's directory that says a run is going on, or
+/// did not come to an end it could tell of. It is made, and written through
+/// to the disk, before any actor is started; it is removed when the run has
+/// ended in order; and no run begins while it is there. So whatever ends a
+/// run without its knowing — its program killed together with the watchdog,
+/// the machine losing power, the journal failing — leaves it, and the next
+/// run waits for someone to look.
+pub const RUNNING_FILE: &str = "running";
 
 /// How many lines may wait to be written out.
 const LINES: usize = 1024;
@@ -601,6 +642,16 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         ));
         return Ended::Refused;
     }
+    let end_file = plan.watch.dir.join(END_FILE);
+    // A run that did not come to an end it could tell of left its mark.
+    let running = plan.watch.dir.join(RUNNING_FILE);
+    if crate::watch::present(&running) {
+        say(format!(
+            "refused: a run here did not end in order, or is still going: {} is there. When it is known what happened, remove it to permit a start",
+            running.display()
+        ));
+        return Ended::Refused;
+    }
     // A start that fails because everything was stopped meanwhile is a full stop.
     let not_started = |why: String| {
         if stopped() {
@@ -646,12 +697,41 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             return Ended::Refused;
         }
     };
+    // From here a run is going on, and says so on the disk before any
+    // actor is started. A wish for an earlier run to end is not one for this.
+    if let Err(error) = mark(&plan.watch.dir, &running) {
+        say(format!(
+            "refused: {} cannot be made: {error}",
+            running.display()
+        ));
+        return Ended::Refused;
+    }
+    let _ = fs::remove_file(&end_file).or_else(|_| fs::remove_dir(&end_file));
+    // Nothing was started: the mark is taken back, unless the journal is
+    // what failed, which is for someone to look at.
+    let unmark = |journal_failed: bool| {
+        if journal_failed {
+            say(format!(
+                "the journal could not be written. {} is left: no run begins here until it is removed",
+                running.display()
+            ));
+        } else if let Err(error) = fs::remove_file(&running) {
+            say(format!(
+                "{} could not be removed ({error}): no run begins here until it is",
+                running.display()
+            ));
+        }
+    };
     let mut broker = match Broker::watched(kernel, plan.spawns, &plan.watch) {
         Ok(broker) => broker,
-        Err(why) => return not_started(why),
+        Err(why) => {
+            unmark(false);
+            return not_started(why);
+        }
     };
     if let Err(why) = broker.start() {
         broker.close();
+        unmark(broker.kernel().system() == SystemState::JournalDown);
         return not_started(why.to_string());
     }
     let mut ended = Ended::Done;
@@ -669,16 +749,70 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             SystemState::JournalDown => {
                 // Nobody is here to repair it: the run is ended, and the file is as it was left.
                 ended = Ended::JournalDown;
-                say(format!(
-                    "the journal could not be written: {}. The run is ended",
-                    plan.journal.display()
-                ));
                 break;
             }
             _ => {}
         }
+        if !crate::watch::present(&end_file) {
+            continue;
+        }
+        // Asked to end. After a full stop, that ends what the stop left
+        // running. Otherwise every actor a stop reaches is stopped, as by
+        // an operator and on the record, and its process is ended with
+        // that; fallback and operator actors are ended as the run closes.
+        // A full stop or a failing journal that comes in the way is what
+        // the run ended by: being asked to end does not undo either.
+        if ended != Ended::FullStop && stopped() {
+            // The stop file is there and the kernel has not come to it yet:
+            // the full stop is waited for, and is what the run ends by.
+            continue;
+        }
+        if ended == Ended::FullStop {
+            say(format!(
+                "asked to end by {}: what the full stop left running is ended",
+                end_file.display()
+            ));
+            break;
+        }
+        let why = "the run was asked to end";
+        let stopped = broker.operator_stop("end-file", ALL, StopLevel::Stop, why);
+        ended = match (broker.kernel().system(), &stopped) {
+            (SystemState::JournalDown, _) => Ended::JournalDown,
+            (SystemState::FullStop, _) => Ended::FullStop,
+            _ => Ended::Asked,
+        };
+        say(match stopped {
+            Ok(()) => format!(
+                "asked to end by {}: every actor is stopped",
+                end_file.display()
+            ),
+            Err(error) => format!(
+                "asked to end by {}: {error}; the processes are ended",
+                end_file.display()
+            ),
+        });
+        break;
     }
     broker.close();
+    // What closing did to the journal counts too.
+    if broker.kernel().system() == SystemState::JournalDown {
+        ended = Ended::JournalDown;
+    }
+    if ended == Ended::JournalDown {
+        say(format!(
+            "the journal could not be written: {}. The run is ended",
+            plan.journal.display()
+        ));
+    }
+    // A wish to end that was heeded is not one for the next run.
+    if crate::watch::present(&end_file) {
+        if let Err(error) = fs::remove_file(&end_file).or_else(|_| fs::remove_dir(&end_file)) {
+            say(format!(
+                "{} could not be removed ({error}): the next run here ends as it begins until it is",
+                end_file.display()
+            ));
+        }
+    }
     if ended == Ended::Done {
         let failed: Vec<String> = actors
             .iter()
@@ -694,6 +828,27 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             ));
         }
     }
+    // The run has come to an end it can tell of. After a full stop the
+    // `stop` file holds the next run off; after a journal that failed, the
+    // mark of this run is left to.
+    let in_order = match ended {
+        Ended::FullStop => stopped(),
+        Ended::JournalDown => false,
+        _ => true,
+    };
+    if in_order {
+        if let Err(error) = fs::remove_file(&running) {
+            say(format!(
+                "{} could not be removed ({error}): no run begins here until it is",
+                running.display()
+            ));
+        }
+    } else {
+        say(format!(
+            "{} is left: no run begins here until it is removed",
+            running.display()
+        ));
+    }
     let journal = &broker.kernel().journal().journal;
     say(format!(
         "ended: {}; journal: {} record(s), head {}",
@@ -701,12 +856,30 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             Ended::Done => "every actor's process has ended",
             Ended::ActorFailed => "every actor's process has ended, not all of them well",
             Ended::FullStop => "full stop",
+            Ended::Asked => "asked to end; it may be begun again",
             _ => "journal down",
         },
         journal.len(),
         &hex(&journal.head())[..16]
     ));
     ended
+}
+
+/// Make the file that says a run is going on, and have it on the disk
+/// before anything else is done. It is made only if nothing is there.
+fn mark(dir: &Path, path: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    writeln!(file, "{}", std::process::id())?;
+    file.sync_all()?;
+    // The name too, where a directory can be written through to the disk.
+    if let Ok(dir) = fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
 }
 
 /// Which head file to read a journal with, as asked on the command line.
