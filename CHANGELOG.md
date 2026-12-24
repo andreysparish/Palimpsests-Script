@@ -174,3 +174,13 @@
   keeps them as its artifacts; nothing is published.
 - Licence: Apache-2.0 (`LICENSE`, `NOTICE`). Outside contributions are taken
   under it and the Developer Certificate of Origin (`CONTRIBUTING.md`).
+- A fallback actor's process that ends while an actor a stop reaches is
+  still there stops everything: a full stop made by the kernel, in both
+  kernels, with the watchdog told and its latch set.
+- When a fallback actor's process ends, actors whose processes had ended
+  already are told to the kernel first.
+- A language actor reads 8 tokens at once unless told otherwise (it was
+  32), and may be told of several actors to send to, in turn.
+- Profiles, which are policies to begin from with their actors: `pair`,
+  `pipeline`, `hierarchy`. `pscript init` makes a run ready from one, for
+  the toy model or a model in a file, and can begin it.
