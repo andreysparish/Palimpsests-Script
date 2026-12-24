@@ -70,7 +70,7 @@ def _pack(args: argparse.Namespace) -> int:
     if args.output and Path(args.output).resolve().parent != base.resolve():
         raise ScriptError(f"{args.output}: the JSON is written beside {source}: its paths are taken from there")
     run = read(source)
-    unknown = set(run) - {"policy", "journal", "journal_head", "bodies", "watchdog", "actor", "confine"}
+    unknown = set(run) - {"policy", "journal", "journal_head", "journal_key", "bodies", "watchdog", "actor", "confine"}
     if unknown:
         raise ScriptError(f"{source}: keys that are not known: {sorted(unknown)}")
     for key in ("policy", "journal", "watchdog", "actor"):
@@ -78,10 +78,13 @@ def _pack(args: argparse.Namespace) -> int:
             raise ScriptError(f"{source}: needs {key!r}")
     if not isinstance(run["policy"], str) or not isinstance(run["actor"], list):
         raise ScriptError(f"{source}: 'policy' is a path, and each actor is an [[actor]] table")
-    if not all(isinstance(run.get(key, "-"), str) and run.get(key, "-") for key in ("journal", "journal_head")):
-        raise ScriptError(f"{source}: 'journal' and 'journal_head' are paths")
+    paths = ("journal", "journal_head", "journal_key")
+    if not all(isinstance(run.get(key, "-"), str) and run.get(key, "-") for key in paths):
+        raise ScriptError(f"{source}: 'journal', 'journal_head' and 'journal_key' are paths")
     if run.get("journal_head") == run["journal"]:
         raise ScriptError(f"{source}: 'journal_head' is the journal itself")
+    if run.get("journal_key") in (run["journal"], run.get("journal_head", run["journal"] + ".head")):
+        raise ScriptError(f"{source}: 'journal_key' is the journal or its head file")
     watchdog = run["watchdog"]
     if not isinstance(watchdog, dict) or set(watchdog) - {"dir", "silence_ms", "program"}:
         raise ScriptError(f"{source}: [watchdog] has 'dir' and 'silence_ms', and may have 'program'")
@@ -133,11 +136,16 @@ def _pack(args: argparse.Namespace) -> int:
     if run.get("confine", "none") not in ("required", "none"):
         raise ScriptError(f'{source}: \'confine\' is "required" or "none"')
     kept = run.get("bodies", True)
-    if not isinstance(kept, (bool, str)) or kept in ("", run["journal"], run.get("journal_head")):
+    if not isinstance(kept, (bool, str)) or kept in (
+        "",
+        run["journal"],
+        run.get("journal_head"),
+        run.get("journal_key"),
+    ):
         raise ScriptError(
             f"{source}: 'bodies' is where what the journal names is kept: a directory, or false for nothing kept"
         )
-    for key in ("journal_head", "confine", "bodies"):
+    for key in ("journal_head", "journal_key", "confine", "bodies"):
         if key in run:
             packed_run[key] = run[key]
     try:
@@ -216,6 +224,15 @@ def _unit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _key(args: argparse.Namespace) -> int:
+    from .keys import make_key
+
+    made = make_key(Path(args.file))
+    print(f"made {made}: name it as 'journal_key' in one run, and keep it where no actor is given anything")
+    print("a key is for one journal: two journals kept with one key can be put in each other's place")
+    return 0
+
+
 def _init(args: argparse.Namespace) -> int:
     import shutil
     import subprocess  # nosec B404
@@ -237,6 +254,9 @@ def _init(args: argparse.Namespace) -> int:
     packed = starter.make(Path(args.directory), profile, model, args.n_ctx)
     print(f"made {packed.parent}: the {profile} profile, {'the toy model' if model is None else model}")
     print("read and change policy.toml and what each actor is told; then pack the run again (see run.toml)")
+    print(
+        f"the journal is kept with the key in {starter.KEY}: without that file it is not continued, nor checked in full"
+    )
     if not args.start:
         print(f"begin it with: {program or 'pscript-run'} {packed}")
         return 0
@@ -288,6 +308,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_cmd.add_argument("--start", action="store_true", help="begin the run when it is made")
     init_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
     init_cmd.set_defaults(run=_init)
+
+    key_cmd = commands.add_parser("key", help="make a key for a journal's head file: a new file, its owner's alone")
+    key_cmd.add_argument("file", help="where the key is written: not there yet")
+    key_cmd.set_defaults(run=_key)
 
     demo_cmd = commands.add_parser("demo", help="run three stub actors and print the journal")
     demo_cmd.add_argument("--json", action="store_true", help="print events as JSON lines")
