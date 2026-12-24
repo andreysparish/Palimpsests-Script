@@ -753,3 +753,65 @@ def test_only_what_a_rule_can_act_on_is_counted_and_only_as_long_as_it_looks_bac
             kernel.tool_call(fallback, "none", {})
     assert (fallback, "tool_calls") not in kernel._counters
     assert kernel.states[fallback] is ActorState.RUNNING
+
+
+def test_what_a_record_names_is_given_to_the_journal_to_keep_before_it_is_recorded() -> None:
+    kernel, journal = build()
+    kernel.start()
+    kernel.send(TASK)
+    digest = journal.events[-1].fields["digest"]
+    assert journal.kept == {digest: {"text": "go"}}
+    # What is kept is a copy: changing it changes nothing that was sent.
+    journal.kept[digest]["text"] = "changed"
+    assert kernel.recv("worker").body == {"text": "go"}
+
+    # A journal that keeps nothing has no `keep`, and is recorded in all the same.
+    class Plain:
+        def __init__(self) -> None:
+            self.events: list = []
+
+        def append(self, ts_ns: int, kind: str, fields) -> None:
+            self.events.append(kind)
+
+    kernel, plain = build(journal=Plain())
+    kernel.start()
+    kernel.send(TASK)
+    assert plain.events[-1] == "message"
+
+    # One that cannot keep has failed: nothing is recorded, and nothing is delivered.
+    class Full(j.MemoryJournal):
+        def keep(self, digest: str, body: object) -> None:
+            raise OSError("no room")
+
+    kernel, full = build(journal=Full())
+    kernel.start()
+    before = len(full.events)
+    with pytest.raises(JournalUnavailable, match="could not keep"):
+        kernel.send(TASK)
+    assert len(full.events) == before and kernel.system is SystemState.JOURNAL_DOWN
+
+
+def test_a_runs_last_record_says_how_it_ended() -> None:
+    kernel, journal = build()
+    with pytest.raises(ScriptError, match="no run is going on"):
+        kernel.end_run("done")
+    kernel.start()
+    kernel.end_run("done")
+    everyone = [actor["actor"]["id"] for actor in ACTORS]
+    last = journal.events[-1]
+    # Nobody's process had ended: everyone was there, and was ended with the run.
+    assert last.kind == j.RUN_ENDED and last.fields == {"how": "done", "run": 1, "ended_with_it": everyone}
+    assert kernel.system is SystemState.READY
+    with pytest.raises(ScriptError):
+        kernel.send(TASK)
+    with pytest.raises(ScriptError, match="no run is going on"):
+        kernel.end_run("done")
+    # After a full stop the end is recorded, and the stop stays in effect.
+    kernel.start()
+    kernel.full_stop("op")
+    kernel.end_run("full-stop")
+    assert [event.kind for event in journal.events[-2:]] == [j.FULL_STOP, j.RUN_ENDED]
+    # After a full stop, those it spared: the fallback and the operator.
+    spared = [a["actor"]["id"] for a in ACTORS if a["actor"].get("class") in ("fallback", "operator")]
+    assert spared and journal.events[-1].fields == {"how": "full-stop", "run": 2, "ended_with_it": spared}
+    assert kernel.system is SystemState.FULL_STOP and kernel.watchdog.latched
