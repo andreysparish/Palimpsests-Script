@@ -493,12 +493,15 @@ fn a_new_run_gets_a_process_for_every_actor_again() {
 fn an_actor_gone_before_the_start_has_a_process_when_the_run_begins() {
     let (worker, _) = stub("early-exit", "worker", json!([]));
     let mut broker = Broker::new(kernel(), vec![worker]).unwrap();
-    // It has nothing to do and ends at once; nothing is recorded, as nothing has started.
+    // It has nothing to do and ends at once. Nothing has started, so nothing
+    // can be recorded yet; the start that follows says it.
     assert!(broker.run_until_ended(&["worker"], LIMIT));
     assert!(broker.kernel().journal().events.is_empty());
     broker.start().unwrap();
-    assert!(broker.run_until_ended(&["worker"], LIMIT));
     assert_eq!(events(&broker, "actor_exit").len(), 1);
+    // And the process the run began with ended in its turn.
+    assert!(broker.run_until_ended(&["worker"], LIMIT));
+    assert_eq!(events(&broker, "actor_exit").len(), 2);
 }
 
 #[test]
