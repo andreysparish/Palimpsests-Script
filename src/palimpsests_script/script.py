@@ -61,6 +61,7 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "send": ({"from": "s", "to": "s", "schema": "s", "body": "t"}, {"labels": "l"}),
     "recv": ({"actor": "s"}, {}),
     "bad_request": ({"actor": "s"}, {}),
+    "step": ({"actor": "s"}, {}),
     "approve": ({"hold": "i", "operator": "s"}, {}),
     "reject": ({"hold": "i", "operator": "s"}, {}),
     "replace": ({"hold": "i", "operator": "s", "body": "t"}, {}),
@@ -154,6 +155,8 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.operator_resume(op["operator"], op["target"])
     if name == "actor_exit":
         return kernel.actor_exit(op["actor"], op["reason"])
+    if name == "step":
+        return kernel.step(op["actor"])
     if name == "signal":
         return kernel.signal(op["actor"], op["signal"], op.get("detail", ""))
     if name == "full_stop":
