@@ -17,3 +17,6 @@ kernel/src/bin/pscript-watchdog.rs
 kernel/src/run.rs
 kernel/src/bin/pscript-run.rs
 kernel/src/bin/pscript-launch.rs
+confine/src/lib.rs
+confine/src/linux.rs
+confine/src/linux/sys.rs
