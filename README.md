@@ -22,11 +22,13 @@ The kernel exists twice, on purpose.
 | Where | What it is |
 |---|---|
 | `kernel/` | The kernel, in Rust (`pscript-kernel`). `unsafe` is forbidden. This is the one that will run |
+| `confine/` | Confinement of an actor's process by the operating system (`pscript-confine`), for Linux so far. The one place with `unsafe`: the system calls, in one file |
 | `src/palimpsests_script/` | The reference kernel, in Python. The rules as they are quickest to read and to change |
 | `vectors/` | Scripts of kernel calls with what the reference did; made by `tools/gen_vectors.py`, pinned by a manifest. The Rust kernel must write the same journal |
 | `tools/` | `gen_vectors.py` writes the vectors; `fuzz_kernels.py` runs random scripts through both kernels; `faults.py` checks that the tests catch a wrong kernel |
 
 Why two, and how they are kept the same: [docs/adr/0002](docs/adr/0002-kernel-in-rust.md).
+Why confinement is a crate of its own: [docs/adr/0003](docs/adr/0003-confinement-in-its-own-crate.md).
 
 Both have the same parts:
 
@@ -41,6 +43,7 @@ Both have the same parts:
 | `watch` (Rust only) | The watchdog as a process of its own: the full stop made without the kernel, by a `stop` file, when the kernel goes silent or is gone |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
+| `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
@@ -78,12 +81,26 @@ Both have the same parts:
 
 ## What it does not do yet
 
-- An actor's process is not confined by the operating system. Over its pipe
-  it can only be itself, and cannot do what an operator does; outside the
-  kernel it can still do whatever its user can.
-- So an actor can still make the `stop` file (which only stops), remove it
-  where it can write to that directory, and leave behind what it started in
-  a session of its own. Ending a process needs a process to be started.
+- An actor's process is confined by the operating system on Linux only
+  (kernel 6.2 or later, with Landlock on). There it can open the system's
+  programs, its own program and what it was given to read, and write only
+  what it was given to write; it can make no socket; it cannot change the
+  mode, owner or times of a file by its name; and it cannot signal, trace,
+  limit or reschedule another process. On a kernel older than 6.12 it can
+  still send signals to processes of its user, and the run says so. On
+  Windows and macOS it can do whatever its user can.
+- Confinement is not complete and does not claim to be. It is not a limit
+  on memory, processor time or the number of processes. A confined process
+  can still see that a file is there and how big it is without opening it,
+  run code it brought with it, and read every program installed on the
+  machine. Part of it rests on a list of refused system calls, which a new
+  kernel can outgrow. What is and is not confined is set out in
+  `confine/src/lib.rs`. How a run was confined is said when it begins but
+  is not on the journal.
+- An unconfined actor can make the `stop` file (which only stops) and
+  remove it where it can write to that directory. Any actor can leave
+  behind what it started in a session of its own. Ending a process needs a
+  process to be started.
 - When an actor's process ends by itself the exit is recorded and the actor
   is held stopped; nothing else follows from it. A fallback that is gone is
   no longer switched to, but an actor already switched to it stays as it is.
