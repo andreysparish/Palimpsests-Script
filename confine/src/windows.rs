@@ -141,6 +141,21 @@ pub fn command_line(parts: &[Vec<u16>]) -> Result<Vec<u16>, String> {
     Ok(line)
 }
 
+/// A path without the prefix that marks it as taken literally, where it
+/// can be written without: a program is started by its plain name.
+pub fn plain(path: &Path) -> std::path::PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}").into();
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// Whether a program is one the command interpreter runs: its line is taken
 /// apart by other rules, and what is written here would not hold there.
 pub fn is_batch(program: &Path) -> bool {
@@ -217,6 +232,7 @@ pub fn run(spec: &Spec, program: &Path, args: &[std::ffi::OsString]) -> Result<i
         }
     }
     opened(&starts_in, rights::STANDING, 0)?;
+    let program = plain(program);
     let mut parts = vec![wide(program.as_os_str())];
     parts.extend(args.iter().map(|arg| wide(arg)));
     let line = command_line(&parts)?;
@@ -347,6 +363,21 @@ mod tests {
         others.sort();
         others.dedup();
         assert_eq!(others.len(), all);
+    }
+
+    #[test]
+    fn a_program_is_started_by_its_plain_name() {
+        for (given, plainly) in [
+            (r"\\?\C:\a b\p.exe", r"C:\a b\p.exe"),
+            (r"\\?\UNC\server\share\p.exe", r"\\server\share\p.exe"),
+            (r"C:\a\p.exe", r"C:\a\p.exe"),
+            (r"\\server\share\p.exe", r"\\server\share\p.exe"),
+            // Not a drive: left as it is.
+            (r"\\?\Volume{1234}\p.exe", r"\\?\Volume{1234}\p.exe"),
+            (r"\\?\", r"\\?\"),
+        ] {
+            assert_eq!(plain(Path::new(given)), Path::new(plainly), "{given}");
+        }
     }
 
     #[test]
