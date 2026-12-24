@@ -48,6 +48,7 @@ Both have the same parts:
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `language` (Python only) | An actor that is a language model: it asks before every token, writes under the grammar of the message it sends, and chooses tokens by a rule with no chance in it |
+| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`), and `pscript init`, which makes a run ready from one |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -79,8 +80,8 @@ Both have the same parts:
    can no longer change.
 8. There are no models in the kernel, the watchdog or a fallback actor.
    A model is an actor, and asks the kernel before each step of its work
-   (for a language model, each pass over the model: a token written, or up
-   to 32 read): if it asks, a pause reaches it between two, and a policy
+   (for a language model, each pass over the model: a token written, or a
+   stretch read, of 8 tokens unless it is told otherwise): if it asks, a pause reaches it between two, and a policy
    can bound how many it takes.
 9. The kernel is deterministic: the same calls at the same times give the same
    journal, in either kernel. Numbers in data are 64-bit integers, so that a
@@ -143,8 +144,11 @@ Both have the same parts:
   session of its own; confined on Linux it cannot make one. Ending a process needs a
   process to be started.
 - When an actor's process ends by itself the exit is recorded and the actor
-  is held stopped; nothing else follows from it. A fallback that is gone is
-  no longer switched to, but an actor already switched to it stays as it is.
+  is held stopped. If it was a fallback actor, and an actor that a stop
+  reaches was still there, everything is stopped: a full stop, made by the
+  kernel. So a fallback's program has to outlast the actors: one that ends
+  in the same moment as the last of them may be seen to end first, and
+  that is a full stop. Nothing else follows from an exit.
   Where the system does not show that a process has ended (anything but
   Linux), an exit is seen only when the actor's pipes close.
 - The report of a stop the watchdog made while the kernel was down stays a
@@ -163,6 +167,9 @@ Both have the same parts:
   until someone removes it. A run has no limit of time.
 - A journal read without its head file, a last record that was changed in
   two places at once can pass for one cut short.
+- The profiles are three, and their actors do what a language actor can
+  do today: send messages, to one actor or to several in turn. None uses
+  the board, tools or requests to stop, and none has a human in it.
 - A run can be begun as the machine starts only where systemd is
   (`pscript unit`, `docs/INSTALL.md`), and the unit has not been run under
   systemd itself.
@@ -183,6 +190,22 @@ pscript check policy.toml planner.toml worker.toml reader.toml
 ```
 
 checks a policy against actor manifests and lists what is wrong with it.
+
+A run made ready from a profile, which is a policy to begin from with the
+actors it is for: `pair` (an author and a checker), `pipeline` (an author,
+an editor and a checker in a line) or `hierarchy` (a lead and two workers
+who cannot reach each other). Named with no profile, it asks which:
+
+```
+cargo build --release --bins --manifest-path kernel/Cargo.toml
+pscript init my-run --profile pair --start --program kernel/target/release/pscript-run
+```
+
+It makes `my-run/` with the policy, each actor's manifest and what each is
+told to be, the run's file and the table packed from it, and begins it.
+As it comes the actors are a model with no weights; `--model file.gguf`
+makes every actor that model (needs `pip install ".[native]"`). The files
+are there to be read and changed.
 
 A whole run, with two stand-in actors as processes, a journal in a file and
 the watchdog (needs Rust, and `python3` for the stand-ins):
