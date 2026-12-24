@@ -97,8 +97,8 @@ Both have the same parts:
   system opens to every such process and the paths it was given, writes
   the paths given to write, has no network, and cannot open another
   process. To give it a path, an entry for it is added to that path's
-  access list, and stays there after the run. It is tried only by the
-  tests in CI.
+  access list; that, and the AppContainer's registration with the system,
+  stay after the run. It is tried only by the tests in CI.
 - Confinement is not complete and does not claim to be. It is not a limit
   on memory, processor time or the number of processes. A confined process
   can still see that a file is there and how big it is without opening it,
