@@ -28,7 +28,7 @@ from .errors import (
 )
 from .journal import Event
 from .kernel import Kernel
-from .model import Message, parse_manifest
+from .model import Message, canonical_digest, parse_manifest
 from .policy import StopLevel, check, parse_policy
 
 
@@ -39,6 +39,8 @@ class _Journal:
         self.events: list[Event] = []
         self.broken = False
         self.fail_kind: str | None = None
+        self.kept: dict[str, object] = {}
+        self.fail_keep = False
 
     def append(self, ts_ns: int, kind: str, fields: Mapping[str, object]) -> Event:
         if self.fail_kind is not None and kind == self.fail_kind:
@@ -48,6 +50,16 @@ class _Journal:
         event = Event(len(self.events), ts_ns, kind, dict(fields))
         self.events.append(event)
         return event
+
+    def keep(self, digest: str, body: object) -> None:
+        if self.fail_keep:
+            self.broken = True
+        if self.broken:
+            raise OSError("journal refused to keep")
+        # What is kept under a digest is what the digest is of.
+        if canonical_digest(body) != digest:
+            raise OSError("not the digest of what was given to keep")
+        self.kept[digest] = body
 
 
 _INT_MAX = 2**63 - 1
@@ -73,11 +85,12 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "operator_stop": ({"operator": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_resume": ({"operator": "s", "target": "s"}, {}),
     "actor_exit": ({"actor": "s", "reason": "s"}, {}),
+    "end_run": ({"how": "s"}, {}),
     "signal": ({"actor": "s", "signal": "s"}, {"detail": "s"}),
     "full_stop": ({"operator": "s"}, {"via": "s"}),
     "reset_full_stop": ({"operator": "s"}, {}),
     "recover_journal": ({"operator": "s"}, {}),
-    "journal": ({}, {"broken": "b", "fail_kind": "s"}),
+    "journal": ({}, {"broken": "b", "fail_kind": "s", "fail_keep": "b"}),
     "watchdog_stop": ({"operator": "s"}, {"via": "s"}),
     "watchdog_reset": ({}, {}),
 }
@@ -155,6 +168,8 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.operator_resume(op["operator"], op["target"])
     if name == "actor_exit":
         return kernel.actor_exit(op["actor"], op["reason"])
+    if name == "end_run":
+        return kernel.end_run(op["how"])
     if name == "step":
         return kernel.step(op["actor"])
     if name == "signal":
@@ -169,6 +184,7 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         # Not a kernel call: sets how the journal behaves from here on.
         journal.broken = bool(op.get("broken", False))
         journal.fail_kind = op.get("fail_kind")
+        journal.fail_keep = bool(op.get("fail_keep", False))
         return None
     if name == "watchdog_stop":
         # The stop arriving from outside the kernel, as it does when the
@@ -232,6 +248,8 @@ def run_script(script: Mapping[str, Any]) -> dict[str, object]:
         outcomes.append(_outcome(kernel, journal, op))
     result["outcomes"] = outcomes
     result["events"] = [event.as_dict() for event in journal.events]
+    # What the journal was given to keep, by its digest: the digests alone.
+    result["kept"] = sorted(journal.kept)
     result["states"] = {actor: state.value for actor, state in kernel.states.items()}
     result["system"] = kernel.system.value
     return result
