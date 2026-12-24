@@ -140,6 +140,11 @@ fn a_sound_chain_reads_clean() {
         boot_ids: BTreeSet::from([[1; 16]]),
         whole_len: bytes_of(&records).len() as u64,
         first: Some(sha256(&records[0].0.encode())),
+        // Three events that name no profile: they are not a kernel's.
+        events: Events {
+            unnamed: 3,
+            ..Events::default()
+        },
         ..Report::default()
     };
     assert_eq!(report, expected);
@@ -689,7 +694,9 @@ fn a_record_whose_head_could_not_be_noted_is_taken_back() {
     };
     let mut chain = new_chain(0);
     chain.write(&mut store, GENESIS, 0, &[]).unwrap();
-    chain.event(&mut store, 5, "x", Fields::new()).unwrap();
+    chain
+        .event(&mut store, 5, "x", Fields::new(), None)
+        .unwrap();
     // The head follows each record: how many, how long, the last and the first.
     let first = sha256(&store.written[..WRITTEN_HEADER_LEN]);
     assert_eq!(
@@ -711,7 +718,9 @@ fn a_record_whose_head_could_not_be_noted_is_taken_back() {
     );
     let (head, len) = (chain.head, store.written.len());
     store.fail = true;
-    let error = chain.event(&mut store, 6, "y", Fields::new()).unwrap_err();
+    let error = chain
+        .event(&mut store, 6, "y", Fields::new(), None)
+        .unwrap_err();
     assert!(
         error.contains("cannot write the head file: no room"),
         "{error}"
@@ -724,7 +733,7 @@ fn a_record_whose_head_could_not_be_noted_is_taken_back() {
     );
     store.fail = false;
     assert!(chain
-        .event(&mut store, 7, "z", Fields::new())
+        .event(&mut store, 7, "z", Fields::new(), None)
         .unwrap_err()
         .contains("failed earlier"));
     assert_eq!(store.marks.len(), 2);
@@ -773,16 +782,18 @@ fn after_a_failed_write_nothing_more_is_written_until_the_file_is_opened_again()
     };
     let mut chain = new_chain(0);
     chain.write(&mut store, GENESIS, 0, &[]).unwrap();
-    chain.event(&mut store, 5, "x", Fields::new()).unwrap();
+    chain
+        .event(&mut store, 5, "x", Fields::new(), None)
+        .unwrap();
     let (head, len) = (chain.head, store.written.len());
     store.fail = true;
     assert!(chain
-        .event(&mut store, 6, "y", Fields::new())
+        .event(&mut store, 6, "y", Fields::new(), None)
         .unwrap_err()
         .contains("disk full"));
     store.fail = false;
     assert!(chain
-        .event(&mut store, 7, "z", Fields::new())
+        .event(&mut store, 7, "z", Fields::new(), None)
         .unwrap_err()
         .contains("failed earlier"));
     assert_eq!(
@@ -801,10 +812,12 @@ fn an_event_is_written_as_canonical_json_with_the_clock_it_was_given() {
     let mut chain = new_chain(0);
     chain.write(&mut store, GENESIS, 0, &[]).unwrap();
     let fields = json!({"b": 1, "a": "ю"}).as_object().unwrap().clone();
-    chain.event(&mut store, 7, "message", fields).unwrap();
-    chain.event(&mut store, 4, "late", Fields::new()).unwrap();
+    chain.event(&mut store, 7, "message", fields, None).unwrap();
     chain
-        .event(&mut store, -1, "before zero", Fields::new())
+        .event(&mut store, 4, "late", Fields::new(), None)
+        .unwrap();
+    chain
+        .event(&mut store, -1, "before zero", Fields::new(), None)
         .unwrap();
     let (report, records) = verify_chain(&store.written);
     assert!(report.chain_ok() && report.bad_bodies.is_empty());
@@ -841,7 +854,7 @@ fn the_last_sequence_number_is_the_last() {
     chain.write(&mut store, EVENT, 0, &[]).unwrap();
     let len = store.written.len();
     assert!(chain
-        .event(&mut store, 1, "x", Fields::new())
+        .event(&mut store, 1, "x", Fields::new(), None)
         .unwrap_err()
         .contains("last sequence number"));
     assert_eq!((store.written.len(), chain.seq), (len, None));
