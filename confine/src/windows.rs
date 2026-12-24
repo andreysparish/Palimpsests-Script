@@ -101,7 +101,11 @@ pub fn container_name(spec: &Spec, starts_in: &Path) -> String {
                 take(bytes);
             }
         }
-        take(starts_in.as_os_str().as_encoded_bytes());
+        let starts_in = starts_in.as_os_str().as_encoded_bytes();
+        take(&(starts_in.len() as u64).to_le_bytes());
+        take(starts_in);
+        // Last, and so needing no length: whose confinement this is.
+        take(spec.apart.as_bytes());
         digest
     };
     format!(
@@ -339,6 +343,7 @@ mod tests {
         let spec = Spec {
             reads: vec!["C:\\run\\actor.exe".into(), "C:\\run\\given".into()],
             writes: vec!["C:\\run\\own".into()],
+            apart: "worker".into(),
         };
         let here = Path::new("C:\\run");
         let name = container_name(&spec, here);
@@ -360,12 +365,22 @@ mod tests {
         other.reads.swap(0, 1);
         others.push(container_name(&other, here));
         others.push(container_name(&Spec::default(), here));
+        // Two actors with the same program and paths are not in one container.
+        let mut other = spec.clone();
+        other.apart = "planner".into();
+        others.push(container_name(&other, here));
+        other.apart = String::new();
+        others.push(container_name(&other, here));
+        // Nor does a name make up for a start directory that differs by as much.
+        other.apart = "\\worker".into();
+        others.push(container_name(&other, Path::new("C:")));
         // Where one path ends and the next begins is part of it.
         for reads in [["C:\\ab", "C:\\c"], ["C:\\a", "bC:\\c"]] {
             let reads = reads.iter().map(Into::into).collect();
             let split = Spec {
                 reads,
                 writes: Vec::new(),
+                apart: String::new(),
             };
             others.push(container_name(&split, here));
         }
