@@ -286,6 +286,15 @@ fn a_run_keeps_the_journals_head_file_and_holds_to_it() {
             && said.trim_end().ends_with("head"),
         "{said}"
     );
+    // Not without its head file while that lies beside it: the two would part.
+    let beside = PathBuf::from(format!("{}.head", journal.display()));
+    fs::copy(&head, &beside).unwrap();
+    let alone = ["--set-aside", journal.to_str().unwrap(), "--no-head"];
+    let (code, said) = pscript_run(&alone);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("would leave the two apart"), "{said}");
+    assert_eq!(fs::read(&journal).unwrap(), longer);
+    fs::remove_file(&beside).unwrap();
     let (code, said) = pscript_run(&named);
     assert_eq!(code, 0, "{said}");
     assert_eq!(fs::read(&journal).unwrap(), whole);
@@ -612,6 +621,29 @@ fn a_run_whose_actor_fails_does_not_end_as_if_all_were_well() {
     assert!(report.chain_ok() && report.whole());
 }
 
+/// The kernel ends a process with the signal that cannot be caught. A process
+/// ended by the same signal from elsewhere was not ended by the kernel.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_actor_killed_by_something_else_is_not_written_down_as_ended_by_the_kernel() {
+    let dir = dir("killed-outside");
+    let mut actors = exchange(&dir);
+    actors[1]["program"] = json!("/bin/sh");
+    actors[1]["args"] = json!(["-c", "kill -9 $$"]);
+    let file = described(&dir, actors);
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 5, "{said}");
+    assert!(
+        said.contains("a process ended with a failure: worker: signal 9"),
+        "{said}"
+    );
+    assert!(said.contains("\"reason\":\"closed: signal 9\""), "{said}");
+    assert!(
+        !said.contains("worker\",\"reason\":\"closed: ended by the kernel"),
+        "{said}"
+    );
+}
+
 #[test]
 fn programs_and_paths_are_taken_from_where_the_description_is() {
     let dir = dir("placed");
@@ -766,6 +798,8 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
         // Another process, by other means than a signal.
         {"stub": "try", "run": ["prlimit", "--pid", std::process::id().to_string(), "--core=0:0"]},
         {"stub": "try", "run": ["renice", "-n", "0", "-p", std::process::id().to_string()]},
+        // A session of its own, where what stops its group would not reach.
+        {"stub": "try", "run": ["setsid", "true"]},
     ]);
     fs::write(own.join("steps.json"), tries.to_string()).unwrap();
     let run = json!({
@@ -791,7 +825,7 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
     let answers: Vec<String> =
         serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
     let mut expected = vec!["done"; 5];
-    expected.extend(["refused"; 22]);
+    expected.extend(["refused"; 23]);
     if !able.signals {
         expected[18] = "done"; // an older kernel does not stop signals
     }
@@ -821,6 +855,7 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
         {"stub": "try", "run": ["chmod", "600", path(&dir.join("secret.txt"))]},
         {"stub": "try", "run": ["prlimit", "--pid", std::process::id().to_string(), "--core=0:0"]},
         {"stub": "try", "run": ["renice", "-n", "0", "-p", std::process::id().to_string()]},
+        {"stub": "try", "run": ["setsid", "true"]},
     ]);
     fs::write(own.join("steps.json"), tries.to_string()).unwrap();
     let named = std::os::unix::net::UnixListener::bind(own.join("socket")).unwrap();
@@ -834,7 +869,7 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
     assert!(said.contains("confinement: none"), "{said}");
     let answers: Vec<String> =
         serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
-    assert_eq!(answers, ["done"; 11]);
+    assert_eq!(answers, ["done"; 12]);
     drop(named);
 
     // A process that cannot be confined as asked does not begin its program.
