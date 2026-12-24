@@ -168,6 +168,15 @@ jobs:
           if grep -q '^denied ' shown.txt; then exit 1; fi
           ../../kernel/target/release/pscript-run --verify journal.pala
           /tmp/clean/bin/pscript-language-actor --describe planner.json
+      # A run made ready from a profile that came with the package, and begun.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript init /tmp/from-profile --profile hierarchy --start \
+            --program kernel/target/release/pscript-run | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 4
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          kernel/target/release/pscript-run --verify /tmp/from-profile/journal.pala
       - working-directory: examples/hello
         run: |
           set -o pipefail
