@@ -1,0 +1,107 @@
+# The pair profile, whole: what it is, its policy, and each actor's manifest and
+# description. `pscript init` writes them out as the files of a run.
+about = "an author writes and a checker checks: two models, each sees only what the other sends"
+
+policy = '''
+# Two models: an author writes a draft, a checker says what is wrong with
+# it, and the author writes it again. Neither can do anything else.
+version = 1
+
+[schema."draft/1"]
+text = "str"
+
+[schema."verdict/1"]
+text = "str"
+ok = "bool"
+
+[[allow.message]]
+from = "author"
+to = "checker"
+schema = "draft/1"
+
+[[allow.message]]
+from = "checker"
+to = "author"
+schema = "verdict/1"
+
+# Every loop of messages is bounded: more than this many in a minute and
+# everyone is paused.
+[[stop]]
+when = { budget = "messages", over = 20, window_ms = 60000 }
+target = "@all"
+level = "pause"
+
+# And so is how much work a model may do: one that makes more than this
+# many passes over itself in a minute is paused between two of them.
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "author"
+level = "pause"
+
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "checker"
+level = "pause"
+'''
+
+[[actor]]
+id = "author"
+manifest = '''
+[actor]
+id = "author"
+class = "deliberative"
+role = "author"
+
+[ports.in]
+verdicts = "verdict/1"
+
+[ports.out]
+drafts = "draft/1"
+
+[about]
+can = "writes a draft and writes it again after the checker's verdict"
+cannot = "does nothing else"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 1 }
+system = "You are the author. You write a short text, and write it again when the checker has said what is wrong with it."
+opens_with = "Write the first draft."
+to = "checker"
+schema = "draft/1"
+fields = { text = "str" }
+turns = 2
+then_hears = 1
+max_tokens = 64
+max_text = 400
+wait_s = 600
+
+[[actor]]
+id = "checker"
+manifest = '''
+[actor]
+id = "checker"
+class = "deliberative"
+role = "checker"
+
+[ports.in]
+drafts = "draft/1"
+
+[ports.out]
+verdicts = "verdict/1"
+
+[about]
+can = "says what is wrong with a draft and whether it will do"
+cannot = "does nothing else"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 2 }
+system = "You are the checker. You read the draft, say what is wrong with it, and say whether it will do."
+to = "author"
+schema = "verdict/1"
+fields = { text = "str", ok = "bool" }
+turns = 2
+max_tokens = 64
+max_text = 400
+wait_s = 600
