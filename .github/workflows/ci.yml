@@ -79,6 +79,10 @@ jobs:
       - run: cargo clippy --locked -- -D warnings
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The crate that confines an actor's process: the same, on its own.
+      - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+        working-directory: confine
+        shell: bash
 
   rust-macos:
     # The same on macOS. A machine for it is often not to be had, and the job
@@ -156,6 +160,8 @@ jobs:
           ../../kernel/target/release/pscript-run run.json | tee shown.txt
           ../../kernel/target/release/pscript-run --verify journal.pala | tee verified.txt
           grep -q 'journal.pala.head: the journal is what it says' verified.txt
+          # The actors ran confined by the operating system.
+          grep -q '^confinement: files and sockets' shown.txt
           # A journal that has lost part of its last record: read alone that is a
           # torn tail to cut off; with its head file it is a record that was
           # written whole, so nothing is cut and the journal is not passed.
