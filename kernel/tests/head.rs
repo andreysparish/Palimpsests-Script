@@ -13,7 +13,7 @@ use pscript_kernel::pala::{
 
 /// Where the two places of a head file begin, and how long one is.
 const PLACES: [usize; 2] = [0, 4096];
-const PLACE: usize = 128;
+const PLACE: usize = 160;
 
 /// A fresh directory with the paths of a journal and its head file in it.
 fn place(test: &str) -> (PathBuf, PathBuf) {
@@ -59,7 +59,7 @@ fn refused(path: &Path, head: &Path, boot: u8) -> String {
 }
 
 fn mark_of(head: &Path) -> Mark {
-    head::read(head).unwrap().mark
+    head::read(head, None).unwrap().mark
 }
 
 /// Put the head file back to an earlier state: as if what was written since never reached the disk.
@@ -171,7 +171,7 @@ fn a_journal_that_differs_only_at_its_end_or_only_at_its_beginning_is_seen() {
     let mut mark = mark_of(&head);
     mark.first[0] ^= 1;
     fs::remove_file(&head).unwrap();
-    drop(HeadFile::create(&head, &mark).unwrap());
+    drop(HeadFile::create(&head, &mark, None).unwrap());
     let error = refused(&path, &head, 2);
     assert!(error.contains("its first record is not the one"), "{error}");
 }
@@ -240,7 +240,7 @@ fn a_spoilt_place_is_taken_only_with_the_record_it_was_for() {
     assert_eq!(agreed, Ok(Agreement::OneAhead));
     drop(PalaJournal::open_with_head(&path, &head, [2; 16]).unwrap());
     assert!(
-        !head::read(&head).unwrap().other_spoilt,
+        !head::read(&head, None).unwrap().other_spoilt,
         "the opening made it whole"
     );
 
@@ -314,13 +314,13 @@ fn reopening_holds_to_the_head_file() {
 fn a_crash_while_a_journal_is_made_can_be_followed_by_making_it() {
     // The head file was made, the journal was not begun.
     let (path, head) = place("making");
-    drop(HeadFile::create(&head, &Mark::default()).unwrap());
+    drop(HeadFile::create(&head, &Mark::default(), None).unwrap());
     drop(PalaJournal::create_with_head(&path, &head, [1; 16]).unwrap());
     assert_eq!(mark_of(&head).count, 1);
     // The first record was written, the head file not yet told.
     let (path, head) = place("making-2");
     drop(PalaJournal::create(&path, [1; 16]).unwrap());
-    drop(HeadFile::create(&head, &Mark::default()).unwrap());
+    drop(HeadFile::create(&head, &Mark::default(), None).unwrap());
     let journal = PalaJournal::open_with_head(&path, &head, [2; 16]).unwrap();
     assert_eq!(journal.len(), 2);
     drop(journal);
@@ -335,7 +335,7 @@ fn a_crash_while_a_journal_is_made_can_be_followed_by_making_it() {
     // A head file for no records does not stand for a journal that has more than its first.
     let (path, head) = written("making-4", 1);
     fs::remove_file(&head).unwrap();
-    drop(HeadFile::create(&head, &Mark::default()).unwrap());
+    drop(HeadFile::create(&head, &Mark::default(), None).unwrap());
     let error = refused(&path, &head, 2);
     assert!(
         error.contains("holds 2 records its head file does not know of"),
@@ -452,7 +452,7 @@ fn making_a_head_file_does_not_write_through_what_lies_in_its_way() {
     assert!(fs::symlink_metadata(&head).unwrap().is_file());
     assert!(fs::symlink_metadata(&being_made).is_err());
     // Nor is a head file made over one that is there, however it came to be.
-    assert!(HeadFile::create(&head, &mark)
+    assert!(HeadFile::create(&head, &mark, None)
         .unwrap_err()
         .contains("there already"));
 }
