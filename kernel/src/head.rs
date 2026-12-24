@@ -180,6 +180,18 @@ fn plain(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Give a finished file its name, only if nothing has that name: of two
+/// makers at once, one is refused. A second name for the file is that; where
+/// a file can have only one name, the file is moved, which is not.
+fn publish(made: &Path, path: &Path) -> io::Result<()> {
+    match std::fs::hard_link(made, path) {
+        Ok(()) => std::fs::remove_file(made),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+        Err(_) if !is_there(path) => std::fs::rename(made, path),
+        Err(error) => Err(error),
+    }
+}
+
 /// A head file held open for writing.
 #[derive(Debug)]
 pub struct HeadFile {
@@ -207,13 +219,16 @@ impl HeadFile {
         let mut bytes = vec![0; LEN];
         let at = place_of(mark.count);
         bytes[at..at + PLACE].copy_from_slice(&mark.encode());
+        // What an earlier try left, or what was put there to be written
+        // through: removed, never opened. The file is then made, and only if
+        // nothing is there by that name, a link included.
+        let _ = std::fs::remove_file(&being_made);
         let written = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .open(&being_made)
             .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.sync_all()))
-            .and_then(|()| std::fs::rename(&being_made, &path))
+            .and_then(|()| publish(&being_made, &path))
             .and_then(|()| sync_folder_of(&path));
         if let Err(error) = written {
             let _ = std::fs::remove_file(&being_made);
