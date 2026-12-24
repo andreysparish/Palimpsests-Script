@@ -1,0 +1,151 @@
+# The pipeline profile, whole: what it is, its policy, and each actor's manifest and
+# description. `pscript init` writes them out as the files of a run.
+about = "an author, an editor and a checker in a line: each hands its work to the next, and the last answers the first"
+
+policy = '''
+# Three models in a line: an author writes, an editor rewrites, a checker
+# gives a verdict, and the verdict goes back to the author. Nobody can skip
+# a place in the line, and nobody can speak to the one behind.
+version = 1
+
+[schema."draft/1"]
+text = "str"
+
+[schema."edit/1"]
+text = "str"
+
+[schema."verdict/1"]
+text = "str"
+ok = "bool"
+
+[[allow.message]]
+from = "author"
+to = "editor"
+schema = "draft/1"
+
+[[allow.message]]
+from = "editor"
+to = "checker"
+schema = "edit/1"
+
+[[allow.message]]
+from = "checker"
+to = "author"
+schema = "verdict/1"
+
+# Every loop of messages is bounded: more than this many in a minute and
+# everyone is paused.
+[[stop]]
+when = { budget = "messages", over = 30, window_ms = 60000 }
+target = "@all"
+level = "pause"
+
+# And so is how much work a model may do: one that makes more than this
+# many passes over itself in a minute is paused between two of them.
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "author"
+level = "pause"
+
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "editor"
+level = "pause"
+
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "checker"
+level = "pause"
+'''
+
+[[actor]]
+id = "author"
+manifest = '''
+[actor]
+id = "author"
+class = "deliberative"
+role = "author"
+
+[ports.in]
+verdicts = "verdict/1"
+
+[ports.out]
+drafts = "draft/1"
+
+[about]
+can = "writes a draft and writes it again after the checker's verdict"
+cannot = "does nothing else"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 1 }
+system = "You are the author. You write a short text, and write it again when the checker has given a verdict."
+opens_with = "Write the first draft."
+to = "editor"
+schema = "draft/1"
+fields = { text = "str" }
+turns = 2
+then_hears = 1
+max_tokens = 64
+max_text = 400
+wait_s = 600
+
+[[actor]]
+id = "editor"
+manifest = '''
+[actor]
+id = "editor"
+class = "deliberative"
+role = "editor"
+
+[ports.in]
+drafts = "draft/1"
+
+[ports.out]
+edits = "edit/1"
+
+[about]
+can = "rewrites the author's draft"
+cannot = "does nothing else"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 2 }
+system = "You are the editor. You rewrite the draft so that it is shorter and clearer."
+to = "checker"
+schema = "edit/1"
+fields = { text = "str" }
+turns = 2
+max_tokens = 64
+max_text = 400
+wait_s = 600
+
+[[actor]]
+id = "checker"
+manifest = '''
+[actor]
+id = "checker"
+class = "deliberative"
+role = "checker"
+
+[ports.in]
+edits = "edit/1"
+
+[ports.out]
+verdicts = "verdict/1"
+
+[about]
+can = "says what is wrong with the edited text and whether it will do"
+cannot = "does nothing else"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 3 }
+system = "You are the checker. You read the edited text, say what is wrong with it, and say whether it will do."
+to = "author"
+schema = "verdict/1"
+fields = { text = "str", ok = "bool" }
+turns = 2
+max_tokens = 64
+max_text = 400
+wait_s = 600
