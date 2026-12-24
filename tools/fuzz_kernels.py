@@ -61,6 +61,7 @@ POLICIES = [
             {"when": {"budget": "messages", "over": 6, "window_ms": 2000}, "target": "reflex", "level": "switch"},
             {"when": {"budget": "stop_requests", "over": 1, "window_ms": 3000}, "target": "planner", "level": "pause"},
             {"when": {"budget": "signals", "over": 1, "window_ms": 3000}, "target": "reflex", "level": "stop"},
+            {"when": {"budget": "steps", "over": 4, "window_ms": 4}, "target": "worker", "level": "pause"},
             {"when": {"signal": "note"}, "target": "@all", "level": "pause"},
         ],
         allow__stop_request=[
@@ -122,6 +123,8 @@ def one_op(rng: random.Random) -> dict:
     if roll < 0.81:
         return {"op": "operator_resume", "operator": "op", "target": pick(NAMES)}
     if roll < 0.83:
+        if rng.random() < 0.6:
+            return {"op": "step", "actor": pick(["worker", "worker", actor])}
         return {"op": "actor_exit", "actor": pick(NAMES), "reason": pick(["closed", "unreadable"])}
     if roll < 0.88:
         return {
@@ -155,15 +158,38 @@ REPAIR = [
 ]
 
 
+COUNTERS = ["steps", "steps", "steps", "denials", "messages", "board_reads", "tool_calls", "signals", "stop_requests"]
+
+
+def budgeted(rng: random.Random) -> dict:
+    """The base policy with a few budgets of its own: several on one counter, for one actor or for all."""
+    stops = list(POLICY["stop"])
+    for _ in range(rng.randrange(1, 6)):
+        target = rng.choice(["worker", "worker", "planner", "reader", "reflex", "holder", "@all", "@all"])
+        level = rng.choice(LEVELS)
+        if level == "switch" and target != "reflex":
+            level = "pause"
+        window = rng.choice([1, 2, 5, 1000, 5000, 31_622_400_000])
+        when = {"budget": rng.choice(COUNTERS), "over": rng.choice([1, 1, 2, 3, 5, 8]), "window_ms": window}
+        stops.append({"when": when, "target": target, "level": level})
+    rng.shuffle(stops)
+    return changed(stop=stops)
+
+
 def one_script(rng: random.Random, number: int) -> dict:
     ops, now = [{"op": "start", "t": 0}], 0
+    # One script in three is mostly steps, under budgets made for it.
+    stepping = rng.random() < 0.34
     for _ in range(rng.randrange(5, 80)):
         now += rng.choice([0, 1, 1_000, 1_000_000, 1_000_000, 700_000_000, 4_000_000_000])
         if rng.random() < 0.04:
             ops.extend({**op, "t": now} for op in REPAIR[rng.randrange(3) :])
+        elif stepping and rng.random() < 0.5:
+            ops.append({"op": "step", "actor": rng.choice(["worker", rng.choice(IDS), rng.choice(NAMES)]), "t": now})
         else:
             ops.append({**one_op(rng), "t": now})
-    return {"name": f"random {number}", "policy": rng.choice(POLICIES), "actors": ACTORS, "ops": ops}
+    policy = budgeted(rng) if stepping else rng.choice(POLICIES)
+    return {"name": f"random {number}", "policy": policy, "actors": ACTORS, "ops": ops}
 
 
 def main() -> int:
