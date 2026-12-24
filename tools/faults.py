@@ -26,7 +26,10 @@ from pathlib import Path
 
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
 
-# (file in kernel/src, the right text, the wrong text)
+ROOT = KERNEL.parent
+CONFINE = ROOT / "confine"
+
+# (file in kernel/src, or in confine/src if it begins "confine:"; the right text; the wrong text)
 FAULTS = [
     ("kernel", "filter(|&&ts| ts >= horizon)", "filter(|&&ts| ts > horizon)"),
     ("kernel", "is_some_and(|&ts| ts < longest)", "is_some_and(|&ts| ts <= longest)"),
@@ -571,6 +574,95 @@ FAULTS = [
         "    let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);",
         "    let head = head_beside(path);",
     ),
+    # Confinement by the operating system. Those that only the tests from inside an actor notice
+    # are noticed on an x86-64 machine with a kernel that has Landlock; none needs more of it.
+    ("confine:linux/sys", "    socket: 41,", "    socket: 42,"),
+    ("confine:linux/sys", "    socketpair: 53,", "    socketpair: 54,"),
+    ("confine:linux/sys", "step(JUMP_IF_EQUAL, 2, 0, SOCK_STREAM)", "step(JUMP_IF_EQUAL, 1, 0, SOCK_STREAM)"),
+    ("confine:linux/sys", "step(JUMP_IF_EQUAL, 1, 0, SOCK_SEQPACKET)", "step(JUMP_IF_EQUAL, 0, 0, SOCK_SEQPACKET)"),
+    ("confine:linux/sys", "step(AND, 0, 0, KIND)", "step(AND, 0, 0, u32::MAX)"),
+    (
+        "confine:linux/sys",
+        "step(JUMP_IF_EQUAL, 0, 6, machine.socketpair)",
+        "step(JUMP_IF_EQUAL, 6, 6, machine.socketpair)",
+    ),
+    ("confine:linux/sys", "step(JUMP_IF_EQUAL, 1, 0, machine.audit)", "step(JUMP_IF_EQUAL, 1, 1, machine.audit)"),
+    ("confine:linux/sys", "step(JUMP_IF_AT_LEAST, 0, 1, from)", "step(JUMP_IF_AT_LEAST, 1, 1, from)"),
+    ("confine:linux/sys", '    ("unshare", 272),', '    ("unshare", 273),'),
+    ("confine:linux/sys", '    ("fchmodat", 268),', '    ("fchmodat", 269),'),
+    ("confine:linux/sys", '        ("prlimit64", 302, 0),', '        ("prlimit64", 303, 0),'),
+    ("confine:linux/sys", '        ("setpriority", 141, 1),', '        ("setpriority", 141, 0),'),
+    ("confine:linux/sys", "pub const REFUSE: u32 = 0x0005_0000 | 1;", "pub const REFUSE: u32 = 0x7fff_0000;"),
+    ("confine:linux/sys", "step(RETURN, 0, 0, NOT_THERE)", "step(RETURN, 0, 0, ALLOW)"),
+    ("confine:linux/sys", "step(JUMP_IF_EQUAL, 1, 0, 0)", "step(JUMP_IF_EQUAL, 1, 1, 0)"),
+    ("confine:linux/sys", "pub const NEW_WORLDS: u32 = 0x7e02_0000;", "pub const NEW_WORLDS: u32 = 0x7e00_0000;"),
+    ("confine:linux/sys", "step(JUMP_IF_EQUAL, 0, 3, 0)", "step(JUMP_IF_EQUAL, 0, 0, 0)"),
+    ("confine:linux/sys", "step(LOAD, 0, 0, argument(which) + 4)", "step(LOAD, 0, 0, argument(which))"),
+    ("confine:linux/sys", "    16 + 8 * which", "    16 + 4 * which"),
+    (
+        "confine:linux",
+        "const READING: u64 = EXECUTE | READ_FILE | READ_DIR;",
+        "const READING: u64 = EXECUTE | READ_FILE | READ_DIR | WRITE_FILE;",
+    ),
+    (
+        "confine:linux",
+        "allow(ruleset.as_raw_fd(), path, WRITING, version, true)?;",
+        "allow(ruleset.as_raw_fd(), path, READING, version, true)?;",
+    ),
+    (
+        "confine:linux",
+        "allow(ruleset.as_raw_fd(), path, READING, version, true)?;",
+        "allow(ruleset.as_raw_fd(), path, READING, version, false)?;",
+    ),
+    ("confine:linux", "    if !is_dir {\n        rights &= OF_A_FILE;\n    }", ""),
+    (
+        "confine:linux",
+        "        files: landlock >= OLDEST && sys::machine_here().is_some(),",
+        "        files: landlock >= 99 && sys::machine_here().is_some(),",
+    ),
+    (
+        "confine:linux",
+        '    sys::seccomp().map_err(|error| format!("the socket filter cannot be put on: {error}"))',
+        "    Ok(())",
+    ),
+    ("confine:linux", "        if opened != path {", "        if false {"),
+    (
+        "broker",
+        '                    command.arg("--read").arg(path);',
+        '                    command.arg("--write").arg(path);',
+    ),
+    (
+        "broker",
+        "        if launcher.is_none() && spawn.confine.is_some() {",
+        "        if launcher.is_none() && spawn.confine.is_none() {",
+    ),
+    ("run", '        None => cfg!(target_os = "linux"),', "        None => false,"),
+    ("run", '        Some(Some("none")) => false,', '        Some(Some("none")) => true,'),
+    (
+        "run",
+        "            confine: confined.then_some(spec),",
+        "            confine: confined.then_some(pscript_confine::Spec::default()),",
+    ),
+    ("run", "            if own.starts_with(&path)\n", "            if own == path\n"),
+    ("run", "                || (own == really(&watch.dir) && path.starts_with(&own))\n", ""),
+    ("run", "                || same_file(&own, &path)\n", ""),
+    (
+        "run",
+        "            .find(|program| to_write && program.starts_with(&path))",
+        "            .find(|program| to_write && *program == path)",
+    ),
+    (
+        "run",
+        "                    path.canonicalize()\n",
+        "                    (if path.exists() { Ok(path.clone()) } else { Err(()) })\n",
+    ),
+    ("bin/pscript-launch", "                spec.reads.push(real);", ""),
+    ("bin/pscript-launch", "            return ExitCode::from(124);\n", ""),
+    (
+        "bin/pscript-launch",
+        '            Some("--write") => &mut spec.writes,',
+        '            Some("--write") => &mut spec.reads,',
+    ),
 ]
 
 
@@ -582,6 +674,7 @@ NEAREST = {
     "broker": ["--test", "broker"],
     "watch": ["--test", "watch"],
     "run": ["--test", "run"],
+    "bin/pscript-launch": ["--test", "run"],
 }
 # Everything else is the kernel's own rules.
 RULES = ["--lib", "--test", "api", "--test", "vectors"]
@@ -590,7 +683,12 @@ RULES = ["--lib", "--test", "api", "--test", "vectors"]
 def noticed(name: str) -> tuple[bool, str]:
     """Whether the tests fail as the crate stands now, and what they said."""
     output = ""
-    for tests in (NEAREST.get(name, RULES), []):
+    if name.startswith("confine:"):
+        # The crate's own tests, then what the kernel's tests see of it from inside an actor.
+        done = subprocess.run(["cargo", "test"], cwd=CONFINE, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            return True, done.stdout + done.stderr
+    for tests in (["--test", "run"] if name.startswith("confine:") else NEAREST.get(name, RULES), []):
         done = subprocess.run(["cargo", "test", *tests], cwd=KERNEL, capture_output=True, text=True, check=False)
         output = done.stdout + done.stderr
         if done.returncode != 0:
@@ -623,7 +721,7 @@ def main() -> int:
         if (only and number not in only) or (files and name not in files) or number % part[1] != part[0] - 1:
             continue
         tried += 1
-        path = KERNEL / "src" / f"{name}.rs"
+        path = CONFINE / "src" / f"{name[8:]}.rs" if name.startswith("confine:") else KERNEL / "src" / f"{name}.rs"
         keep = path.read_text(encoding="utf-8")
         if keep.count(right) != 1:
             print(f"{number:2} stale: found {keep.count(right)} times in {name}.rs: {right[:60]!r}")
