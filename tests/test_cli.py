@@ -112,8 +112,14 @@ def test_a_run_with_findings_is_not_packed(run_dir: Path, capsys: pytest.Capture
             lambda run: run.replace("[watchdog]", "[kept]").replace("journal = ", 'watchdog = "w"\njournal = '),
             "not known",
         ),
-        (lambda run: run.replace('journal = "journal.pala"', "journal = 7"), "'journal' and 'journal_head' are paths"),
-        (lambda run: run.replace('journal = "journal.pala"', 'journal = ""'), "'journal' and 'journal_head' are paths"),
+        (
+            lambda run: run.replace('journal = "journal.pala"', "journal = 7"),
+            "'journal', 'journal_head' and 'journal_key' are paths",
+        ),
+        (
+            lambda run: run.replace('journal = "journal.pala"', 'journal = ""'),
+            "'journal', 'journal_head' and 'journal_key' are paths",
+        ),
         (
             lambda run: run.replace('journal = "journal.pala"', 'journal = "journal.pala"\njournal_head = 7'),
             "are paths",
