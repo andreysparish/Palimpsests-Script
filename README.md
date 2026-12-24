@@ -38,7 +38,7 @@ Both have the same parts:
 |---|---|
 | `kernel` | The single point of passage. Checks, records, then delivers |
 | `policy` | Topology and stops as data: who may message whom, write where, call what, ask to stop whom |
-| `policy.check` | Checks a policy before a run; a policy with findings does not start |
+| `policy.check` | Checks a policy before a run; a policy with findings does not start. Among them: a loop of messages, or one through the board, with no budget on any pass in it |
 | `watchdog` | The full manual stop: always available, latching, independent of the journal |
 | `journal` | The seam every decision is written through before it takes effect |
 | `wire`, `broker` (Rust only) | Actors as processes of their own: requests as frames on a pipe, answered as the actor the pipe belongs to |
