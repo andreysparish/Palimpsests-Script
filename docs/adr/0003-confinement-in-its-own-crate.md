@@ -17,15 +17,16 @@ through `unsafe`. 0002 forbids `unsafe` in the kernel's crate.
 
 - Confinement is a crate of its own, `confine/` (`pscript-confine`). The
   kernel's crate depends on it and still forbids `unsafe`.
-- In `confine/`, `unsafe` is denied everywhere but one file,
-  `src/linux/sys.rs`, which holds the system calls and nothing else. Each
-  passes the kernel numbers, or a structure that lives for the length of the
-  call; none keeps a pointer or is given memory to write to.
+- In `confine/`, `unsafe` is denied everywhere but in the file that holds
+  the system calls and nothing else: `src/linux/sys.rs`, and its like for
+  Windows. Each passes the system numbers, or a structure that lives for
+  the length of the call, or a place for one value to be written to; none
+  keeps a pointer.
 - The crate has no dependencies. The calls are few, their numbers and
   structures are fixed by the kernel's interface, and a filter written out in
   full can be read and tested as data.
-- A process confines itself: the launcher, after it was told to start and
-  before the actor's program takes its place. What is put on cannot be taken
+- On Linux a process confines itself: the launcher, after it was told to
+  start and before the actor's program takes its place. What is put on cannot be taken
   off, and holds for everything the program starts.
 - On Linux:
   - Landlock for files: the system's program directories to read and run,
@@ -41,6 +42,18 @@ through `unsafe`. 0002 forbids `unsafe` in the kernel's crate.
     no change to what the file system looks like. A call made for another
     machine ends the process;
   - no new privileges.
+- On macOS the actor's program is started through `/usr/bin/sandbox-exec`
+  with a profile that refuses everything and allows by name: the same
+  files, starting processes, signals among the confined. No system call is
+  made from the crate there, so no `unsafe`. The profile is plain text,
+  made and tested on any system.
+- On Windows the launcher makes the actor's process in an AppContainer and
+  waits for it. An AppContainer is allowed what is opened to its name, so
+  the paths given are opened to it by an entry in their access lists. The
+  name is worked out from the paths: the same run uses the same name, and
+  a name is allowed nothing that was not given with exactly these paths.
+  The calls into the system are in one file, `src/windows/sys.rs`, the
+  second with `unsafe`.
 - Version 3 of Landlock (Linux 6.2) is required: before it a file could be
   cut short by its name. A system without it is one where nothing is
   applied and a run that wants confinement does not begin.
@@ -48,7 +61,7 @@ through `unsafe`. 0002 forbids `unsafe` in the kernel's crate.
   it, and the process checks that what it opened is what was named: a path
   that came to lead elsewhere between the reading of the run and the start
   of the process gives nothing, and the program does not begin.
-- A run on Linux confines unless its description says `"confine": "none"`.
+- A run on Linux, macOS or Windows confines unless its description says `"confine": "none"`.
   Elsewhere a run goes unconfined unless it says `"confine": "required"`,
   and then does not begin. What is in effect is said when the run begins.
 - A path given to an actor may not take in the journal or its head file
@@ -73,7 +86,12 @@ through `unsafe`. 0002 forbids `unsafe` in the kernel's crate.
 - What a process may learn of a file without opening it is not confined.
 - On a kernel older than 6.12 signals to other processes of the same user
   are not stopped; the run says so when it begins.
-- Windows and macOS have no confinement yet.
+- On Windows the entries added to access lists stay after the run, and a
+  batch file is not started confined.
+- The parts for macOS and Windows are run only by the tests in CI, and the
+  machine for macOS there is not always to be had.
+- On macOS it rests on a program its maker marks as deprecated. If it is
+  taken away, a run that wants confinement there does not begin.
 - How a run was confined is said to the operator and is not on the journal.
 
 ## Consequences
