@@ -1,0 +1,17 @@
+[package]
+name = "pscript-confine"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.89"
+description = "Confinement of an actor's process by the operating system, applied by the process to itself before the actor's program begins"
+publish = false
+
+# No dependencies: the system calls are made through the C library every
+# program is linked with already.
+
+[lints.rust]
+# Denied everywhere but in the one module that makes the system calls.
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
