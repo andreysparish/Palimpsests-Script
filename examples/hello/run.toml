@@ -2,6 +2,14 @@
 # and the watchdog's directory are. Paths are taken from where this file is,
 # and that is the directory every actor's program is started in. A program
 # named without a directory is looked for on the PATH of whoever starts the run.
+#
+# On Linux every actor's process is confined by the operating system: it can
+# read the system's programs, its own program and what `reads` names, write
+# what `writes` names, and has no network. Here each actor is given the one
+# file it is made of. A Python kept outside the system's directories (a
+# virtual environment, say) has to be named in `reads` too. That takes
+# Linux 6.2 or later; on an older one a run begins only with
+# `confine = "none"` at the top, and then nothing is confined.
 policy = "policy.toml"
 journal = "journal.pala"
 
@@ -13,8 +21,10 @@ silence_ms = 2000
 manifest = "planner.toml"
 program = "python3"
 args = ["actor.py", "planner"]
+reads = ["actor.py"]
 
 [[actor]]
 manifest = "worker.toml"
 program = "python3"
 args = ["actor.py", "worker"]
+reads = ["actor.py"]
