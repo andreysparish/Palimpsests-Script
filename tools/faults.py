@@ -443,15 +443,15 @@ FAULTS = [
     ),
     (
         "kernel",
-        "                    self.run.exits.push((i, reason.to_string()));\n                    return Err(later);",
-        "                    return Err(later);",
+        "                    self.run.exits.push((i, reason.to_string()));\n                    // With the journal out",
+        "                    // With the journal out",
     ),
     (
         "kernel",
         "        self.late_exits.append(&mut self.run.exits);\n",
         "",
     ),
-    ("broker", "        let _ = self.kernel.actor_exit(&channel.actor, &why);", ""),
+    ("broker", "        let _ = self.kernel.actor_exit(&actor, &why);", ""),
     (
         "broker",
         "Ok((index, life, _)) if self.channels[index].life != life => {}",
@@ -804,6 +804,36 @@ FAULTS = [
         '        "step" => kernel.step(actor).map(done),',
         '        "step" => kernel.recv(actor).map(|_| Value::Null),',
     ),
+    # A fallback actor's process ending while actors are still there.
+    ("kernel", "if self.actors[i].cls != ActorClass::Fallback {", "if self.actors[i].cls == ActorClass::Fallback {"),
+    (
+        "kernel",
+        "                !manifest.cls.protected()\n                    && !matches!(state,",
+        "                !matches!(state,",
+    ),
+    (
+        "kernel",
+        "&& !matches!(state, None | Some(ActorState::Stopped | ActorState::Killed))",
+        "&& !matches!(state, None | Some(ActorState::Stopped))",
+    ),
+    (
+        "kernel",
+        "&& !matches!(state, None | Some(ActorState::Stopped | ActorState::Killed))",
+        "&& !matches!(state, None | Some(ActorState::Killed))",
+    ),
+    (
+        "kernel",
+        "                    if matches!(later, Error::JournalUnavailable(_)) {\n                        self.fallback_ended(i);\n                    }\n",
+        "",
+    ),
+    ("kernel", "        self.fallback_ended(i);\n        recorded\n", "        recorded\n"),
+    (
+        "broker",
+        "        if !latched && self.kernel.latched() {",
+        "        if false && !latched && self.kernel.latched() {",
+    ),
+    # A fallback's exit told after the exits of actors whose processes had ended before it.
+    ("broker", "        if self.kernel.is_protected(&self.channels[index].actor) {", "        if false {"),
 ]
 
 
@@ -812,7 +842,7 @@ NEAREST = {
     "pala": ["--lib", "--test", "pala", "--test", "head"],
     "head": ["--lib", "--test", "head"],
     "wire": ["--lib", "--test", "wire"],
-    "broker": ["--test", "broker"],
+    "broker": ["--test", "broker", "--test", "fallback"],
     "watch": ["--test", "watch"],
     "run": ["--test", "run"],
     "bin/pscript-launch": ["--test", "run"],
