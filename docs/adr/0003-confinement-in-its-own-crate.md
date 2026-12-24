@@ -48,7 +48,9 @@ through `unsafe`. 0002 forbids `unsafe` in the kernel's crate.
   made from the crate there, so no `unsafe`. The profile is plain text,
   made and tested on any system.
 - On Windows the launcher makes the actor's process in an AppContainer and
-  waits for it. An AppContainer is allowed what is opened to its name, so
+  waits for it. The AppContainer is registered with the system first: it
+  starts no process in one it does not know. It is allowed what is opened
+  to its name, so
   the paths given are opened to it by an entry in their access lists. The
   name is worked out from the paths: the same run uses the same name, and
   a name is allowed nothing that was not given with exactly these paths.
@@ -86,8 +88,11 @@ through `unsafe`. 0002 forbids `unsafe` in the kernel's crate.
 - What a process may learn of a file without opening it is not confined.
 - On a kernel older than 6.12 signals to other processes of the same user
   are not stopped; the run says so when it begins.
-- On Windows the entries added to access lists stay after the run, and a
-  batch file is not started confined.
+- On Windows the entries added to access lists and the AppContainer's
+  registration stay after the run, and a batch file is not started
+  confined. The system makes no such process unless `LOCALAPPDATA` is in
+  the environment of the one that starts it, so the kernel passes that one
+  variable on.
 - The parts for macOS and Windows are run only by the tests in CI, and the
   machine for macOS there is not always to be had.
 - On macOS it rests on a program its maker marks as deprecated. If it is
