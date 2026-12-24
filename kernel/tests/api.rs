@@ -249,3 +249,53 @@ fn a_journal_is_repaired_where_it_is_while_the_kernel_is_not_serving() {
     assert_eq!(kernel.system(), SystemState::Running);
     assert!(kernel.journal().events.len() > held);
 }
+
+/// What is counted against a budget is kept only for an actor a rule can
+/// stop, and only as long as that actor's own rules look back.
+#[test]
+fn only_what_a_rule_can_act_on_is_kept_and_only_as_long_as_it_looks_back() {
+    let year = 366 * 24 * 3600 * 1000_i64;
+    let policy = parse_policy(&json!({
+        "version": 1,
+        "stop": [
+            {"when": {"budget": "steps", "over": 5, "window_ms": 10}, "target": "a", "level": "pause"},
+            {"when": {"budget": "steps", "over": 1_000_000, "window_ms": year}, "target": "b", "level": "pause"},
+            {"when": {"budget": "tool_calls", "over": 3, "window_ms": year}, "target": "@all", "level": "pause"},
+        ],
+    }))
+    .unwrap();
+    let actors = [
+        json!({"actor": {"id": "a", "class": "deliberative"}}),
+        json!({"actor": {"id": "b", "class": "deliberative"}}),
+        json!({"actor": {"id": "c", "class": "deliberative"}}),
+        json!({"actor": {"id": "safe", "class": "fallback"}}),
+    ];
+    let manifests = actors
+        .iter()
+        .map(|actor| parse_manifest(actor).unwrap())
+        .collect();
+    let now = Rc::new(Cell::new(0));
+    let clock = Rc::clone(&now);
+    let journal = MemoryJournal::default();
+    let mut k = Kernel::new(policy, manifests, journal, Box::new(move || clock.get())).unwrap();
+    k.start().unwrap();
+    for at in 1..=2000_i64 {
+        now.set(at * 5_000_000); // one every five milliseconds: two in a's window
+        for actor in ["a", "b", "c", "safe"] {
+            k.step(actor).unwrap();
+        }
+    }
+    // Another's longer window does not make a's steps be kept.
+    assert_eq!(k.counted("a", "steps"), 3);
+    assert_eq!(k.counted("b", "steps"), 2000);
+    // No rule on steps is for c; and none can stop a protected actor.
+    assert_eq!(k.counted("c", "steps"), 0);
+    assert_eq!(k.counted("safe", "steps"), 0);
+    // A rule for everyone is for each that can be stopped, counted apart.
+    for actor in ["a", "safe", "safe", "safe", "safe", "safe"] {
+        let _ = k.tool_call(actor, "none", &serde_json::Map::new());
+    }
+    assert_eq!(k.counted("a", "tool_calls"), 1);
+    assert_eq!(k.counted("safe", "tool_calls"), 0);
+    assert_eq!(k.state_of("safe"), Some(ActorState::Running));
+}
