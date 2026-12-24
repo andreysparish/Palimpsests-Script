@@ -70,7 +70,7 @@ def _pack(args: argparse.Namespace) -> int:
     if args.output and Path(args.output).resolve().parent != base.resolve():
         raise ScriptError(f"{args.output}: the JSON is written beside {source}: its paths are taken from there")
     run = read(source)
-    unknown = set(run) - {"policy", "journal", "journal_head", "watchdog", "actor", "confine"}
+    unknown = set(run) - {"policy", "journal", "journal_head", "bodies", "watchdog", "actor", "confine"}
     if unknown:
         raise ScriptError(f"{source}: keys that are not known: {sorted(unknown)}")
     for key in ("policy", "journal", "watchdog", "actor"):
@@ -132,7 +132,12 @@ def _pack(args: argparse.Namespace) -> int:
     packed_run = {"policy": raw_policy, "actors": actors, "journal": run["journal"], "watchdog": run["watchdog"]}
     if run.get("confine", "none") not in ("required", "none"):
         raise ScriptError(f'{source}: \'confine\' is "required" or "none"')
-    for key in ("journal_head", "confine"):
+    kept = run.get("bodies", True)
+    if not isinstance(kept, (bool, str)) or kept in ("", run["journal"], run.get("journal_head")):
+        raise ScriptError(
+            f"{source}: 'bodies' is where what the journal names is kept: a directory, or false for nothing kept"
+        )
+    for key in ("journal_head", "confine", "bodies"):
         if key in run:
             packed_run[key] = run[key]
     try:
