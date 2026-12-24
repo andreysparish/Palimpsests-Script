@@ -240,6 +240,8 @@ pub struct Kernel<J: Journal> {
     system: SystemState,
     states: Vec<Option<ActorState>>,
     runs: u64,
+    /// A run has been started and its end not yet recorded.
+    open: bool,
     generation: u64,
     tracked: BTreeSet<String>,
     run: Run,
@@ -282,6 +284,7 @@ impl<J: Journal> Kernel<J> {
             watchdog: Watchdog::default(),
             system: SystemState::Ready,
             runs: 0,
+            open: false,
             generation: 0,
             tracked,
             run,
@@ -385,6 +388,7 @@ impl<J: Journal> Kernel<J> {
             return Err(error);
         }
         self.runs += 1;
+        self.open = true;
         self.watchdog.clear();
         for (i, manifest) in self.actors.iter().enumerate() {
             self.states[i] = Some(ActorState::Running);
@@ -463,6 +467,21 @@ impl<J: Journal> Kernel<J> {
                 self.journal_down();
                 Err(Error::JournalUnavailable(format!(
                     "could not record {kind}: {why}"
+                )))
+            }
+        }
+    }
+
+    /// Have the journal keep what the next record names by its digest. If
+    /// it cannot, that is the journal failing: nothing is recorded of what
+    /// could not be kept, and nothing done.
+    fn keep(&mut self, digest: &str, body: Value) -> Result<()> {
+        match self.journal.keep(digest, &body) {
+            Ok(()) => Ok(()),
+            Err(why) => {
+                self.journal_down();
+                Err(Error::JournalUnavailable(format!(
+                    "could not keep what a record names: {why}"
                 )))
             }
         }
@@ -841,11 +860,13 @@ impl<J: Journal> Kernel<J> {
 
         let mut stamped = message;
         stamped.labels.extend(self.run.taint[from].iter().cloned());
+        let digest = stamped.digest();
+        self.keep(&digest, Value::Object(stamped.body.clone()))?;
         let mut event = fields(json!({
             "from": stamped.sender,
             "to": stamped.to,
             "schema": stamped.schema,
-            "digest": stamped.digest(),
+            "digest": digest,
             "labels": stamped.labels,
             "rule": rule,
         }));
@@ -945,6 +966,7 @@ impl<J: Journal> Kernel<J> {
             ));
         }
         let now = canon::digest(&body);
+        self.keep(&now, Value::Object(body.clone()))?;
         self.record(
             j::MESSAGE_REPLACED,
             json!({"hold": hold, "operator": operator, "was": was, "now": now}),
@@ -985,7 +1007,10 @@ impl<J: Journal> Kernel<J> {
             let reason = "a \"latest\" area holds one key named \"value\"";
             return Err(self.deny(actor, "board_patch", reason, area_field));
         }
-        let patched = json!({"actor": actor, "area": area, "digest": canon::digest(&patch), "labels": self.run.taint[i]});
+        let digest = canon::digest(&patch);
+        self.keep(&digest, Value::Object(patch.clone()))?;
+        let patched =
+            json!({"actor": actor, "area": area, "digest": digest, "labels": self.run.taint[i]});
         self.record(j::BOARD_PATCH, patched)?;
         // Labels belong to the area, not the key: removing a key says something
         // too, so everything a writer brought stays with the area for the run.
@@ -1095,11 +1120,13 @@ impl<J: Journal> Kernel<J> {
         // reported: the actor may read the result without ever telling the kernel.
         let labels = self.tool_labels(rule, tool);
         let call = self.run.next_id;
+        let digest = canon::digest(args);
+        self.keep(&digest, Value::Object(args.clone()))?;
         let called = json!({
             "actor": actor,
             "tool": tool,
             "call": call,
-            "digest": canon::digest(args),
+            "digest": digest,
             "rule": rule,
             "labels": labels,
         });
@@ -1143,7 +1170,9 @@ impl<J: Journal> Kernel<J> {
                 json!({"call": call}),
             ));
         }
-        let reported = json!({"actor": actor, "call": call, "digest": canon::digest(result), "labels": labels});
+        let digest = canon::digest(result);
+        self.keep(&digest, result.clone())?;
+        let reported = json!({"actor": actor, "call": call, "digest": digest, "labels": labels});
         self.record(j::TOOL_RESULT, reported)?;
         self.run.calls.remove(&call);
         Ok(())
@@ -1429,7 +1458,11 @@ impl<J: Journal> Kernel<J> {
                 self.run.gone.insert(i);
                 self.watchdog.forget(actor);
                 if let Some(later) = later {
-                    self.run.exits.push((i, reason.to_string()));
+                    // Owed only while the run's end has not been recorded:
+                    // nothing of a run is written after its last record.
+                    if self.open {
+                        self.run.exits.push((i, reason.to_string()));
+                    }
                     // With the journal out the rule holds all the same; a
                     // full stop is in effect already if that is what `later` says.
                     if matches!(later, Error::JournalUnavailable(_)) {
@@ -1466,6 +1499,72 @@ impl<J: Journal> Kernel<J> {
             });
         if someone_left {
             self.full_stop(FALLBACK_ENDED.0, FALLBACK_ENDED.1);
+        }
+    }
+
+    // ---- the end of a run ----------------------------------------------------------
+
+    /// The run is over, and how it ended: the last record of a run. Whoever
+    /// carries the run out says so, when every actor's process has ended;
+    /// no actor can. A journal with a run in it that has no such record
+    /// shows a run that was cut off.
+    ///
+    /// From a run that was going on, the system becomes ready: nothing more
+    /// is served until a start. After a full stop the record is added and
+    /// the stop stays in effect; a record of the stop still owed comes
+    /// first. With the journal out there is nothing to add it to.
+    pub fn end_run(&mut self, how: &str) -> Result<()> {
+        Self::operator(&[how])?;
+        // A full stop that came through the watchdog alone is taken up
+        // first, as every call takes it up: the run did not end in order.
+        if (self.watchdog.latched() || self.watchdog.generation != self.generation)
+            && self.system != SystemState::Ready
+        {
+            self.system = SystemState::FullStop;
+        }
+        // Who was still there when the run was ended, and was ended with it.
+        // After a full stop that is who the stop spared: everyone else it ended.
+        let stopped = self.system == SystemState::FullStop;
+        let there: Vec<&str> = self
+            .actors
+            .iter()
+            .zip(&self.states)
+            .filter(|(manifest, state)| {
+                !matches!(state, None | Some(ActorState::Stopped | ActorState::Killed))
+                    && (!stopped || manifest.cls.protected())
+            })
+            .map(|(manifest, _)| manifest.id.as_str())
+            .collect();
+        let ended = json!({"how": how, "run": self.runs, "ended_with_it": there});
+        match self.system {
+            SystemState::Running => {
+                self.record(j::RUN_ENDED, ended)?;
+                self.system = SystemState::Ready;
+                self.open = false;
+                Ok(())
+            }
+            SystemState::FullStop if self.open => {
+                let now = self.now();
+                let failed = |why: String| {
+                    Error::JournalUnavailable(format!("could not record the end of the run: {why}"))
+                };
+                while let Some(report) = self.watchdog.pending.first() {
+                    let report = report.to_fields();
+                    self.journal
+                        .append(now, j::FULL_STOP, report)
+                        .map_err(failed)?;
+                    self.watchdog.pending.remove(0);
+                }
+                self.journal
+                    .append(now, j::RUN_ENDED, fields(ended))
+                    .map_err(failed)?;
+                self.open = false;
+                Ok(())
+            }
+            SystemState::JournalDown => Err(Error::JournalUnavailable(
+                "the journal is unavailable: the end of the run is not recorded".into(),
+            )),
+            _ => Err(Error::Script("no run is going on".into())),
         }
     }
 
@@ -1553,6 +1652,8 @@ impl<J: Journal> Kernel<J> {
             })?;
         self.watchdog.reset();
         self.system = SystemState::Ready;
+        // The run the stop ended is over, whether or not its end was said.
+        self.open = false;
         Ok(())
     }
 }
