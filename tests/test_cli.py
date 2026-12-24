@@ -61,6 +61,19 @@ def test_what_an_actor_may_reach_is_passed_on(run_dir: Path, capsys: pytest.Capt
     assert (packed["actors"][0]["reads"], packed["actors"][0]["writes"]) == (["actor.py"], ["own"])
 
 
+def test_what_every_actor_may_read_is_added_to_each(run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run = run_dir / "run.toml"
+    (run_dir / "installed").mkdir()
+    there = str((run_dir / "installed").resolve())
+    assert main(["pack", str(run), "--reads", str(run_dir / "installed"), "--reads", str(run_dir)]) == 0
+    packed = json.loads(capsys.readouterr().out)
+    for actor in packed["actors"]:
+        assert actor["reads"] == ["actor.py", there, str(run_dir.resolve())]
+    # A path that is not there is a mistake, and is said before anything is written.
+    assert main(["pack", str(run), "--reads", str(run_dir / "nowhere")]) == 2
+    assert "is not there" in capsys.readouterr().err
+
+
 def test_a_run_with_findings_is_not_packed(run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run = (run_dir / "run.toml").read_text(encoding="utf-8")
     # Without the worker, the policy has rules about an actor that is not there.
