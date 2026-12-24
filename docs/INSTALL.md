@@ -105,6 +105,52 @@ refused. `--kept` also counts the files there that the journal does not
 name, which a run that was cut off between keeping and recording leaves,
 and looks for nothing in a journal that does not hold.
 
+## The key of a journal
+
+A run made by `pscript init` has a key in `keys/journal.key`, named in
+`run.toml` as `journal_key`. The marks in the journal's head file are made
+with it, so that a journal and head file written by someone who cannot
+read the key are not passed and not continued.
+
+```
+pscript-run --key keys/journal.key --verify journal.pala
+```
+
+reads the journal back with it. Without `--key` a journal kept with a key
+is not passed; `--no-key` in its place reads it all the same and says that
+the marks were not checked. For a run written by hand, `pscript key
+keys/journal.key` makes a key: a new file, its owner's alone.
+
+A record after the last one the key marked is not the journal's. That is
+what a loss of power between a record and its mark leaves, and what
+someone without the key could add. `--verify` says so and does not pass
+the journal, the next run does not begin, and
+
+```
+pscript-run --key keys/journal.key --set-aside journal.pala
+```
+
+sets the record aside, into a file beside the journal, after which the
+run begins again. Look at what was set aside before removing it.
+
+A key is for one journal: make one for each run.
+
+Keep the key where no actor is given anything: a run that gives an actor a
+path that takes it in is refused. And keep it: a journal whose key is lost
+cannot be continued. Whoever has the key can write marks as well as check
+them, so it is given only to those trusted as the run itself is. On Linux
+and macOS a key that others than its owner can read is not taken (`chmod
+600`).
+
+## What the events say
+
+Every event in a journal names the profile it was written under,
+`pscript-events/0`: `profile/pscript-events.json` in this repository says
+which events there are and what each one's fields hold. `--verify` holds
+every event against it and says how many follow it; a journal with an
+event that does not, or that names no profile, is not passed. Version 0 may still change; the first
+release fixes it as version 1.
+
 ## What holds a run off
 
 Two files in the same directory. No run begins while either is there, and
