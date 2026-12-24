@@ -74,7 +74,11 @@ fn shape(name: &str) -> Option<Shape> {
         "signal" => (&[("actor", Text), ("signal", Text)], &[("detail", Text)]),
         "full_stop" | "watchdog_stop" => (&[("operator", Text)], &[("via", Text)]),
         "reset_full_stop" | "recover_journal" => (&[("operator", Text)], &[]),
-        "journal" => (&[], &[("broken", Flag), ("fail_kind", Text)]),
+        "end_run" => (&[("how", Text)], &[]),
+        "journal" => (
+            &[],
+            &[("broken", Flag), ("fail_kind", Text), ("fail_keep", Flag)],
+        ),
         _ => return None,
     })
 }
@@ -263,6 +267,7 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
         "recover_journal" => kernel
             .recover_journal(text(op, "operator")?, None)
             .map(done),
+        "end_run" => kernel.end_run(text(op, "how")?).map(done),
         "journal" => {
             // Not a kernel call: sets how the journal behaves from here on.
             let journal = kernel.journal_mut();
@@ -271,6 +276,10 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 .get("fail_kind")
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            journal.fail_keep = op
+                .get("fail_keep")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             Ok(Value::Null)
         }
         "watchdog_stop" => {
@@ -355,11 +364,14 @@ pub fn run_script(script: &Value) -> Value {
         .states()
         .map(|(actor, state)| (actor.to_string(), json!(state.name())))
         .collect();
+    // What the journal was given to keep, by its digest: the digests alone.
+    let kept: Vec<&String> = kernel.journal().kept.keys().collect();
     json!({
         "policy": digest,
         "findings": findings,
         "outcomes": outcomes,
         "events": events,
+        "kept": kept,
         "states": states,
         "system": kernel.system().name(),
     })
