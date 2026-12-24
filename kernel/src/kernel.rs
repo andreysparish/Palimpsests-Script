@@ -307,6 +307,16 @@ impl<J: Journal> Kernel<J> {
             .filter_map(|(m, state)| state.map(|s| (m.id.as_str(), s)))
     }
 
+    /// How many attempts of an actor on a counter the kernel is holding on
+    /// to, to count them against a budget.
+    pub fn counted(&self, actor: &str, counter: &str) -> usize {
+        let held = self
+            .index
+            .get(actor)
+            .and_then(|&i| self.run.counters.get(&(i, counter.to_string())));
+        held.map_or(0, std::collections::VecDeque::len)
+    }
+
     pub fn state_of(&self, actor: &str) -> Option<ActorState> {
         self.index.get(actor).and_then(|&i| self.states[i])
     }
@@ -712,6 +722,8 @@ impl<J: Journal> Kernel<J> {
             return Ok(());
         }
         let now = self.now();
+        // A rule never stops a protected actor, so none counts against one.
+        let countable = !self.actors[i].cls.protected();
         let rules: Vec<(usize, bool, i64, i64, StopLevel)> = self
             .policy
             .stops
@@ -719,11 +731,19 @@ impl<J: Journal> Kernel<J> {
             .enumerate()
             .filter(|(_, rule)| rule.budget.as_deref() == Some(counter))
             .map(|(index, rule)| {
-                let mine = rule.target == self.actors[i].id || rule.target == ALL;
+                let mine = countable && (rule.target == self.actors[i].id || rule.target == ALL);
                 (index, mine, rule.window_ns(), rule.over, rule.level)
             })
             .collect();
-        let longest = now - rules.iter().map(|rule| rule.2).max().unwrap_or(0);
+        // What no rule counts against this actor is not kept: an actor that
+        // no budget is on must not be able to make the kernel hold on to
+        // every step it ever took. And what is kept is kept only as long as
+        // the longest of the rules that count against it, not of another's.
+        if !rules.iter().any(|rule| rule.1) {
+            return Ok(());
+        }
+        let window = rules.iter().filter(|rule| rule.1).map(|rule| rule.2).max();
+        let longest = now - window.unwrap_or(0);
         let events = self
             .run
             .counters
@@ -1249,6 +1269,17 @@ impl<J: Journal> Kernel<J> {
         Ok(())
     }
 
+    /// An actor asks whether it may take the next step of its own work: for
+    /// a language model, the next token. A step that may be taken leaves
+    /// nothing on the record. It is counted, so a budget on `steps` stops
+    /// the actor between two of them, and an actor that is not running is
+    /// told so here like anywhere else: that is where a stop reaches an
+    /// actor in the middle of its work.
+    pub fn step(&mut self, actor: &str) -> Result<()> {
+        let i = self.running(actor)?;
+        self.spend(i, "steps")
+    }
+
     /// An actor raises a signal the policy lets it raise. Stop rules keyed on it fire.
     pub fn signal(&mut self, actor: &str, kind: &str, detail: &str) -> Result<()> {
         let i = self.running(actor)?;
@@ -1371,6 +1402,8 @@ impl<J: Journal> Kernel<J> {
         let later = match self.serving() {
             Ok(()) => None,
             Err(error @ (Error::JournalUnavailable(_) | Error::StopLatched(_))) => Some(error),
+            // Ready for a start that has not been made, or that failed.
+            Err(error) if self.system == SystemState::Ready => Some(error),
             Err(other) => return Err(other),
         };
         let Some(&i) = self.index.get(actor) else {
@@ -1380,7 +1413,7 @@ impl<J: Journal> Kernel<J> {
             // No run is going on: a start failed, or none was made. The process
             // ended all the same, and the next run that starts says so.
             (None, Some(later)) => {
-                if matches!(later, Error::StopLatched(_)) && self.run.gone.insert(i) {
+                if !matches!(later, Error::JournalUnavailable(_)) && self.run.gone.insert(i) {
                     self.run.exits.push((i, reason.to_string()));
                 }
                 return Err(later);
