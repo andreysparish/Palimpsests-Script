@@ -60,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -80,6 +80,25 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
+  rust-macos:
+    # The same on macOS. A machine for it is often not to be had, and the job
+    # is then cancelled without having begun: so it is not one of the gates.
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: kernel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python tools/gen_vectors.py --files
+        working-directory: .
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
   agree:
     # Random scripts through both kernels: the journals must be the same.
     runs-on: ubuntu-latest
@@ -96,13 +115,18 @@ jobs:
 
   faults:
     # The tests against themselves: each deliberate fault in the Rust kernel must be caught.
+    # In four parts side by side: one after another they take most of an hour.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 tools/gen_vectors.py --files
-      - run: python3 tools/faults.py
+      - run: python3 tools/faults.py --part ${{ matrix.part }}/4
 
   clean-room:
     # Build the wheel, install it into an empty environment with nothing else,
