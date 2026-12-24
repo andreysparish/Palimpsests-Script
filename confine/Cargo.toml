@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 rust-version = "1.89"
 description = "Confinement of an actor's process by the operating system, in place before the actor's program begins"
+license = "Apache-2.0"
 publish = false
 
 # No dependencies: the system calls are made through the C library every
