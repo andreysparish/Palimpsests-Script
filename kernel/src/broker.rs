@@ -266,6 +266,13 @@ fn command(spawn: &Spawn, launcher: Option<&PathBuf>) -> Command {
     if let Some(root) = std::env::var_os("SystemRoot") {
         command.env("SystemRoot", root);
     }
+    // Nor does the system make a confined process without knowing where
+    // the user's local application data is. The confined process is told
+    // of a place of its own instead.
+    #[cfg(windows)]
+    if let (Some(_), Some(local)) = (&spawn.confine, std::env::var_os("LOCALAPPDATA")) {
+        command.env("LOCALAPPDATA", local);
+    }
     command.envs(spawn.env.iter().map(|(key, value)| (key, value)));
     command
         .stdin(Stdio::piped())
