@@ -11,7 +11,7 @@ from palimpsests_script.language.actor import ConfigError, LanguageActor
 from palimpsests_script.language.backend import PlainText
 from palimpsests_script.language.grammar import Grammar
 from palimpsests_script.language.toy import VOCABULARY, ToyBackend
-from palimpsests_script.language.writer import READ_AT_ONCE, Writer
+from palimpsests_script.language.writer import Writer
 from test_language import PIECES, WORKER, Inside, Lib, Told, described, run_program, started, whole
 
 
@@ -106,7 +106,8 @@ def test_an_actor_leaves_a_report_of_how_it_ended(tmp_path, monkeypatch) -> None
     assert said()["ended"] == 0 and said()["why"] is None and said()["unanswered"] == 0
     assert said()["steps"] == passes["over_one_token"]["count"] + passes["over_several_tokens"]["count"] > 0
     assert passes["from_a_step_to_the_next_ask"]["count"] == said()["steps"]
-    assert said()["read_at_once"] == READ_AT_ONCE and said()["model_loaded_s"] >= 0
+    # What an actor reads at once unless told is its own, and not what a writer does unless told.
+    assert said()["read_at_once"] == actors.READ_AT_ONCE == 8 and said()["model_loaded_s"] >= 0
     # What it waited for did not come, and the kernel answered what it should not.
     assert run_program(path, monkeypatch, {"id": 1, "r": "ok", "v": None}) == 3
     assert said()["why"] == "no message came"
@@ -157,7 +158,7 @@ def test_an_actor_leaves_a_report_of_how_it_ended(tmp_path, monkeypatch) -> None
     for name in ("", "a\x00b", "\ud800"):
         with pytest.raises(ConfigError, match="report"):
             described(report=name)
-    assert actors.describe(path)["read_at_once"] == READ_AT_ONCE
+    assert actors.describe(path)["read_at_once"] == 8
 
 
 def test_how_many_tokens_a_model_has_is_asked_of_its_library_where_it_can_be() -> None:
@@ -175,3 +176,34 @@ def test_how_many_tokens_a_model_has_is_asked_of_its_library_where_it_can_be() -
     writer = Writer(PlainText(inner(Counting())), lambda: None)
     writer.learn(Grammar({"text": "str"}))
     assert writer._pieces == ["", "hello", " world", "", "\ufffd", "x" * 100]
+
+
+def test_an_actor_told_of_several_sends_to_them_in_turn() -> None:
+    kernel = started()
+    channel = Inside(kernel, "planner")
+    sent: list[str] = []
+    call = channel.call
+
+    def noting(op: str, **fields):
+        if op == "send":
+            sent.append(fields["to"])
+        return call(op, **fields)
+
+    channel.call = noting
+    # The planner may send to the worker and to nobody else: what goes to the other is refused.
+    planner = LanguageActor(channel, ToyBackend(5), described(to=["worker", "planner"], turns=3))
+    assert "[write to worker, task/1]" in planner.prompt(None)
+    assert [planner.turn(None) for _ in range(3)] == [True, False, True]
+    assert sent == ["worker", "planner", "worker"]
+    assert "[write to planner, task/1]" in planner.prompt(None)
+    # A reply that could not be written is still that one's turn gone.
+    crowded = described(to=["worker", "planner"], system="hello " * 5000)
+    small = LanguageActor(Inside(kernel, "planner"), ToyBackend(5), crowded)
+    assert not small.turn(None) and small.unanswered == 1 and small.to() == "planner"
+    # One alone is as before, a list of one is the same, and what a description sends is said as given.
+    alone = LanguageActor(Inside(kernel, "planner"), ToyBackend(5), described(to=["worker"]))
+    assert alone.to() == "worker" and "[reply to worker, task/1]" in alone.prompt(None)
+    for bad in ([], [""], ["worker", 3], ["a"] * 65, ""):
+        with pytest.raises(ConfigError):
+            described(to=bad)
+    assert described(to=["a"] * 64)["to"] == ["a"] * 64
