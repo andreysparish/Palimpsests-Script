@@ -1,7 +1,7 @@
 //! Start a program, but only once told to, and confined if asked.
 //!
 //! ```text
-//! pscript-launch [--confine [--read <path>]… [--write <path>]… --] <program> [<argument> …]
+//! pscript-launch [--confine [--as <name>] [--read <path>]… [--write <path>]… --] <program> [<argument> …]
 //! ```
 //!
 //! It waits for one byte on its input. If that byte is the agreed one, the
@@ -48,6 +48,11 @@ fn confinement(args: &mut impl Iterator<Item = OsString>) -> Result<(Option<Spec
         let word = args.next().ok_or(())?;
         let into = match word.to_str() {
             Some("--") => break,
+            Some("--as") => {
+                // Whose confinement it is: kept apart from any other's.
+                spec.apart = args.next().ok_or(())?.into_string().map_err(|_| ())?;
+                continue;
+            }
             Some("--read") => &mut spec.reads,
             Some("--write") => &mut spec.writes,
             _ => return Err(()),
@@ -62,7 +67,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let Ok((confine, program)) = confinement(&mut args) else {
         eprintln!(
-            "usage: pscript-launch [--confine [--read <path>]... [--write <path>]... --] <program> [<argument> ...]"
+            "usage: pscript-launch [--confine [--as <name>] [--read <path>]... [--write <path>]... --] <program> [<argument> ...]"
         );
         return ExitCode::from(2);
     };
