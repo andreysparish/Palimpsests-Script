@@ -211,6 +211,35 @@ def _unit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _init(args: argparse.Namespace) -> int:
+    import shutil
+    import subprocess  # nosec B404
+
+    from . import starter
+
+    profile, model = args.profile, Path(args.model) if args.model else None
+    if profile is None:
+        if not sys.stdin.isatty():
+            raise ScriptError(f"which profile? Name one with --profile: {sorted(starter.profiles())}")
+        try:
+            profile, asked = starter.choose(model_given=model is not None)
+        except EOFError as error:
+            raise ScriptError("nothing was chosen") from error
+        model = model if model is not None else asked
+    program = args.program or shutil.which("pscript-run")
+    if args.start and program is None:
+        raise ScriptError("pscript-run is not among the programs found here: name it with --program")
+    packed = starter.make(Path(args.directory), profile, model, args.n_ctx)
+    print(f"made {packed.parent}: the {profile} profile, {'the toy model' if model is None else model}")
+    print("read and change policy.toml and what each actor is told; then pack the run again (see run.toml)")
+    if not args.start:
+        print(f"begin it with: {program or 'pscript-run'} {packed}")
+        return 0
+    # What the run ended with is what this ends with.
+    # The program is the one the user named or the one found here, and is given the file made here.
+    return subprocess.run([program, str(packed)], check=False).returncode  # noqa: S603 # nosec B603
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pscript", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
@@ -243,6 +272,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     unit_cmd.add_argument("--path", help="where the run's programs are looked for (default: as it is now)")
     unit_cmd.add_argument("--own", action="store_true", help="a unit of a user's own, for `systemctl --user`")
     unit_cmd.set_defaults(run=_unit)
+
+    init_cmd = commands.add_parser(
+        "init", help="make a run ready to begin from a profile: a policy, its actors, and a model for them"
+    )
+    init_cmd.add_argument("directory", help="where the run is made: not there yet, or empty")
+    init_cmd.add_argument("--profile", help="which profile (asked for if not given and someone is there to ask)")
+    init_cmd.add_argument("--model", help="a model in a GGUF file, for every actor (default: the toy model)")
+    init_cmd.add_argument("--n-ctx", type=int, default=4096, help="how many tokens the model holds at once")
+    init_cmd.add_argument("--start", action="store_true", help="begin the run when it is made")
+    init_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
+    init_cmd.set_defaults(run=_init)
 
     demo_cmd = commands.add_parser("demo", help="run three stub actors and print the journal")
     demo_cmd.add_argument("--json", action="store_true", help="print events as JSON lines")
