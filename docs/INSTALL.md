@@ -1,7 +1,7 @@
 # Installing and running
 
-No licence has been granted yet (see `README.md`): this says how to build
-and run what is in the repository, not that you may.
+How to build and run what is in the repository. Nothing has been released
+yet: there are no published builds, and what is here is built from source.
 
 ## What is needed
 
