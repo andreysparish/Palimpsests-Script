@@ -73,6 +73,7 @@ POLICY = {
 
 TASK = {"op": "send", "from": "planner", "to": "worker", "schema": "task/1", "body": {"text": "go"}}
 REPORT = {"op": "send", "from": "worker", "to": "planner", "schema": "report/1", "body": {"text": "done"}}
+STEP = {"op": "step", "actor": "worker"}
 
 
 def timed(ops: list[dict], step: int = 1_000_000) -> list[dict]:
@@ -544,6 +545,82 @@ SCRIPTS += [
             ]
         ),
         "ops": [START, REPORT, REPORT, REPORT, {**REPORT, "t": 5000 * MS}],
+    },
+    {
+        "name": "a step leaves nothing on the record until a budget stops the actor between two",
+        "policy": changed(
+            stop=[
+                {"when": {"budget": "steps", "over": 3, "window_ms": 1000}, "target": "worker", "level": "pause"},
+                *POLICY["stop"],
+            ]
+        ),
+        "ops": [
+            START,
+            STEP,
+            STEP,
+            STEP,
+            # The fourth is one too many: the actor is paused, and told so.
+            STEP,
+            STEP,
+            REPORT,
+            # Another actor's steps are its own.
+            {"op": "step", "actor": "planner"},
+            {"op": "operator_resume", "operator": "op", "target": "worker"},
+            # Resumed, its budget starts afresh; and steps long ago are not counted.
+            STEP,
+            STEP,
+            STEP,
+            {**STEP, "t": 5000 * MS},
+            STEP,
+            REPORT,
+        ],
+    },
+    {
+        "name": "each budget on steps counts the actors it is for, each apart, and never a protected one",
+        "policy": changed(
+            stop=[
+                {"when": {"budget": "steps", "over": 2, "window_ms": 3}, "target": "worker", "level": "pause"},
+                {"when": {"budget": "steps", "over": 3, "window_ms": 60000}, "target": "planner", "level": "stop"},
+                {"when": {"budget": "steps", "over": 5, "window_ms": 60000}, "target": "@all", "level": "pause"},
+                *POLICY["stop"],
+            ]
+        ),
+        "ops": [
+            START,
+            # The worker's own rule looks back three milliseconds: at this pace it is never over it,
+            # and it is the rule for everyone that pauses it, at its sixth step.
+            *[STEP] * 7,
+            # The planner's own rule stops it at its fourth, before the rule for everyone would.
+            *[{"op": "step", "actor": "planner"}] * 5,
+            # The reader has only the rule for everyone.
+            *[{"op": "step", "actor": "reader"}] * 7,
+            # No rule stops a fallback or an operator, however many steps they take.
+            *[{"op": "step", "actor": "reflex-safe"}] * 8,
+            *[{"op": "step", "actor": "human"}] * 8,
+            {"op": "operator_resume", "operator": "op", "target": "worker"},
+            # Quickly, the worker's own rule is the one that pauses it.
+            {**STEP, "t": 100 * MS},
+            {**STEP, "t": 100 * MS},
+            {**STEP, "t": 100 * MS},
+            {**STEP, "t": 100 * MS},
+        ],
+    },
+    {
+        "name": "a step is asked by an actor that is there and running",
+        "ops": [
+            START,
+            # No budget on steps: any number may be taken, and none is recorded.
+            *[STEP] * 12,
+            {"op": "step", "actor": "ghost"},
+            {"op": "step", "actor": 7},
+            {"op": "step"},
+            {"op": "operator_stop", "operator": "op", "target": "worker", "level": "stop"},
+            STEP,
+            STEP,
+            {"op": "step", "actor": "planner"},
+            {"op": "full_stop", "operator": "op"},
+            {"op": "step", "actor": "planner"},
+        ],
     },
     {
         "name": "nesting is bounded at sixty-four levels",
