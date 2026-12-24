@@ -145,3 +145,13 @@
   under the kernel with one command and says what was measured;
   `tools/make_gguf.py` makes a model file of a given shape with weights
   drawn at random. What was measured with them is in `docs/measured/`.
+- The check before a run finds loops that go through the board: an actor
+  writes an area, another reads it and passes something on, by a message
+  or by an area of its own, round to the first. One is refused
+  (`unbounded-board-cycle`) unless a budget is on one of its passes: on a
+  sender's messages, a writer's writing (`board_patches`) or a reader's
+  reading (`board_reads`). In both kernels and the vectors.
+- The check for loops of messages is stricter: a loop is refused when no
+  sender in it is under a `messages` budget. Before, a budget on any actor
+  of a group that can message each other was taken to cover every loop in
+  the group, also one that did not go through that actor.
