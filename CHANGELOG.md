@@ -172,3 +172,5 @@
   the machine starts, and what a run ends with. A `build` workflow builds
   the programs for Linux, Windows and macOS and the Python package, and
   keeps them as its artifacts; nothing is published.
+- Licence: Apache-2.0 (`LICENSE`, `NOTICE`). Outside contributions are taken
+  under it and the Developer Certificate of Origin (`CONTRIBUTING.md`).
