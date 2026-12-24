@@ -154,13 +154,18 @@ Both have the same parts:
   write both files can make them agree, and both put back together to an
   earlier state agree too. Writing it costs a second write to disk for
   every record.
-- While a run goes on, an operator can stop everything and nothing else:
-  no approving of a held message, no stopping or resuming of one actor, no
-  repair of the journal. A run whose journal fails is ended. A run has no
-  limit of time.
+- While a run goes on, an operator can stop everything (the `stop` file)
+  or ask the run to end in order (the `end` file), and nothing else: no
+  approving of a held message, no stopping or resuming of one actor, no
+  repair of the journal. A run whose journal fails is ended. A run that
+  did not end in order (the journal failed, its program was ended, the
+  machine lost power) leaves the file `running`, and no run begins there
+  until someone removes it. A run has no limit of time.
 - A journal read without its head file, a last record that was changed in
   two places at once can pass for one cut short.
-- Nothing here runs a model.
+- A run can be begun as the machine starts only where systemd is
+  (`pscript unit`, `docs/INSTALL.md`), and the unit has not been run under
+  systemd itself.
 
 ## Try it
 
