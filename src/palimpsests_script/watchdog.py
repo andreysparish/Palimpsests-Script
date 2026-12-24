@@ -33,7 +33,9 @@ class FullStopReport:
     ts_ns: int
     safe: tuple[str, ...]  # reached the safe state on request
     killed: tuple[str, ...]  # had to be terminated
-    left_running: tuple[str, ...] = ()  # fallback actors: they are the safe state and were not touched
+    # Fallback and operator actors: the stop did not touch them. What becomes
+    # of them is for whoever holds their processes; `pscript-run` ends them.
+    left_running: tuple[str, ...] = ()
 
     def as_fields(self) -> dict[str, object]:
         return {
