@@ -62,7 +62,6 @@ after the fact.
   Linux; whether the latch was written, on the kernel's record of the stop.
 - The total size of the labels on one message is not tied to the largest
   answer.
-- Loops through the board in the pre-run cycle check.
 - Left open by review 0016: a second name for the journal inside a
   directory given to write, and knowing a file by what it is on Windows;
   a place in the head file that reads as zeros counting as spoilt; why the
@@ -87,7 +86,13 @@ after the fact.
 - Left open by review 0018: tests for the two tools (`tools/model_run.py`,
   `tools/make_gguf.py`); a model too large to hold twice in memory while
   its file is made.
-- An independent pass over the fixes of reviews 0016, 0017 and 0018.
+- Left open by review 0019: the check for loops takes time that grows
+  with the cube of the names in a policy (minutes for a rule with fifteen
+  hundred writers and readers); the vectors pin which findings a policy
+  has and not their words or order, and the two kernels write a name in
+  some older findings with different quotes; a loop whose messages are
+  held for an operator is refused like any other.
+- An independent pass over the fixes of reviews 0016 to 0019.
 
 ## Not started on purpose
 
