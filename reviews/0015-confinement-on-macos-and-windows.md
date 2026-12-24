@@ -45,5 +45,26 @@ Could not be told without running: whether Windows starts a process in an
 AppContainer no profile was registered for; whether paths with the long
 prefix are taken where they are passed; findings 3, 7 and 8.
 
-These fixes have had no independent pass, and no review has seen these
-parts run.
+## What the first runs in CI showed
+
+On macOS the tests passed as written: a program starts under the profile,
+and everything tried from inside an actor that should be refused was,
+the users' volume by its second name among them (finding 8).
+
+On Windows three things were found by running, none by reading:
+
+- the system starts no process in an AppContainer it has not been told
+  of: working the name out is not enough. The AppContainer is registered;
+- it makes no such process unless `LOCALAPPDATA` is in the environment of
+  the process that starts it, and says only that a variable is missing.
+  The kernel now passes that one on, and the launcher says which it is;
+- the checks of the macOS profile did not hold on Windows, where a path
+  that begins with a slash is not a whole path. The profile now knows a
+  whole path by its text.
+
+With those, the tests pass on Windows: a process starts in an
+AppContainer, reads and writes what it was given, and is refused the rest,
+a connection to the machine itself among them.
+
+The fixes after this review, and what was changed after the runs, have had
+no independent pass.
