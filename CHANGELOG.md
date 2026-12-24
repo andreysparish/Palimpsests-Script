@@ -184,3 +184,15 @@
 - Profiles, which are policies to begin from with their actors: `pair`,
   `pipeline`, `hierarchy`. `pscript init` makes a run ready from one, for
   the toy model or a model in a file, and can begin it.
+- What the journal names by its digest is kept beside it: a message's
+  body, what an operator replaced it with, a patch to the board, a tool's
+  arguments and its result, one file each, named by the digest. Kept
+  before the record is written; what cannot be kept is not recorded, and
+  that is the journal failing. `bodies` in a run's file names the
+  directory, or says `false`. `pscript-run --kept` says what of what a
+  journal names is there and is what it was.
+- A run's last record, `run_ended`, says how it ended: `done`,
+  `actor-failed`, `asked`, `full-stop`. In both kernels (`end_run`).
+- After a full stop a run leaves nothing running: the fallback and operator
+  actors are ended as it closes, and it ends at once. It used to hold them
+  until they ended by themselves.
