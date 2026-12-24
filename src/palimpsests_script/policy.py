@@ -344,12 +344,8 @@ class Finding:
     text: str
 
 
-def _message_cycles(policy: Policy) -> list[frozenset[str]]:
-    """Strongly connected groups of actors that can message each other in a loop."""
-    edges: dict[str, set[str]] = {}
-    for rule in policy.messages:
-        for sender in rule.senders:
-            edges.setdefault(sender, set()).update(rule.receivers)
+def _cycles(edges: dict[str, set[str]]) -> list[frozenset[str]]:
+    """The groups of actors that can each reach every other of the group, and itself, along the edges."""
 
     def reachable(start: str) -> set[str]:
         seen: set[str] = set()
@@ -494,14 +490,49 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
                     )
                 )
 
+    # A value goes round between actors by messages, and by the board: one
+    # actor writes an area, another reads it and passes something on, by a
+    # message or by an area of its own. A budget limits how fast an actor
+    # does one of these, and pauses the actor that goes over it; nothing but
+    # an operator lets it go on. So a pass is limited where a budget is on
+    # it: on the sender's messages, on the writer's writing, on the reader's
+    # reading. Those passes are left out, and a loop that is still there has
+    # nothing in the policy to limit it. An actor reading what it wrote
+    # itself is not a loop between actors.
     stoppable = {a for a, m in actors.items() if m.cls not in (ActorClass.FALLBACK, ActorClass.OPERATOR)}
-    budgeted = {rule.target for rule in policy.stops if rule.budget == "messages"}
-    bounded = stoppable if ALL in budgeted else budgeted & stoppable
-    for group in _message_cycles(policy):
-        if not (group & bounded):
+    sending = _budgeted(policy, "messages", stoppable)
+    writing = _budgeted(policy, "board_patches", stoppable)
+    reading = _budgeted(policy, "board_reads", stoppable)
+    sends: dict[str, set[str]] = {}
+    for rule in policy.messages:
+        for sender in rule.senders - sending:
+            sends.setdefault(sender, set()).update(rule.receivers)
+    writes: dict[str, set[str]] = {}
+    for rule in policy.boards:
+        for writer in rule.writers - writing:
+            writes.setdefault(writer, set()).update(rule.readers - reading - {writer})
+    for group in _cycles(sends):
+        names = ", ".join(sorted(group))
+        found.append(
+            Finding("unbounded-cycle", f'actors {names} can message each other in a loop with no "messages" budget')
+        )
+    both = {actor: sends.get(actor, set()) | writes.get(actor, set()) for actor in sends.keys() | writes.keys()}
+    for group in _cycles(both):
+        if any(writes.get(actor, set()) & group for actor in group):
             names = ", ".join(sorted(group))
             found.append(
-                Finding("unbounded-cycle", f'actors {names} can message each other in a loop with no "messages" budget')
+                Finding(
+                    "unbounded-board-cycle",
+                    f"actors {names} can pass values round in a loop through the board with no budget on it: "
+                    'among them, put a "board_patches" budget on one that writes, a "board_reads" budget '
+                    'on one that reads, or a "messages" budget on one that sends',
+                )
             )
 
     return found
+
+
+def _budgeted(policy: Policy, counter: str, stoppable: set[str]) -> set[str]:
+    """The actors a budget on a counter can stop."""
+    targets = {rule.target for rule in policy.stops if rule.budget == counter}
+    return stoppable if ALL in targets else targets & stoppable
