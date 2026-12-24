@@ -19,8 +19,9 @@ use crate::model::{ActorClass, ActorManifest, OnStop, Schema, FIELD_TYPES};
 pub const ALL: &str = "@all";
 
 /// What a budget can count. An unknown name would be a rule that never fires.
-pub const COUNTERS: [&str; 7] = [
+pub const COUNTERS: [&str; 8] = [
     "messages",
+    "steps",
     "tool_calls",
     "board_patches",
     "board_reads",
