@@ -724,12 +724,13 @@ fn after_a_stop_the_watchdog_takes_nothing_and_ends_what_it_is_given() {
 fn a_forgotten_process_is_not_touched_and_a_goodbye_ends_the_watchdog_quietly() {
     let dir = dir("forgotten");
     let mut spared = victim(&dir, "spared");
-    let mut dog = Dog::start(&dir, 300);
+    let mut dog = Dog::start(&dir, 1500);
     assert_eq!(dog.hear().unwrap()["ev"], "ready");
     dog.tell(json!({"op": "register", "actor": "spared", "pid": spared.id(), "stays": false}));
     assert_eq!(dog.hear().unwrap()["ev"], "registered");
-    // Beats keep it from taking the kernel for hung.
-    for _ in 0..10 {
+    // Beats keep it from taking the kernel for hung: they go on for longer than it waits, and
+    // it waits long enough that a slow machine between two of them is not a silence.
+    for _ in 0..20 {
         dog.tell(json!({"op": "beat"}));
         assert_eq!(
             dog.hear().unwrap(),
