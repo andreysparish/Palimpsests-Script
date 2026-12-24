@@ -45,8 +45,8 @@
 //! - no way for an operator to approve, reject or replace a held message, to
 //!   stop or resume one actor, or to repair the journal, while the run goes on.
 //!
-//! Where the system has a way to confine a process (Linux, see the
-//! `pscript-confine` crate), every actor's process is confined before its
+//! Where the system has a way to confine a process (Linux, macOS and
+//! Windows, see the `pscript-confine` crate), every actor's process is confined before its
 //! program begins: it may read and run the system's programs, its own
 //! program, and the paths in its `"reads"`; read and write the paths in its
 //! `"writes"`; and has no network. Nothing else of the file system is open
@@ -294,7 +294,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     let able = pscript_confine::probe();
     let confined = match run.get("confine").map(Value::as_str) {
         // Where there is a way to confine, it is used unless the run says not to.
-        None => cfg!(target_os = "linux"),
+        None => cfg!(any(target_os = "linux", target_os = "macos", windows)),
         Some(Some("required")) => true,
         Some(Some("none")) => false,
         Some(_) => return Err("\"confine\" is \"required\" or \"none\"".into()),
