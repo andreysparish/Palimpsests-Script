@@ -169,3 +169,24 @@ fn a_file_of_scripts_is_read_as_the_reference_reads_it() {
         );
     }
 }
+
+/// What the reference wrote in every script is what the profile of events
+/// says such events say: the profile built into this program, and read by it.
+#[test]
+fn every_event_of_the_vectors_follows_the_profile() {
+    let vectors = vectors();
+    let mut read = 0;
+    for script in list(&vectors, "scripts") {
+        for event in script["expect"]["events"].as_array().unwrap() {
+            let mut fields = event.as_object().unwrap().clone();
+            let kind = fields.remove("kind").unwrap();
+            // Its place and its time are the record's, not the event's.
+            fields.remove("seq");
+            fields.remove("ts_ns");
+            let followed = pscript_kernel::profile::follows(kind.as_str().unwrap(), &fields);
+            assert_eq!(followed, Ok(()), "{}: {event}", script["name"]);
+            read += 1;
+        }
+    }
+    assert!(read > 1000, "the vectors look truncated");
+}
