@@ -43,7 +43,8 @@
 //!
 //! - the report of a stop made while the kernel was down stays a file; it is
 //!   not put on the journal by the next run;
-//! - an actor is not confined. One can make the `stop` file — which only
+//! - an actor that is not confined by the operating system (see
+//!   `pscript-confine`) can make the `stop` file — which only
 //!   stops — and, where it can write to the directory, remove it. What it
 //!   started outside its process group (a new session) is not ended. And
 //!   ending a process needs a process to be started: an actor that fills the
