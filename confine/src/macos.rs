@@ -68,7 +68,7 @@ const DEVICES: [&str; 4] = ["/dev/null", "/dev/zero", "/dev/random", "/dev/urand
 fn quoted(path: &Path) -> Result<String, String> {
     let text = path
         .to_str()
-        .filter(|text| path.is_absolute() && !text.chars().any(char::is_control))
+        .filter(|text| text.starts_with('/') && !text.chars().any(char::is_control))
         .ok_or_else(|| {
             format!(
                 "{}: cannot be named in a profile: it must be whole, and plain text",
