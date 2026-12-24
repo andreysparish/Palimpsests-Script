@@ -148,7 +148,6 @@ FAULTS = [
         "        Value::Number(number) if !number.is_f64() => number.as_i64(),\n        _ => None,\n    }\n}\n\n/// Refuse a call",
         "        Value::Number(number) => number.as_i64().or(number.as_f64().map(|f| f as i64)),\n        _ => None,\n    }\n}\n\n/// Refuse a call",
     ),
-    # --- the first refused call, late records, recovery
     (
         "kernel",
         "                )?;\n                self.run.refused.insert(i);",
@@ -201,8 +200,8 @@ FAULTS = [
     ),
     (
         "kernel",
-        "while let Some(report) = self.watchdog.pending.first() {",
-        "while let Some(report) = self.watchdog.pending.last() {",
+        "recorded when it happened is recorded now.\n        while let Some(report) = self.watchdog.pending.first() {",
+        "recorded when it happened is recorded now.\n        while let Some(report) = self.watchdog.pending.last() {",
     ),
     (
         "kernel",
@@ -264,7 +263,6 @@ FAULTS = [
     ),
     ("script", "    if depth > MAX_FILE_DEPTH {", "    if depth > MAX_FILE_DEPTH + 1 {"),
     ("script", "pub const MAX_FILE_DEPTH: usize = 100;", "pub const MAX_FILE_DEPTH: usize = 99;"),
-    # --- the PALA-1 journal: the reader
     ("pala", "if prev.is_some_and(|prev| prev_hash != prev) {", "if false {"),
     ("pala", "if report.next_seq != Some(seq) {", "if false {"),
     ("pala", "report.next_seq = seq.checked_add(1);", "report.next_seq = Some(seq.wrapping_add(1));"),
@@ -305,7 +303,6 @@ FAULTS = [
     ("pala", "            && self.gaps.is_empty()", ""),
     ("pala", "            && self.violations.is_empty()", ""),
     ("pala", "            && self.damaged_at.is_none()\n    }", "\n    }"),
-    # --- the PALA-1 journal: the writer
     ("pala", "body_digest: if body.is_empty() {", "body_digest: if false {"),
     ("pala", "            tlvs: tlv(ORIGIN_ROLE, ROLE.as_bytes()),", "            tlvs: Vec::new(),"),
     (
@@ -324,11 +321,7 @@ FAULTS = [
         "journal.chain.write(&mut journal.disk, BOOT, 0, &[])?;",
         "journal.chain.write(&mut journal.disk, GENESIS, 0, &[])?;",
     ),
-    (
-        "pala",
-        "    if boot_id == [0; 16] || report.boot_ids.contains(&boot_id) {",
-        "    if boot_id == [0; 16] {",
-    ),
+    ("pala", "    if boot_id == [0; 16] || report.boot_ids.contains(&boot_id) {", "    if boot_id == [0; 16] {"),
     (
         "pala",
         "    if boot_id == [0; 16] || report.boot_ids.contains(&boot_id) {",
@@ -342,19 +335,13 @@ FAULTS = [
     ),
     ("pala", "    if !report.chain_ok() {", "    if false {"),
     ("pala", "    file.try_lock()", "    Ok::<(), ()>(()).inspect(|()| drop(file))"),
-    # --- the PALA-1 journal: the torn tail
     (
         "pala",
         '    if let Some(at) = report.damaged_at {\n        return Err(format!(\n            "{}: damaged at byte {at}: what is there',
         '    if let Some(at) = report.damaged_at.filter(|_| false) {\n        return Err(format!(\n            "{}: damaged at byte {at}: what is there',
     ),
-    (
-        "pala",
-        'bad("cannot read", error))? == tail {',
-        'bad("cannot read", error))? != tail {',
-    ),
+    ("pala", 'bad("cannot read", error))? == tail {', 'bad("cannot read", error))? != tail {'),
     ("pala", "    file.set_len(at)", "    file.set_len(at + 1)"),
-    # --- the wire: who is calling, and what may be asked
     ("wire", "    if length > limit {", "    if length > limit * 4000 {"),
     ("wire", ".filter(|_| bytes.len() <= limit);", ";"),
     ("wire", "Ok(0) if have == 0 => return Ok(None),", "Ok(0) => return Ok(None),"),
@@ -370,7 +357,6 @@ FAULTS = [
         "Ok(Value::Object(request)) => Some(request),",
     ),
     ("wire", "sender: actor.to_string(),", 'sender: r.text("to")?.to_string(),'),
-    # --- the broker: processes follow the kernel
     ("broker", "        self.enforce();\n        Step::Answered", "        Step::Answered"),
     ("broker", "Some(ActorState::Stopped | ActorState::Killed) => true,", "Some(ActorState::Stopped) => true,"),
     ("broker", "Some(ActorState::Stopped | ActorState::Killed) => true,", "Some(ActorState::Killed) => true,"),
@@ -397,18 +383,9 @@ FAULTS = [
         "            .is_some_and(|link| self.followed || link.ended() || link.lost());",
         "            .is_some_and(|link| link.ended() || link.lost());",
     ),
-    # The watchdog as a process of its own.
-    (
-        "watch",
-        "            _ => end_tree(handle.pid),",
-        "            _ => Signalled::Yes,",
-    ),
+    ("watch", "            _ => end_tree(handle.pid),", "            _ => Signalled::Yes,"),
     ("watch", "        if heard.elapsed() > config.silence {", "        if false {"),
-    (
-        "watch",
-        "        if !dog.latched && present(&dog.dir.join(STOP_FILE)) {",
-        "        if false {",
-    ),
+    ("watch", "        if !dog.latched && present(&dog.dir.join(STOP_FILE)) {", "        if false {"),
     (
         "watch",
         '    if present(&dog.dir.join(STOP_FILE)) {\n        dog.say(&json!({"ev": "latched"}));',
@@ -416,15 +393,10 @@ FAULTS = [
     ),
     ("watch", ".filter(|&pid| pid >= 2 && i32::try_from(pid).is_ok())?;", "?;"),
     ("broker", "            None if lost => {", "            None if false => {"),
-    (
-        "broker",
-        "        if startable {\n            self.renew().map_err(Error::Script)?;\n        }",
-        "",
-    ),
+    ("broker", "        if startable {\n            self.renew().map_err(Error::Script)?;\n        }", ""),
     ("watch", ".is_some_and(|since| since.elapsed() > self.silence);", ".is_some_and(|_| false);"),
     ("watch", '"beat" => self.say(&json!({"ev": "beat"})),', '"beat" => {}'),
     ("broker", "> wire::MAX_REQUEST {", "> usize::MAX {"),
-    # What the pass over earlier fixes found.
     ("pala", "                && !whole_under_another_length(&held[..arrived], digest);", ";"),
     ("pala", "            if only_zeros_left(reader)? {", "            if false {"),
     ("pala", "if !there.is_file() || there.len() != 0 {", "if false {"),
@@ -435,7 +407,6 @@ FAULTS = [
         '        if false {\n            return Err(Error::Script(\n                "the journal is in use',
     ),
     ("script", "if table.insert(key, item).is_some() {", "if false {"),
-    # An actor's exit, and processes for a new run.
     (
         "kernel",
         "            (Some(ActorState::Stopped | ActorState::Killed), _) => return Ok(()),",
@@ -443,14 +414,10 @@ FAULTS = [
     ),
     (
         "kernel",
-        "                    self.run.exits.push((i, reason.to_string()));\n                    // With the journal out",
+        "                    if self.open {\n                        self.run.exits.push((i, reason.to_string()));\n                    }\n                    // With the journal out",
         "                    // With the journal out",
     ),
-    (
-        "kernel",
-        "        self.late_exits.append(&mut self.run.exits);\n",
-        "",
-    ),
+    ("kernel", "        self.late_exits.append(&mut self.run.exits);\n", ""),
     ("broker", "        let _ = self.kernel.actor_exit(&actor, &why);", ""),
     (
         "broker",
@@ -458,13 +425,12 @@ FAULTS = [
         "Ok((index, life, _)) if self.channels[index].life != life && false => {}",
     ),
     ("broker", 'Err(_) => Arrival::Closed("unreadable"),', 'Err(_) => Arrival::Closed("closed"),'),
-    # One run from beginning to end.
     ("run", "    if stopped() {\n        // Said before", "    if false {\n        // Said before"),
     ("run", "    if !findings.is_empty() {", "    if false {"),
     (
         "run",
-        "            SystemState::FullStop if ended != Ended::FullStop => {",
-        "            SystemState::FullStop if false => {",
+        "            SystemState::FullStop => {\n                // Nothing is left running",
+        "            SystemState::FullStop if false => {\n                // Nothing is left running",
     ),
     ("kernel", "                self.run.gone.insert(i);\n", ""),
     ("kernel", "                self.watchdog.forget(actor);\n", ""),
@@ -496,11 +462,7 @@ FAULTS = [
     ),
     ("pala", "    if at < known {", "    if false {"),
     ("pala", "        self.whole_len = mark.whole_len;\n", ""),
-    (
-        "pala",
-        "let ours = !(arrived > items && whole_table(&held[items..arrived]));",
-        "let ours = true;",
-    ),
+    ("pala", "let ours = !(arrived > items && whole_table(&held[items..arrived]));", "let ours = true;"),
     ("pala", "                    return at + 1 == bytes.len();", "                    return true;"),
     ("watch", ".partition(|handle| spare && handle.stays);", ".partition(|handle| handle.stays);"),
     ("watch", "        self.left = stay;\n", "        drop(stay);\n"),
@@ -518,20 +480,12 @@ FAULTS = [
     ("run", ".is_ok_and(|file| file.len() > 0);", ".is_ok();"),
     (
         "run",
-        "                ended = Ended::FullStop;\n                let left",
-        "                ended = Ended::FullStop;\n                broker.close();\n                let left",
+        "                    stop_file.display()\n                ));\n                break;\n            }\n            SystemState::JournalDown",
+        "                    stop_file.display()\n                ));\n            }\n            SystemState::JournalDown",
     ),
     ("run", "        .filter(|args| args.iter().all(|arg| handable(arg)))\n", ""),
-    (
-        "head",
-        ".filter(|mark| place_of(mark.count) == place_of(index as u64))",
-        ".filter(|_| true)",
-    ),
-    (
-        "head",
-        "if Sha256::digest(&place[..CHECKED])[..] != place[CHECKED..CHECKED + 32] {",
-        "if false {",
-    ),
+    ("head", ".filter(|mark| place_of(mark.count) == place_of(index as u64))", ".filter(|_| true)"),
+    ("head", "if Sha256::digest(&place[..CHECKED])[..] != place[CHECKED..CHECKED + 32] {", "if false {"),
     (
         "head",
         "[Some(one), Some(other)] if one.count > other.count => Some(held(0, one)),",
@@ -541,11 +495,7 @@ FAULTS = [
     ("head", ".seek(SeekFrom::Start(place_of(mark.count) as u64))?;", ".seek(SeekFrom::Start(0))?;"),
     ("head", "other_spoilt: marks[1 - index].is_none() && !empty(1 - index),", "other_spoilt: false,"),
     ("head", "        Ok(found) if found.is_file() => Ok(()),", "        Ok(_) => Ok(()),"),
-    (
-        "head",
-        "if bytes.len() != LEN || bytes[PLACE..SECOND].iter().any(|&byte| byte != 0) {",
-        "if bytes.len() < LEN {",
-    ),
+    ("head", "if bytes.len() != LEN || bytes[PLACE..SECOND].iter().any(|&byte| byte != 0) {", "if bytes.len() < LEN {"),
     ("head", "        file.try_lock()\n", "        Ok::<(), std::io::Error>(())\n"),
     ("pala", "if count != mark.count || head != mark.head {", "if count != mark.count {"),
     ("pala", "if mark.count > 0 && report.first != Some(mark.first) {", "if false {"),
@@ -563,11 +513,7 @@ FAULTS = [
         "    if let Some(held) = held {\n        agrees",
         "    if let Some(held) = held.filter(|_| false) {\n        agrees",
     ),
-    (
-        "pala",
-        "            if held.mark != Mark::default() || held.other_spoilt {",
-        "            if false {",
-    ),
+    ("pala", "            if held.mark != Mark::default() || held.other_spoilt {", "            if false {"),
     ("pala", "        if mark == Some(at + header_len as u64 + body_len) {", "        if mark == Some(at) {"),
     (
         "pala",
@@ -598,8 +544,6 @@ FAULTS = [
         "    let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);",
         "    let head = head_beside(path);",
     ),
-    # Confinement by the operating system. Those that only the tests from inside an actor notice
-    # are noticed on an x86-64 machine with a kernel that has Landlock; none needs more of it.
     ("confine:linux/sys", "    socket: 41,", "    socket: 42,"),
     ("confine:linux/sys", "    socketpair: 53,", "    socketpair: 54,"),
     ("confine:linux/sys", "step(JUMP_IF_EQUAL, 2, 0, SOCK_STREAM)", "step(JUMP_IF_EQUAL, 1, 0, SOCK_STREAM)"),
@@ -710,11 +654,7 @@ FAULTS = [
         "        if launcher.is_none() && spawn.confine.is_some() {",
         "        if launcher.is_none() && spawn.confine.is_none() {",
     ),
-    (
-        "run",
-        '        None => cfg!(any(target_os = "linux", target_os = "macos", windows)),',
-        "        None => false,",
-    ),
+    ("run", '        None => cfg!(any(target_os = "linux", target_os = "macos", windows)),', "        None => false,"),
     ("run", '        Some(Some("none")) => false,', '        Some(Some("none")) => true,'),
     (
         "run",
@@ -722,7 +662,7 @@ FAULTS = [
         "            confine: confined.then_some(pscript_confine::Spec::default()),",
     ),
     ("run", "            if own.starts_with(&path)\n", "            if own == path\n"),
-    ("run", "                || (own == really(&watch.dir) && path.starts_with(&own))\n", ""),
+    ("run", "|| (within && path.starts_with(&own))", ""),
     ("run", "                || same_file(&own, &path)\n", ""),
     (
         "run",
@@ -777,11 +717,7 @@ FAULTS = [
     ),
     ("confine:windows", "                backslashes = 0;\n", ""),
     ("confine:windows", "        if part.contains(&0) {", "        if part.is_empty() {"),
-    (
-        "confine:windows",
-        "        take(starts_in);\n",
-        "",
-    ),
+    ("confine:windows", "        take(starts_in);\n", ""),
     ("confine:windows", "        take(spec.apart.as_bytes());\n", ""),
     ("confine:windows", "        take(&(starts_in.len() as u64).to_le_bytes());\n", ""),
     (
@@ -795,7 +731,6 @@ FAULTS = [
         '        "(deny file-read* file-map-executable process-exec {})",',
         '        "(allow file-read* file-map-executable process-exec {})",',
     ),
-    # A step asked for before each token.
     ("kernel", '        self.spend(i, "steps")', "        let _ = i;\n        Ok(())"),
     ("policy", '    "steps",\n', '    "stepped",\n'),
     ("wire", '        "step" => (&[], &[]),', '        "step" => (&[], &["tokens"]),'),
@@ -804,7 +739,6 @@ FAULTS = [
         '        "step" => kernel.step(actor).map(done),',
         '        "step" => kernel.recv(actor).map(|_| Value::Null),',
     ),
-    # A fallback actor's process ending while actors are still there.
     ("kernel", "if self.actors[i].cls != ActorClass::Fallback {", "if self.actors[i].cls == ActorClass::Fallback {"),
     (
         "kernel",
@@ -832,8 +766,97 @@ FAULTS = [
         "        if !latched && self.kernel.latched() {",
         "        if false && !latched && self.kernel.latched() {",
     ),
-    # A fallback's exit told after the exits of actors whose processes had ended before it.
     ("broker", "        if self.kernel.is_protected(&self.channels[index].actor) {", "        if false {"),
+    ("kernel", "        self.keep(&digest, Value::Object(stamped.body.clone()))?;\n", ""),
+    ("kernel", "        self.keep(&now, Value::Object(body.clone()))?;\n", ""),
+    ("kernel", "        self.keep(&digest, Value::Object(patch.clone()))?;\n", ""),
+    ("kernel", "        self.keep(&digest, Value::Object(args.clone()))?;\n", ""),
+    ("kernel", "        self.keep(&digest, result.clone())?;\n", ""),
+    (
+        "kernel",
+        '                self.journal_down();\n                Err(Error::JournalUnavailable(format!(\n                    "could not keep',
+        '                Err(Error::JournalUnavailable(format!(\n                    "could not keep',
+    ),
+    ("journal", "        if self.fail_keep {\n            self.broken = true;\n        }\n", ""),
+    (
+        "kernel",
+        "                self.system = SystemState::Ready;\n                self.open = false;",
+        "                self.open = false;",
+    ),
+    ("kernel", "            SystemState::FullStop if self.open => {", "            SystemState::FullStop => {"),
+    ("kernel", "        self.open = true;\n", ""),
+    (
+        "kernel",
+        "                    .map_err(failed)?;\n                self.open = false;",
+        "                    .map_err(failed)?;",
+    ),
+    (
+        "kernel",
+        "                    self.journal\n                        .append(now, j::FULL_STOP, report)\n                        .map_err(failed)?;\n",
+        "",
+    ),
+    ("kernel", "        Self::operator(&[how])?;\n", ""),
+    ("bodies", "        if canon::digest(body) != digest {", "        if false {"),
+    ("bodies", "        if self.look(digest) == Kept::Whole {", "        if self.look(digest) != Kept::Missing {"),
+    ("bodies", "Ok(bytes) if canon::digest_of(&bytes) == digest => Kept::Whole,", "Ok(_) => Kept::Whole,"),
+    (
+        "bodies",
+        "            let _ = fs::remove_file(&making);\n            return Err(failed(error));",
+        "            return Err(failed(error));",
+    ),
+    ("run", "            Some(bodies) => bodies.keep(digest, body),", "            Some(_) => Ok(()),"),
+    (
+        "run",
+        "None | Some(Value::Bool(true)) => Some(bodies_beside(&journal)),",
+        "None | Some(Value::Bool(true)) => None,",
+    ),
+    (
+        "run",
+        "        Some(Value::Bool(false)) => None,",
+        "        Some(Value::Bool(false)) => Some(bodies_beside(&journal)),",
+    ),
+    ("run", '        Ended::FullStop => Some("full-stop"),', "        Ended::FullStop => None,"),
+    ("run", '        Ended::Done => Some("done"),', "        Ended::Done => None,"),
+    ("run", "    if changed == 0 {\n        Ended::Done", "    if true {\n        Ended::Done"),
+    (
+        "run",
+        "            crate::bodies::Kept::Missing => {\n                missing += 1;",
+        "            crate::bodies::Kept::Missing => {\n                changed += 1;",
+    ),
+    ("bodies", "        if self.look(digest) == Kept::Whole {", "        if false {"),
+    ("run", '        Ended::Asked => Some("asked"),', "        Ended::Asked => None,"),
+    ("run", '        Ended::ActorFailed => Some("actor-failed"),', "        Ended::ActorFailed => None,"),
+    ("run", '            kept.push((bodies, "what the journal names is kept", true));', ""),
+    ("run", "        if dir.starts_with(&watched) || watched.starts_with(&dir) {", "        if false {"),
+    (
+        "run",
+        '    if !(report.chain_ok() && report.whole() && report.bad_bodies.is_empty()) {\n        let _ = writeln!(\n            out,\n            "{}: the journal does not hold, and',
+        '    if false {\n        let _ = writeln!(\n            out,\n            "{}: the journal does not hold, and',
+    ),
+    ("run", '    ("tool_call", &["digest"]),', '    ("tool_call", &[]),'),
+    ("run", '    ("tool_result", &["digest"]),', '    ("tool_result", &[]),'),
+    ("run", '    ("board_patch", &["digest"]),', '    ("board_patch", &[]),'),
+    (
+        "kernel",
+        "            && self.system != SystemState::Ready\n        {\n            self.system = SystemState::FullStop;\n        }\n        // Who was still there",
+        "            && false\n        {\n            self.system = SystemState::FullStop;\n        }\n        // Who was still there",
+    ),
+    ("kernel", "                    && (!stopped || manifest.cls.protected())\n", ""),
+    (
+        "kernel",
+        "        // The run the stop ended is over, whether or not its end was said.\n        self.open = false;\n",
+        "",
+    ),
+    (
+        "kernel",
+        "                    if self.open {\n                        self.run.exits.push((i, reason.to_string()));\n                    }\n",
+        "                    self.run.exits.push((i, reason.to_string()));\n",
+    ),
+    (
+        "kernel",
+        "        self.keep(&digest, Value::Object(args.clone()))?;",
+        "        self.keep(&digest, Value::Null)?;",
+    ),
 ]
 
 
@@ -844,7 +867,8 @@ NEAREST = {
     "wire": ["--lib", "--test", "wire"],
     "broker": ["--test", "broker", "--test", "fallback"],
     "watch": ["--test", "watch"],
-    "run": ["--test", "run"],
+    "run": ["--test", "run", "--test", "kept"],
+    "bodies": ["--lib", "--test", "kept"],
     "bin/pscript-launch": ["--test", "run"],
 }
 # Everything else is the kernel's own rules.
