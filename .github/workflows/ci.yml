@@ -55,6 +55,9 @@ jobs:
         with:
           python-version: "3.13"
       - run: python tools/gen_vectors.py --check
+      # What the reference writes is what the profile of events says events say.
+      - run: python tools/gen_vectors.py --files
+      - run: python tools/check_profile.py
 
   rust:
     strategy:
@@ -176,7 +179,14 @@ jobs:
           grep -q '^confinement: files and sockets' shown.txt
           test "$(grep -c '^message ' shown.txt)" = 4
           if grep -q '^denied ' shown.txt; then exit 1; fi
-          kernel/target/release/pscript-run --verify /tmp/from-profile/journal.pala
+          # Its journal is kept with a key made with it: read back with the key, and not without.
+          grep -q 'its head file marked with key ' shown.txt
+          kernel/target/release/pscript-run --key /tmp/from-profile/keys/journal.key \
+            --verify /tmp/from-profile/journal.pala | tee verified.txt
+          grep -q "its marks are the key's" verified.txt
+          grep -q 'follow the profile pscript-events/' verified.txt
+          if grep -q 'do NOT follow' verified.txt; then exit 1; fi
+          if kernel/target/release/pscript-run --verify /tmp/from-profile/journal.pala; then exit 1; fi
       - working-directory: examples/hello
         run: |
           set -o pipefail
