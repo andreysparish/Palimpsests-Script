@@ -182,6 +182,58 @@ def exit_scripts(start: dict, task: dict, report: dict, policy: dict, changed: C
             ],
         },
         {
+            "name": "a fallback that ends while an actor is still there stops everything",
+            "ops": [
+                START,
+                TASK,
+                gone("reflex-safe"),
+                TASK,
+                {"op": "recv", "actor": "worker"},
+                gone("worker"),
+                {"op": "reset_full_stop", "operator": "op-1"},
+                START,
+                TASK,
+            ],
+        },
+        {
+            "name": "a fallback that ends when every actor a stop reaches has ended stops nothing",
+            "ops": [
+                START,
+                {"op": "operator_stop", "operator": "op-1", "target": "planner", "level": "emergency"},
+                {"op": "operator_stop", "operator": "op-1", "target": "worker", "level": "stop"},
+                gone("reader"),
+                gone("reflex"),
+                gone("holder"),
+                gone("reflex-safe"),
+                gone("human"),
+                {"op": "full_stop", "operator": "op-1"},
+            ],
+        },
+        {
+            "name": "a fallback that ends during an outage stops everything, and both are recorded later",
+            "ops": [
+                START,
+                *OUTAGE,
+                gone("reflex-safe"),
+                gone("worker"),
+                {"op": "journal", "broken": False},
+                {"op": "reset_full_stop", "operator": "op-1"},
+                START,
+            ],
+        },
+        {
+            "name": "a fallback whose exit cannot be recorded stops everything all the same",
+            "ops": [
+                START,
+                {"op": "journal", "fail_kind": "actor_exit"},
+                gone("reflex-safe"),
+                TASK,
+                {"op": "journal", "broken": False},
+                {"op": "reset_full_stop", "operator": "op-1"},
+                START,
+            ],
+        },
+        {
             "name": "an exit of a run that a full stop ended is recorded when the next run starts",
             "ops": [
                 START,
