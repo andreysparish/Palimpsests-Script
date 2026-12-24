@@ -25,8 +25,11 @@ ends. `wait_s` is how long it waits, for a message or to be let go on after
 a pause, before it gives up and ends. `fields` is the schema it sends, as
 the policy has it; the kernel checks what is sent against its own.
 
+`to` may be a list of actors: the replies then go to them in turn, the
+first to the first, the next to the next, and round again.
+
 `read_at_once` is how many tokens of what it is given the model reads in
-one pass (32 if not said): fewer is a shorter wait for a stop, and slower.
+one pass (8 if not said): fewer is a shorter wait for a stop, and slower.
 
 `report`, if there, names a file the actor writes when it ends: how it
 ended and why, how long its passes over the model took, and the longest
@@ -54,8 +57,13 @@ from typing import Any, BinaryIO, Protocol
 from . import backend as backends
 from .grammar import Grammar, GrammarError
 from .toy import ToyBackend
-from .writer import READ_AT_ONCE, CannotWrite, ContextFull, Writer
+from .writer import CannotWrite, ContextFull, Writer
 
+# How many tokens of what it is given an actor's model reads in one pass,
+# unless its description says. Fewer is a shorter wait for a stop: measured
+# with a model of 1.1 billion weights, 8 at once was as fast as 32 and was
+# stopped in 0.25 s, not 0.64 s (docs/measured/0001).
+READ_AT_ONCE = 8
 # How long to wait before asking again, while paused or while no message has come.
 ASK_AGAIN_S = 0.05
 # The largest request the kernel takes, and how much of it a body may be.
@@ -125,7 +133,7 @@ _KEYS = {
     "backend": dict,
     "system": str,
     "opens_with": (str, type(None)),
-    "to": str,
+    "to": (str, list),
     "schema": str,
     "fields": dict,
     "turns": int,
@@ -171,6 +179,9 @@ def read_config(text: str) -> dict[str, Any]:
     for key in ("backend", "system", "to", "schema", "fields"):
         if key not in config:
             raise ConfigError(f"{key!r} is missing")
+    to = config["to"] if isinstance(config["to"], list) else [config["to"]]
+    if not 1 <= len(to) <= 64 or not all(isinstance(name, str) and name for name in to):
+        raise ConfigError('"to" is an actor, or a list of up to 64 of them')
     kind = config["backend"].get("kind")
     known = {"toy": {"kind", "seed"}, "llamacpp": {"kind", "model", "n_ctx"}}
     if not isinstance(kind, str) or kind not in known or set(config["backend"]) - known[kind]:
@@ -234,6 +245,8 @@ class LanguageActor:
         self._writer.learn(self._grammar)
         self.passes = self._writer  # how long its passes took is kept there
         self.steps = 0  # how many the kernel has let through
+        self._to = config["to"] if isinstance(config["to"], list) else [config["to"]]
+        self._replies = 0  # how many it has set about writing: who the next one is for
         self.unanswered = 0  # messages it could write no reply to
         self.last_unanswered: str | None = None  # why the last of them
         # From being let take a step to asking the kernel for anything again:
@@ -296,7 +309,13 @@ class LanguageActor:
         else:
             body = json.dumps(message["body"], ensure_ascii=False, separators=(",", ":"), sort_keys=True)
             said = f"[message from {message['from']}, {message['schema']}]\n{body}"
-        return f"{config['system']}\n\n{said}\n\n[reply to {config['to']}, {config['schema']}]\n"
+        # With several to send to, what is written next may be for another than the one who wrote.
+        asked = "reply to" if len(self._to) == 1 else "write to"
+        return f"{config['system']}\n\n{said}\n\n[{asked} {self.to()}, {config['schema']}]\n"
+
+    def to(self) -> str:
+        """Who the reply being written is for: the actors it sends to, in turn."""
+        return self._to[self._replies % len(self._to)]
 
     def turn(self, message: dict[str, Any] | None) -> bool:
         """Write one reply and send it. Whether the kernel took it.
@@ -305,8 +324,11 @@ class LanguageActor:
         no token to answer with, gets no reply: nothing is sent, and it is
         counted, so that the actor ends as one that failed.
         """
+        to = self.to()
         self._writer.reset()
         self._writer.give(self.prompt(message))
+        # The next reply is for the next of them, whatever becomes of this one.
+        self._replies += 1
         try:
             text = self._writer.write(self._grammar, self._config["max_tokens"])
         except (ContextFull, CannotWrite) as error:
@@ -315,7 +337,7 @@ class LanguageActor:
             return False
         body = json.loads(text)
         try:
-            self._ask("send", to=self._config["to"], schema=self._config["schema"], body=body)
+            self._ask("send", to=to, schema=self._config["schema"], body=body)
         except PermissionError:
             return False  # refused, and on the record as refused
         return True
