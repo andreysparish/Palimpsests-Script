@@ -677,6 +677,42 @@ fn when_the_kernel_is_gone_the_watchdog_stops_what_it_left() {
     assert!(dir.join(STOP_FILE).exists());
 }
 
+/// What a full stop spared runs only as long as the kernel is there: when
+/// the kernel is gone, the watchdog ends that too, and says so.
+#[test]
+fn what_a_full_stop_spared_is_ended_when_the_kernel_is_gone() {
+    let dir = dir("spared");
+    let (mut doomed, mut kept) = (victim(&dir, "doomed"), victim(&dir, "kept"));
+    let mut dog = Dog::start(&dir, 5000);
+    assert_eq!(dog.hear().unwrap(), json!({"ev": "ready"}));
+    dog.tell(json!({"op": "register", "actor": "doomed", "pid": doomed.id(), "stays": false}));
+    assert_eq!(dog.hear().unwrap()["ev"], "registered");
+    dog.tell(json!({"op": "register", "actor": "kept", "pid": kept.id(), "stays": true}));
+    assert_eq!(dog.hear().unwrap()["ev"], "registered");
+    dog.tell(json!({"op": "stop", "operator": "op", "via": "button"}));
+    assert_eq!(dog.hear().unwrap()["ev"], "full_stop");
+    let first = report(&dir, 1);
+    assert_eq!(
+        (&first["killed"], &first["left_running"]),
+        (&json!(["doomed"]), &json!(["kept"]))
+    );
+    assert!(is_ended(&mut doomed) && is_running(&mut kept));
+    // The kernel's end of the pipe closes, as when its process dies.
+    dog.ended();
+    assert!(
+        is_ended(&mut kept),
+        "with no kernel what the stop spared is not left running"
+    );
+    let second = report(&dir, 2);
+    assert_eq!(second["after_full_stop"], json!(true));
+    assert_eq!(second["via"], "kernel-gone");
+    // It was ended. A process of this test's own is not collected until the
+    // test looks, so the watchdog may not have seen it go.
+    let named = [&second["killed"], &second["failed"]];
+    assert!(named.contains(&&json!(["kept"])), "{second}");
+    assert_eq!(second["left_running"], json!([]));
+}
+
 #[test]
 fn the_report_says_what_could_not_be_signalled_and_whether_the_latch_was_set() {
     let dir = dir("honest");
