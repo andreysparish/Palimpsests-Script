@@ -31,8 +31,10 @@
 //! large one. Two actors given exactly the same paths, started in the same
 //! place, share a name and are not kept from each other.
 //!
-//! What it leaves behind: the entries in the access lists stay when the run
-//! is over. The name is worked out from the paths, so the same run uses the
+//! What it leaves behind: the AppContainer is made known to the system
+//! under its name (an entry in the user's settings, and an empty directory
+//! among the user's local application data), and that and the entries in
+//! the access lists stay when the run is over. The name is worked out from the paths, so the same run uses the
 //! same name again and adds nothing new, and a name is allowed nothing that
 //! was not given to a run with exactly these paths. Nothing here takes the
 //! entries off again.
@@ -192,7 +194,7 @@ pub fn run(spec: &Spec, program: &Path, args: &[std::ffi::OsString]) -> Result<i
     }
     let starts_in = std::env::current_dir().map_err(|error| format!("where this is: {error}"))?;
     let name: Vec<u16> = container_name(spec, &starts_in).encode_utf16().collect();
-    let sid = sys::derive(&name).map_err(|error| error.to_string())?;
+    let sid = sys::container(&name).map_err(|error| error.to_string())?;
     let opened = |path: &Path, wanted: u32, under: u32| {
         match sys::grant(&wide(path.as_os_str()), &sid, wanted, under) {
             Ok(()) => Ok(()),
