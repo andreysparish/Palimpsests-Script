@@ -20,3 +20,6 @@ kernel/src/bin/pscript-launch.rs
 confine/src/lib.rs
 confine/src/linux.rs
 confine/src/linux/sys.rs
+confine/src/macos.rs
+confine/src/windows.rs
+confine/src/windows/sys.rs
