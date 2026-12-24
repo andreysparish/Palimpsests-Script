@@ -155,6 +155,19 @@ jobs:
           /tmp/clean/bin/pscript demo
       # A whole run: actors as processes, a journal in a file, the watchdog.
       - run: cargo build --locked --release --bins --manifest-path kernel/Cargo.toml
+      # Two actors that are language models (a model with no weights), each
+      # confined and asking the kernel before every pass over its model.
+      - working-directory: examples/language
+        run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript pack run.toml --reads /tmp/clean -o run.json
+          PATH="/tmp/clean/bin:$PATH" ../../kernel/target/release/pscript-run run.json | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 4
+          test "$(grep -c '^delivered ' shown.txt)" = 4
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          ../../kernel/target/release/pscript-run --verify journal.pala
+          /tmp/clean/bin/pscript-language-actor --describe planner.json
       - working-directory: examples/hello
         run: |
           set -o pipefail
