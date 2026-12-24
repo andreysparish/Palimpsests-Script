@@ -675,10 +675,10 @@ FAULTS = [
         'let kind = if is_dir { "subpath" } else { "literal" };',
         'let kind = if is_dir { "literal" } else { "subpath" };',
     ),
-    ("confine:macos", "path.is_absolute() && !text.chars().any(char::is_control)", "path.is_absolute()"),
+    ("confine:macos", "text.starts_with('/') && !text.chars().any(char::is_control)", "text.starts_with('/')"),
     (
         "confine:macos",
-        "path.is_absolute() && !text.chars().any(char::is_control)",
+        "text.starts_with('/') && !text.chars().any(char::is_control)",
         "!text.chars().any(char::is_control)",
     ),
     (
