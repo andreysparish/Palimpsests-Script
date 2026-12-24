@@ -28,13 +28,24 @@
 //!   program that talks to itself or to what it starts;
 //! - no changing of the mode, owner, times or attributes of a file by its
 //!   name, given or not; a file it has open it can change through that;
-//! - no other process to trace, read, write, limit or reschedule, and no
-//!   memory or queues shared with others by name;
+//! - no other process to trace, read, write, limit or reschedule, one at a
+//!   time or all of a user's at once, and no memory, semaphores or queues
+//!   shared with others, by name or by number;
+//! - no session or process group of its own: what it starts stays where
+//!   ending its group reaches;
 //! - no namespaces of its own, and no change to what the file system looks
 //!   like;
 //! - no new privileges through programs that carry them;
 //! - where the kernel is new enough (see `Probe`): no signals to processes
 //!   outside the confinement, and no local sockets to them by abstract name.
+//!
+//! What this refuses to ordinary programs on Linux, found by running them:
+//! changing the mode, owner or times of its own files by name, so that
+//! some ways of copying a file fail once the copying is done; a thread
+//! setting its own affinity by its id; pools of processes in Python;
+//! temporary files anywhere but in what it was given to write; the table
+//! of users. Threads, starting other programs, archives and databases in
+//! what it was given work.
 //!
 //! What it is not:
 //!
@@ -84,6 +95,11 @@ pub struct Spec {
     /// Paths it may read and write. A directory stands for everything under
     /// it, and what is made under it later.
     pub writes: Vec<PathBuf>,
+    /// A name for what is confined: an actor's, in a run. Where confinement
+    /// is a thing with a name that processes share, two processes given
+    /// different names here are kept apart from each other though their
+    /// paths are the same; with the same name and paths they are together.
+    pub apart: String,
 }
 
 /// By what a process is confined on this system.
