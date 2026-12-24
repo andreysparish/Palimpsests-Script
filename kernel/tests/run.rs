@@ -520,6 +520,212 @@ fn the_stop_file_ends_a_run_and_holds_the_next_one_off() {
     assert_eq!(verify_file(&journal).unwrap().count, report.count);
 }
 
+/// A run and what it shows, followed as it comes.
+fn begun(
+    file: &Path,
+    actors: usize,
+) -> (
+    std::process::Child,
+    Arc<Mutex<String>>,
+    std::thread::JoinHandle<()>,
+) {
+    let mut run = Command::new(RUN)
+        .arg(file)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let shown = Arc::new(Mutex::new(String::new()));
+    let reader = {
+        let (shown, out) = (Arc::clone(&shown), run.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let mut shown = shown.lock().unwrap();
+                shown.push_str(&line);
+                shown.push('\n');
+            }
+        })
+    };
+    wait_for("the run to begin", || {
+        shown.lock().unwrap().matches("\nactor_started {").count() == actors
+    });
+    (run, shown, reader)
+}
+
+/// The `end` file ends a run in order: every actor is stopped on the record,
+/// nothing is latched, and the run can be begun again. That is what a
+/// machine being shut down asks for; a full stop is the operator's.
+#[test]
+fn the_end_file_ends_a_run_in_order_and_it_may_be_begun_again() {
+    let dir = dir("end");
+    let actors = vec![
+        asleep(&dir, "planner", "deliberative", 60_000),
+        asleep(&dir, "worker", "deliberative", 60_000),
+        // No stop reaches a fallback: it is not waited for, and is ended with the run.
+        asleep(&dir, "safe", "fallback", 60_000),
+    ];
+    let file = described(&dir, actors);
+    let (end, stop) = (
+        dir.join("watch").join("end"),
+        dir.join("watch").join("stop"),
+    );
+    let journal = dir.join("journal.pala");
+
+    let (mut run, shown, reader) = begun(&file, 3);
+    let asked = Instant::now();
+    fs::write(&end, "").unwrap();
+    let status = run.wait().unwrap();
+    reader.join().unwrap();
+    let said = shown.lock().unwrap().clone();
+    assert_eq!(status.code(), Some(6), "{said}");
+    assert!(
+        asked.elapsed() < Duration::from_secs(30),
+        "it did not wait for the sleepers"
+    );
+    let request = "stop_request {\"by\":\"operator:end-file\",\"level\":\"stop\",\"target\":\"@all\",\"why\":\"the run was asked to end\"}";
+    assert!(said.contains(request), "{said}");
+    for actor in ["planner", "worker"] {
+        let effect = format!("stop_effect {{\"actor\":\"{actor}\",\"cause\":\"operator:end-file\"");
+        assert!(said.contains(&effect), "{said}");
+    }
+    assert!(!said.contains("stop_effect {\"actor\":\"safe\""), "{said}");
+    assert!(!said.contains("full_stop {"), "{said}");
+    assert!(
+        said.contains("ended: asked to end; it may be begun again"),
+        "{said}"
+    );
+    // It ended when the stopped actors' processes had, not after waiting its limit out for the fallback.
+    assert!(!said.contains("had ended in time"), "{said}");
+    // Heeded, the file is gone; and nothing holds the next run off.
+    let running = dir.join("watch").join("running");
+    assert!(!end.exists() && !stop.exists() && !running.exists());
+    let first = verify_file(&journal).unwrap();
+    assert!(first.chain_ok() && first.whole());
+
+    // A file left from before, as when a run had already ended when it was
+    // asked to, is not a wish for the next run to end.
+    fs::write(&end, "").unwrap();
+    let (mut run, shown, reader) = begun(&file, 3);
+    assert!(
+        !end.exists(),
+        "one left from before is removed as a run begins"
+    );
+    assert!(run.try_wait().unwrap().is_none(), "the run goes on");
+    // While it goes on it says so, and a second run there is refused and changes nothing.
+    assert!(running.exists());
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(
+        said.contains("did not end in order, or is still going"),
+        "{said}"
+    );
+    assert!(running.exists() && run.try_wait().unwrap().is_none());
+    // A full stop is what the run ends by, though it is asked to end as well;
+    // and being asked to end then ends what the stop left running, the fallback.
+    fs::write(&stop, "anna\n").unwrap();
+    fs::write(&end, "").unwrap();
+    let asked = Instant::now();
+    let status = run.wait().unwrap();
+    reader.join().unwrap();
+    let said = shown.lock().unwrap().clone();
+    assert_eq!(status.code(), Some(3), "{said}");
+    assert!(said.contains("full_stop {"), "{said}");
+    assert!(
+        said.contains("what the full stop left running is ended"),
+        "{said}"
+    );
+    assert!(!said.contains("operator:end-file"), "{said}");
+    assert!(
+        asked.elapsed() < Duration::from_secs(30),
+        "it did not wait for the fallback"
+    );
+    // The stop holds the next run off; the wish to end and the run's mark are gone.
+    assert!(stop.exists() && !end.exists() && !running.exists());
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("a full stop is in effect"), "{said}");
+    let second = verify_file(&journal).unwrap();
+    assert!(second.chain_ok() && second.whole() && second.count > first.count);
+
+    // A wish to end that cannot be taken away is said, and the run is not reported as it was not.
+    fs::remove_file(&stop).unwrap();
+    let (mut run, shown, reader) = begun(&file, 3);
+    fs::create_dir(&end).unwrap();
+    assert_eq!(run.wait().unwrap().code(), Some(6));
+    reader.join().unwrap();
+    assert!(!end.exists(), "{}", shown.lock().unwrap());
+}
+
+/// A journal that can no longer be written ends the run, and the run's
+/// mark is left: nothing begins there again until someone has looked.
+#[cfg(unix)]
+#[test]
+fn a_run_whose_journal_fails_is_ended_and_holds_the_next_one_off() {
+    let dir = dir("journal-fails");
+    let send = json!({"op": "send", "to": "worker", "schema": "task/1", "body": {"text": "go ".repeat(40)}});
+    let mut steps = vec![send; 600];
+    steps.push(json!({"stub": "sleep", "ms": 60_000}));
+    let actors = vec![
+        actor(&dir, "planner", "deliberative", json!(steps)),
+        asleep(&dir, "worker", "deliberative", 60_000),
+    ];
+    let file = described(&dir, actors);
+    // No file of the run may grow past a limit the journal meets after it
+    // has begun; what the system does to a process that tries is ignored,
+    // so that the write fails as a full disk makes it fail.
+    let limited = "trap '' XFSZ; ulimit -f 64; exec \"$0\" \"$1\"";
+    let run = Command::new("sh")
+        .args(["-c", limited, RUN, file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stdout).into_owned();
+    assert_eq!(run.status.code(), Some(4), "{said}");
+    assert!(said.contains("the journal could not be written"), "{said}");
+    assert!(
+        said.contains("is left: no run begins here until it is removed"),
+        "{said}"
+    );
+    assert!(said.contains("ended: journal down"), "{said}");
+    let watch = dir.join("watch");
+    assert!(watch.join("running").exists() && !watch.join("stop").exists());
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("did not end in order"), "{said}");
+}
+
+/// A run that nothing was started of leaves no mark: what was wrong can be
+/// put right and the run begun.
+#[test]
+fn a_run_of_which_nothing_was_started_leaves_no_mark() {
+    let dir = dir("unmarked");
+    let mut actors = exchange(&dir);
+    actors[1]["program"] = json!("no-such-program-anywhere");
+    let file = described(&dir, actors);
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(!dir.join("watch").join("running").exists(), "{said}");
+    // Nor does one whose watchdog is no watchdog, which is found out only once the mark is made.
+    let file = described(&dir, exchange(&dir));
+    let mut run: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    run["watchdog"]["program"] = json!(STUB);
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("refused: "), "{said}");
+    assert!(!dir.join("watch").join("running").exists(), "{said}");
+    // And one that is there, whatever it is, holds a run off before the journal is touched.
+    fs::create_dir_all(dir.join("watch").join("running")).unwrap();
+    let before = fs::read(dir.join("journal.pala")).ok();
+    let file = described(&dir, exchange(&dir));
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("remove it to permit a start"), "{said}");
+    assert_eq!(fs::read(dir.join("journal.pala")).ok(), before);
+    fs::remove_dir(dir.join("watch").join("running")).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    assert!(!dir.join("watch").join("running").exists());
+}
+
 /// The operator's interrupt ends the program, not the stop: the watchdog makes the stop.
 #[cfg(unix)]
 #[test]
@@ -567,6 +773,16 @@ fn a_run_whose_program_is_ended_is_stopped_by_the_watchdog() {
     // What the kernel was writing when it was ended is whole or a torn tail, never damage.
     let report = verify_file(dir.join("journal.pala")).unwrap();
     assert!(report.chain_ok() && report.damaged_at.is_none());
+    // The run did not end in order, and its mark says so: with the stop
+    // taken away, as if the watchdog had not lived to make it, the next run
+    // is still held off.
+    let running = dir.join("watch").join("running");
+    assert!(running.exists());
+    fs::remove_file(&stop).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("did not end in order"), "{said}");
+    assert!(running.exists() && !stop.exists());
 }
 
 /// What a full stop left running runs only as long as the run's program does.
