@@ -12,6 +12,7 @@ dist/
 venv/
 *.jsonl
 kernel/target/
+confine/target/
 fuzz-failure.json
 vectors/kernel-*.json
 examples/*/journal.pala*
