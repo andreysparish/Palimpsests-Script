@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from .model import canonical_digest
+
 # Event kinds. Names, not numbers: numbering belongs to the wire profile.
 POLICY_LOADED = "policy_loaded"
 ACTOR_STARTED = "actor_started"
@@ -42,6 +44,7 @@ FULL_STOP = "full_stop"
 FULL_STOP_RESET = "full_stop_reset"
 JOURNAL_RECOVERED = "journal_recovered"
 ACTOR_EXIT = "actor_exit"
+RUN_ENDED = "run_ended"
 
 
 @dataclass(frozen=True)
@@ -66,11 +69,18 @@ class MemoryJournal:
 
     def __init__(self) -> None:
         self.events: list[Event] = []
+        self.kept: dict[str, object] = {}
 
     def append(self, ts_ns: int, kind: str, fields: Mapping[str, object]) -> Event:
         event = Event(len(self.events), ts_ns, kind, dict(fields))
         self.events.append(event)
         return event
+
+    def keep(self, digest: str, body: object) -> None:
+        """Keep what the next record names by its digest."""
+        if canonical_digest(body) != digest:
+            raise ValueError("not the digest of what was given to keep")
+        self.kept[digest] = body
 
     def kinds(self) -> list[str]:
         return [event.kind for event in self.events]
