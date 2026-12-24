@@ -8,8 +8,10 @@ import json
 import sys
 from collections.abc import Sequence
 from importlib import resources
+from pathlib import Path
 
 from . import __version__
+from .autostart import unit
 from .errors import PolicyDenied, ScriptError
 from .journal import MemoryJournal
 from .kernel import Kernel
@@ -194,6 +196,21 @@ def _demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _unit(args: argparse.Namespace) -> int:
+    text = unit(
+        Path(args.run_file),
+        program=Path(args.program) if args.program else None,
+        user=args.user,
+        path=args.path,
+        own=args.own,
+    )
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pscript", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
@@ -215,6 +232,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         "(may be given more than once)",
     )
     pack_cmd.set_defaults(run=_pack)
+
+    unit_cmd = commands.add_parser(
+        "unit", help="write out a systemd unit that begins a run as the machine starts, and never again by itself"
+    )
+    unit_cmd.add_argument("run_file", help="the run, as `pscript pack` wrote it")
+    unit_cmd.add_argument("-o", "--output", help="where to write the unit (default: standard output)")
+    unit_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
+    unit_cmd.add_argument("--user", help="who the run is carried out as (default: whoever asks)")
+    unit_cmd.add_argument("--path", help="where the run's programs are looked for (default: as it is now)")
+    unit_cmd.add_argument("--own", action="store_true", help="a unit of a user's own, for `systemctl --user`")
+    unit_cmd.set_defaults(run=_unit)
 
     demo_cmd = commands.add_parser("demo", help="run three stub actors and print the journal")
     demo_cmd.add_argument("--json", action="store_true", help="print events as JSON lines")
