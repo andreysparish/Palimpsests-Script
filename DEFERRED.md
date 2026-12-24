@@ -40,6 +40,16 @@ after the fact.
   there to be reached at all instead of each way to them being refused;
   how a run was confined, on its journal; seeing that a process has ended,
   while its pipes are held open, on systems other than Linux.
+- For a language actor: a run with a real model, and how long a pause
+  takes to reach it, measured; the chat format a model expects; choosing
+  tokens other than by the highest score, with the seed recorded; lists
+  and tables in what a model writes; text whose letters are split across
+  tokens; one model process for several actors, with a context read once
+  and shared; what the model was and how it chose, on the journal; lifting
+  a pause in a run, so that a paused actor goes on instead of ending after
+  its wait; a message too long for the context answered in some way, not
+  left; whether a tokenizer reads a text given after other text as it
+  would have read the whole.
 - For a run: what an operator can do while it goes on, beyond stopping
   everything; a limit on how long a run may take.
 - For the watchdog process: putting the report of a stop made without the
@@ -50,7 +60,28 @@ after the fact.
 - The total size of the labels on one message is not tied to the largest
   answer.
 - Loops through the board in the pre-run cycle check.
-- An independent pass over the fixes of reviews 0011, 0012, 0013 and 0014.
+- Left open by review 0016: a second name for the journal inside a
+  directory given to write, and knowing a file by what it is on Windows;
+  a place in the head file that reads as zeros counting as spoilt; why the
+  launcher could not confine, shown to the operator; on Windows, passing
+  over only "it is there already" when an AppContainer is registered,
+  saying which path's access list was left alone, and ending a process
+  whose wait failed; seeing a process ended from outside on systems other
+  than Linux; the wording where the watchdog's directory cannot be looked
+  at.
+- Tests for fixes that none notices when taken out: the catching up when
+  a journal is opened again; the clearing of a place when a record is
+  taken back; the second reading of the head file; removing what a failed
+  making of a head file left; a `stop` file that cannot be looked at; a
+  full stop while actors are being started; lines that never wait; the
+  launcher making a path whole; only whole directories being taken from
+  `PATH`; programs known by what they are; the one draw in the id of an
+  opening.
+- Left open by review 0017: counting against a budget in less than one
+  look at everything kept, or a bound on `over`; steps let through while
+  the journal has failed and nothing has yet found out; the reference
+  kernel's cost under large budgets, not measured.
+- An independent pass over the fixes of reviews 0016 and 0017.
 
 ## Not started on purpose
 
