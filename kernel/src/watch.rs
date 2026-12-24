@@ -198,9 +198,12 @@ pub(crate) fn latch(dir: &Path, operator: &str, via: &str) -> bool {
     made.is_ok() || present(&path)
 }
 
-/// Whether there is anything at the path, whatever it is.
-fn present(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+/// Whether there is anything at the path, whatever it is. A path that
+/// cannot be looked at, other than for not being there, counts as there:
+/// a stop that cannot be seen to be absent is a stop.
+pub fn present(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    !matches!(fs::symlink_metadata(path), Err(error) if matches!(error.kind(), NotFound | NotADirectory))
 }
 
 // ---- the watchdog's side ------------------------------------------------------
