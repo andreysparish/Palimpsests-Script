@@ -513,17 +513,9 @@ pub struct Finding {
     pub text: String,
 }
 
-/// Groups of actors that can message each other in a loop.
-fn message_cycles(policy: &Policy) -> BTreeSet<Names> {
-    let mut edges: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for rule in &policy.messages {
-        for sender in &rule.senders {
-            edges
-                .entry(sender)
-                .or_default()
-                .extend(rule.receivers.iter().map(String::as_str));
-        }
-    }
+/// The groups of actors that can each reach every other of the group, and
+/// itself, along the edges.
+fn cycles(edges: &BTreeMap<&str, BTreeSet<&str>>) -> BTreeSet<Names> {
     let reach: BTreeMap<&str, BTreeSet<&str>> = edges
         .keys()
         .map(|&start| {
@@ -780,32 +772,80 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
         }
     }
 
+    // A value goes round between actors by messages, and by the board: one
+    // actor writes an area, another reads it and passes something on, by a
+    // message or by an area of its own. A budget limits how fast an actor
+    // does one of these, and pauses the actor that goes over it; nothing but
+    // an operator lets it go on. So a pass is limited where a budget is on
+    // it: on the sender's messages, on the writer's writing, on the
+    // reader's reading. Those passes are left out, and a loop that is still
+    // there has nothing in the policy to limit it. An actor reading what it
+    // wrote itself is not a loop between actors.
     let stoppable: Names = manifests
         .iter()
         .filter(|m| !m.cls.protected())
         .map(|m| m.id.clone())
         .collect();
-    let budgeted: BTreeSet<&str> = policy
-        .stops
-        .iter()
-        .filter(|r| r.budget.as_deref() == Some("messages"))
-        .map(|r| r.target.as_str())
-        .collect();
-    let bounded: Names = if budgeted.contains(ALL) {
-        stoppable
-    } else {
-        stoppable
-            .into_iter()
-            .filter(|id| budgeted.contains(id.as_str()))
-            .collect()
+    let budgeted = |counter: &str| -> Names {
+        let targets: BTreeSet<&str> = policy
+            .stops
+            .iter()
+            .filter(|r| r.budget.as_deref() == Some(counter))
+            .map(|r| r.target.as_str())
+            .collect();
+        let all = targets.contains(ALL);
+        let on = |id: &&String| all || targets.contains(id.as_str());
+        stoppable.iter().filter(on).cloned().collect()
     };
-    for group in message_cycles(policy) {
-        if group.is_disjoint(&bounded) {
+    let sending = budgeted("messages");
+    let writing = budgeted("board_patches");
+    let reading = budgeted("board_reads");
+    let mut sends: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for rule in &policy.messages {
+        for sender in rule.senders.iter().filter(|id| !sending.contains(*id)) {
+            sends
+                .entry(sender)
+                .or_default()
+                .extend(rule.receivers.iter().map(String::as_str));
+        }
+    }
+    let mut writes: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for rule in &policy.boards {
+        for writer in rule.writers.iter().filter(|id| !writing.contains(*id)) {
+            let readers = rule.readers.iter();
+            let readers = readers.filter(|reader| *reader != writer && !reading.contains(*reader));
+            writes
+                .entry(writer)
+                .or_default()
+                .extend(readers.map(String::as_str));
+        }
+    }
+    for group in cycles(&sends) {
+        let names: Vec<&str> = group.iter().map(String::as_str).collect();
+        found.push(Finding {
+            code: "unbounded-cycle",
+            text: format!(
+                "actors {} can message each other in a loop with no \"messages\" budget",
+                names.join(", ")
+            ),
+        });
+    }
+    let mut both = sends;
+    for (&writer, readers) in &writes {
+        let passes = both.entry(writer).or_default();
+        passes.extend(readers.iter().copied());
+    }
+    for group in cycles(&both) {
+        let through_the_board = group.iter().any(|actor| {
+            let readers = writes.get(actor.as_str());
+            readers.is_some_and(|readers| readers.iter().any(|reader| group.contains(*reader)))
+        });
+        if through_the_board {
             let names: Vec<&str> = group.iter().map(String::as_str).collect();
             found.push(Finding {
-                code: "unbounded-cycle",
+                code: "unbounded-board-cycle",
                 text: format!(
-                    "actors {} can message each other in a loop with no \"messages\" budget",
+                    "actors {} can pass values round in a loop through the board with no budget on it: among them, put a \"board_patches\" budget on one that writes, a \"board_reads\" budget on one that reads, or a \"messages\" budget on one that sends",
                     names.join(", ")
                 ),
             });
@@ -855,6 +895,100 @@ mod tests {
             let codes: Vec<_> = check(&policy, &[]).iter().map(|f| f.code).collect();
             assert_eq!(codes, ["bad-rule"], "case {n}");
         }
+    }
+
+    #[test]
+    fn loops_are_named_with_their_actors_and_in_order() {
+        let manifests: Vec<ActorManifest> = [("a", "deliberative"), ("b", "deliberative"), ("c", "deliberative"), ("d", "fallback"), ("e", "deliberative")]
+            .iter()
+            .map(|(id, class)| {
+                let actor = json!({"actor": {"id": id, "class": class}, "ports": {"in": {"t": "task/1"}, "out": {"t": "task/1"}}});
+                crate::model::parse_manifest(&actor).unwrap()
+            })
+            .collect();
+        let with = |stops: Value| {
+            let policy = parse_policy(&json!({
+                "version": 1,
+                "schema": {"task/1": {"text": "str"}},
+                "allow": {
+                    "message": [
+                        {"from": ["c", "e"], "to": ["c", "e"], "schema": "task/1"},
+                        {"from": "a", "to": "a", "schema": "task/1"},
+                    ],
+                    "board": [
+                        {"area": "x", "write": ["c", "a"], "read": ["a", "c", "b"]},
+                        {"area": "y", "write": "b", "read": "a"},
+                        {"area": "z", "write": "c", "read": "c"},
+                        {"area": "u", "write": "d", "read": "e"},
+                        {"area": "v", "write": "e", "read": "d"},
+                    ],
+                },
+                "stop": stops,
+            }))
+            .unwrap();
+            let found = check(&policy, &manifests);
+            found
+                .into_iter()
+                .map(|f| (f.code, f.text))
+                .collect::<Vec<_>>()
+        };
+        let on = |target: &str, budget: &str| json!({"when": {"budget": budget, "over": 5, "window_ms": 60000}, "target": target, "level": "pause"});
+        let board = |names: &str| {
+            let text = format!("actors {names} can pass values round in a loop through the board with no budget on it: among them, put a \"board_patches\" budget on one that writes, a \"board_reads\" budget on one that reads, or a \"messages\" budget on one that sends");
+            ("unbounded-board-cycle", text)
+        };
+        let messages = |names: &str| {
+            let text = format!(
+                "actors {names} can message each other in a loop with no \"messages\" budget"
+            );
+            ("unbounded-cycle", text)
+        };
+        // With nothing on any of it: the loops of messages, then the loops
+        // through the board, each group once and in the order of its names.
+        // a, b and c hang together by the first area; d and e are joined to
+        // them by c and e messaging.
+        assert_eq!(
+            with(json!([])),
+            [messages("a"), messages("c, e"), board("a, b, c, d, e")]
+        );
+        // A budget on messages parts the two; one on something else does nothing.
+        let parted = [board("a, b, c"), board("d, e")];
+        assert_eq!(with(json!([on("@all", "messages")])), parted);
+        assert_eq!(
+            with(json!([on("@all", "messages"), on("@all", "steps")])),
+            parted
+        );
+        // On writing: b alone leaves a and c, by the first area's second writer.
+        assert_eq!(
+            with(json!([on("@all", "messages"), on("b", "board_patches")])),
+            [board("a, c"), board("d, e")]
+        );
+        // On everyone's writing: the fallback is not limited, but what e writes back to it is.
+        assert_eq!(
+            with(json!([on("@all", "messages"), on("@all", "board_patches")])),
+            []
+        );
+        // On reading, likewise. And a budget on the fallback itself limits nothing.
+        assert_eq!(
+            with(json!([on("@all", "messages"), on("@all", "board_reads")])),
+            []
+        );
+        assert_eq!(
+            with(json!([
+                on("@all", "messages"),
+                on("a", "board_reads"),
+                on("c", "board_reads")
+            ])),
+            [board("d, e")]
+        );
+        assert_eq!(
+            with(json!([
+                on("@all", "messages"),
+                on("d", "board_patches"),
+                on("d", "board_reads")
+            ]))[2..],
+            parted
+        );
     }
 
     #[test]
