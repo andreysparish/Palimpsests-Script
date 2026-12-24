@@ -156,6 +156,77 @@ fn every_call_an_actor_has_is_made_as_that_actor() {
     assert_eq!(of("stop_effect")[0]["cause"], "request:a");
 }
 
+/// An actor that asks before each step of its work is stopped between two
+/// of them: by a budget on its steps, or by anyone who may stop it.
+#[test]
+fn a_step_is_asked_for_and_the_answer_is_where_a_stop_reaches_the_actor() {
+    let policy = parse_policy(&json!({
+        "version": 1,
+        "stop": [{"when": {"budget": "steps", "over": 3, "window_ms": 1000}, "target": "a", "level": "pause"}],
+    }))
+    .unwrap();
+    let manifests = ["a", "b"]
+        .iter()
+        .map(|id| parse_manifest(&json!({"actor": {"id": id, "class": "deliberative"}})).unwrap())
+        .collect();
+    let mut k = Kernel::new(policy, manifests, MemoryJournal::default(), Box::new(|| 7)).unwrap();
+    let k = &mut k;
+    k.start().unwrap();
+    let recorded = |k: &Kernel<MemoryJournal>| k.journal().events.len();
+    let before = recorded(k);
+    // Three may be taken, and leave nothing on the record.
+    for id in 1..=3 {
+        let step = json!({"id": id, "op": "step"});
+        assert_eq!(ask(k, "a", step), json!({"id": id, "r": "ok", "v": null}));
+    }
+    assert_eq!(recorded(k), before);
+    // The fourth is over the budget: the actor is paused, and that is recorded once.
+    let step = json!({"id": 4, "op": "step"});
+    assert_eq!(
+        ask(k, "a", step.clone()),
+        json!({"id": 4, "r": "not_running"})
+    );
+    let paused = recorded(k);
+    assert_eq!(paused, before + 1);
+    for _ in 0..5 {
+        assert_eq!(
+            ask(k, "a", step.clone()),
+            json!({"id": 4, "r": "not_running"})
+        );
+    }
+    // Asking again and again while paused fills nothing: one refusal is recorded.
+    assert_eq!(recorded(k), paused + 1);
+    // An actor with no budget on its steps takes as many as it likes, unrecorded,
+    // until it is stopped; then it is told at its next step.
+    for _ in 0..100 {
+        assert_eq!(
+            ask(k, "b", step.clone()),
+            json!({"id": 4, "r": "ok", "v": null})
+        );
+    }
+    assert_eq!(recorded(k), paused + 1);
+    k.operator_stop("op", "b", pscript_kernel::policy::StopLevel::Stop, "")
+        .unwrap();
+    assert_eq!(
+        ask(k, "b", step.clone()),
+        json!({"id": 4, "r": "not_running"})
+    );
+    // Resumed, the first actor goes on, with its budget afresh.
+    k.operator_resume("op", "a").unwrap();
+    assert_eq!(
+        ask(k, "a", step.clone()),
+        json!({"id": 4, "r": "ok", "v": null})
+    );
+    // A step takes nothing else with it.
+    let more = json!({"id": 5, "op": "step", "tokens": 3});
+    let before = recorded(k);
+    assert_eq!(ask(k, "a", more), json!({"id": 5, "r": "error"}));
+    assert_eq!(recorded(k), before + 1);
+    // After a full stop no step is taken by anyone.
+    k.full_stop("op", "test");
+    assert_eq!(ask(k, "a", step), json!({"id": 4, "r": "latched"}));
+}
+
 #[test]
 fn a_request_written_wrongly_is_answered_with_error_and_recorded_against_its_actor() {
     let wrong = [
