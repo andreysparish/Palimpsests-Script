@@ -88,10 +88,14 @@ Both have the same parts:
 
 ## What it does not do yet
 
-- No real model has been run under it here. The language actor is written
-  against the Palimpsests library's backend over llama.cpp and tried with a
-  model that has no weights. How long a pause takes to reach a real model
-  is one pass over it, and has not been measured in time.
+- No model with learned weights has been run under it. The language actor
+  has been run through the Palimpsests library and llama.cpp on model
+  files with a real tokenizer and weights drawn at random, in the shapes
+  of real small models, which is enough to try the path and to time it:
+  on two processors a stop waited at most 0.64 s to be heard by an actor
+  on a network of 1.1 billion weights, and 0.25 s with less read at once
+  (`docs/measured/0001-a-pause-and-a-model.md`). Whether what a real
+  model writes under the grammar is worth reading is not shown.
 - A language actor that asks before every pass is paused between two. A
   paused one waits for a set time and then ends: nothing in `pscript-run`
   lifts a pause yet. One
@@ -217,7 +221,21 @@ where this Python environment is, since the actors are confined and are
 made of a package installed there. For a model in a GGUF file, install
 `palimpsests-script[native]`, and in an actor's description write
 `"backend": {"kind": "llamacpp", "model": "model.gguf"}` and name the file
-in its `reads`. That path has not been run here. `policy.toml` there bounds
+in its `reads`. Or, with one command, on any model in a file:
+
+```
+pip install ".[native]"
+python tools/model_run.py /path/to/model.gguf
+```
+
+It makes the run in a directory of its own, starts it, and prints what
+went through the kernel and how long each actor's passes over the model
+took; `--pause-at 20` pauses the worker in the middle of its work, and
+`--stop-after 10` makes the `stop` file while the models are at it. An
+actor whose description names a `report` leaves a file saying how it
+ended and why: nothing an actor prints reaches whoever runs it.
+`tools/make_gguf.py` makes a model file of a given shape with weights
+drawn at random, for trying this without a model. `policy.toml` there bounds
 how many passes over its model the worker may make in a minute: over that,
 it is paused between two. It then waits for the time its description sets
 (`wait_s`, which also has to cover another actor loading its model) and
