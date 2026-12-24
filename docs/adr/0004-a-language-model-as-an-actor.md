@@ -30,7 +30,7 @@ and always the highest scored. It has no way to hold the choice to a form.
 - A language actor asks before every pass over its model. A pass gives one
   token to write; what the model is to read first is given to it in
   stretches of 32 tokens, a pass each. So a pause reaches it between two
-  passes, and a bound on how much work it may do is kept by the kernel and
+  passes, and the count of the steps it asks for is kept by the kernel and
   not by the actor. What is counted is passes, not tokens written: reading
   a long message costs steps too.
 - This is asked of the actor, not forced on it: an actor that does not ask
@@ -85,6 +85,13 @@ and always the highest scored. It has no way to hold the choice to a form.
   `pscript-run` lifts a pause yet, so under it a pause of a language actor
   ends that actor after its wait. The same time is how long it waits for a
   message, so it has to cover another actor loading its model.
+- A step is not an effect and writes nothing, so it does not find out that
+  the journal has failed: an actor under no budget goes on being let
+  through until something that does write is asked for.
+- What is counted against a budget is looked through at every step. A
+  budget of a hundred thousand steps costs nothing that shows beside a
+  token; one of a million costs a few per cent, and holds the kernel for
+  most of a millisecond at each step. No bound is put on `over`.
 - Whether a model's tokenizer puts a space before the first word of a text
   that follows other text, and so whether what is read is exactly what
   would have been read in one piece, has not been looked at with a real
