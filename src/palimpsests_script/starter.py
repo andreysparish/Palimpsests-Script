@@ -24,9 +24,12 @@ from importlib import resources
 from pathlib import Path
 
 from .errors import ScriptError
+from .keys import make_key
 
 # What every actor's process may write: where it leaves the report of how it ended.
 OUT = "out"
+# Where a made run keeps the key of its journal's head file.
+KEY = "keys/journal.key"
 
 
 def _root() -> Path:
@@ -99,6 +102,8 @@ def _fill(where: Path, profile: str, about: dict, model: Path | None, n_ctx: int
     """Put the run's files into `where`, which is empty, and pack the run."""
     actors = [actor["id"] for actor in about["actor"]]
     (where / OUT).mkdir()
+    (where / KEY).parent.mkdir(mode=0o700)
+    make_key(where / KEY)
     (where / "policy.toml").write_text(about["policy"], encoding="utf-8", newline="\n")
     for kept in about["actor"]:
         actor, described = kept["id"], dict(kept["told"])
@@ -118,6 +123,9 @@ def _fill(where: Path, profile: str, about: dict, model: Path | None, n_ctx: int
         "#     pscript pack run.toml -o run.json --reads <where Python is installed>",
         'policy = "policy.toml"',
         'journal = "journal.pala"',
+        "# The key the journal's head file is marked with. Keep it: without it the",
+        "# journal is not continued, and not checked in full. No actor is given it.",
+        f"journal_key = {_quoted(KEY)}",
         "",
         "[watchdog]",
         'dir = "watch"',
