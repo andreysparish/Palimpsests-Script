@@ -1,0 +1,35 @@
+# One run with two actors that are language models. Each is the same program,
+# told what to be by a description of its own (planner.json, worker.json).
+#
+# As it stands the model is a toy: it has no weights and writes words by a
+# fixed rule, so the run is the same everywhere and needs nothing but Python.
+# For a model in a file, say so in the description:
+#
+#     "backend": {"kind": "llamacpp", "model": "model.gguf", "n_ctx": 4096}
+#
+# install the library that reaches it (pip install "palimpsests-script[native]"),
+# and name the model's file in the actor's `reads` below.
+#
+# Every actor's process is confined: it reads its description and nothing
+# else here. Where the Python packages of this machine are installed is not
+# known to this file; it is given when the run is packed:
+#
+#     pscript pack run.toml --reads /path/to/the/environment -o run.json
+policy = "policy.toml"
+journal = "journal.pala"
+
+[watchdog]
+dir = "watch"
+silence_ms = 5000
+
+[[actor]]
+manifest = "planner.toml"
+program = "python3"
+args = ["-m", "palimpsests_script.language", "planner.json"]
+reads = ["planner.json"]
+
+[[actor]]
+manifest = "worker.toml"
+program = "python3"
+args = ["-m", "palimpsests_script.language", "worker.json"]
+reads = ["worker.json"]
