@@ -102,8 +102,38 @@
   program is started through `sandbox-exec` with a profile that names what
   it may read, run and write and refuses the rest. A run on macOS is
   confined unless it says `confine = "none"`.
+- An actor can ask the kernel before each step of its own work (`step`). A
+  step that may be taken is not recorded; it is counted, so a policy can
+  bound it (`budget = "steps"`), and a paused or stopped actor is told when
+  it asks. In both kernels, the vectors and the fuzzer. What is counted
+  against a budget is kept only for an actor a rule can stop, and only as
+  long as that actor's own rules look back.
+- An actor that is a language model (`palimpsests_script.language`,
+  `pscript-language-actor`): it asks before every pass over its model, writes each
+  message under the grammar of its schema so that the kernel can always
+  read it, and takes the highest-scored token the grammar allows. With a
+  model that has no weights, for trying it without one, and the
+  Palimpsests library's backend over llama.cpp for a model in a file
+  (`palimpsests-script[native]`; not run here). Example: `examples/language`.
+- `pscript pack --reads PATH` names what every actor may read besides its
+  own, such as where Python packages are installed.
 - An actor's process is confined on Windows too: its program runs in an
   AppContainer, which is allowed the paths given to it and nothing else of
   the user's, and no network. The paths are opened to it by an entry in
   their access lists, which stays. A run on Windows is confined unless it
   says `confine = "none"`.
+- Confinement on Linux refuses more: shared memory, semaphores and queues
+  by number as well as by name; changing the priority or disk class of all
+  of a user's processes at once; a session or process group of its own, so
+  that what a confined actor starts cannot leave what a stop ends.
+- An actor's process ended from outside by the signal the kernel itself
+  ends with is recorded as that, not as ended by the kernel, and the run
+  fails (Linux).
+- An exit told to a kernel before any start, or after one that failed, is
+  recorded by the next start that works.
+- On Windows each actor has an AppContainer of its own, though its program
+  and paths be another's.
+- A tail is not set aside without the head file while that lies beside the
+  journal. Making a head file never writes through what lies under the
+  name it is first written as. A journal path that is a pipe is refused,
+  not waited on.
