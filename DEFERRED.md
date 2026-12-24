@@ -9,11 +9,12 @@ Nothing here blocks work on the code.
 |---|---|---|
 | 1 | Licence | Decided: Apache-2.0 (`LICENSE`, `NOTICE`) |
 | 2 | Terms for outside contributions | Decided: the project's licence and the Developer Certificate of Origin (`CONTRIBUTING.md`) |
-| 3 | Journal events: a profile of their own, or a revision of an existing one | Decided: a versioned profile kept in this repository, fixed at the release. Not built yet: events are named, not numbered, behind a seam |
+| 3 | Journal events: a profile of their own, or a revision of an existing one | Decided and built: a versioned profile kept in this repository (`profile/pscript-events.json`), named by every event and built into the kernel. At version 0 until the release, which fixes it as version 1 |
 | 4 | Whether message bodies are always stored | Decided and built: digests in the journal; what they are digests of in a directory beside it, kept by default and removable |
 | 5 | What the full stop's safe state is for a software-only run | Decided and built: every actor's process ended, nothing going out, a last record in the journal, the `stop` file left for the operator |
 | 6 | What follows when a fallback actor's process ends during a run | Decided and built: a full stop, if an actor a stop reaches is still there |
 | 7 | Whether a run cut off by the machine losing power begins again by itself | Decided: held off, unless the run asks to be begun again. Not built: it was written and taken out again. That the machine ended a run can only be concluded from nothing saying otherwise, and two reviews each found a way for nothing to be left to say so (review 0021). It needs a design of its own |
+| 8 | Where the key for the journal's head file is kept | Decided and built for the first release: a file that no actor is given (`journal_key`). A key held by the machine's hardware is for the release after it |
 
 ## Repository settings
 
@@ -29,10 +30,29 @@ after the fact.
 
 ## Next in the code, no decision needed
 
-- For the PALA-1 journal: a head that is signed or witnessed, so that it
-  holds against someone who can write both files; encryption of bodies. The
-  writer and its head file are there; decision 3 decides only what the
-  event bodies are called in a profile.
+- For the PALA-1 journal: a head that is witnessed outside the machine,
+  or counted by something that cannot be turned back, so that both files
+  put back to an earlier state are seen; a signature in place of the one
+  secret, so that checking a journal does not take what writing it takes;
+  a key held by the machine's hardware; encryption of bodies. The head
+  file's marks can be made with a key that is a file.
+- For the key: after a loss of power between a record and its mark the
+  run waits for a hand (`--set-aside`); a design in which the mark is made
+  first would not, and would cost the telling of a last record cut off
+  from one that never arrived. Someone who can write only the head file
+  can make the last record be set aside by spoiling its mark. A hard link
+  to the key under a path given to an actor is not looked for. Whether a
+  journal is one that is kept with a key is known from the run's file
+  alone: read back without `--key`, a journal and head file put in its
+  place that were made without a key pass, and say so. Nothing is asked
+  of who owns the key's file or its directory; nothing is asked of who
+  may read its file on Windows; the
+  key stays in the memory of the run's program for as long as the run
+  goes on, and is not wiped from it; a key cannot be changed for another
+  in a journal that goes on.
+- For the profile of events: it is read by the kernel in Rust and, for
+  the reference, by a tool; the Python package does not carry it. Its
+  version 0 is not fixed.
 - For the process boundary: taking off again what a confined run on
   Windows leaves (entries in access lists, the AppContainer's
   registration); on macOS, the system's settings narrowed to what a
@@ -126,7 +146,16 @@ after the fact.
   together, which the telling of earlier exits must not turn in a circle;
   the profiles run with a model that has learned weights, and whether the
   time their actors wait is enough for one.
-- An independent pass over the fixes of reviews 0016 to 0020 and 0022, and
+- Left open by review 0023: the mark for no records is the same for
+  every journal of one key, and beside an emptied journal it passes; with
+  both files removed a run begins a new journal and nothing says there
+  was one; events that name another version of the profile are counted
+  and not judged; `via`, `how`, `cause`, `what` and `reason` are any
+  text; what a loss of power really leaves in a head file kept with a
+  key was built by hand and not tried; that the opening after a failed
+  write empties a spoilt place before it cuts is not reached by any test.
+- An independent pass over the fixes of reviews 0016 to 0020 and 0022, the
+  fixes that followed the second pass of review 0023, and
   over what followed the second pass of review 0021: the option taken out,
   and each profile kept whole in one file.
 
