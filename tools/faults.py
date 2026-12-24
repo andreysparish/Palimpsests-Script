@@ -636,7 +636,11 @@ FAULTS = [
         "        if launcher.is_none() && spawn.confine.is_some() {",
         "        if launcher.is_none() && spawn.confine.is_none() {",
     ),
-    ("run", '        None => cfg!(target_os = "linux"),', "        None => false,"),
+    (
+        "run",
+        '        None => cfg!(any(target_os = "linux", target_os = "macos", windows)),',
+        "        None => false,",
+    ),
     ("run", '        Some(Some("none")) => false,', '        Some(Some("none")) => true,'),
     (
         "run",
@@ -656,12 +660,64 @@ FAULTS = [
         "                    path.canonicalize()\n",
         "                    (if path.exists() { Ok(path.clone()) } else { Err(()) })\n",
     ),
-    ("bin/pscript-launch", "                spec.reads.push(real);", ""),
+    ("bin/pscript-launch", "                spec.reads.push(real.clone());", ""),
     ("bin/pscript-launch", "            return ExitCode::from(124);\n", ""),
     (
         "bin/pscript-launch",
         '            Some("--write") => &mut spec.writes,',
         '            Some("--write") => &mut spec.reads,',
+    ),
+    ("confine:macos", '        "(deny default)".into(),', '        "(allow default)".into(),'),
+    ("confine:macos", "        if letter == '\"' || letter == '\\\\' {", "        if letter == '\\\\' {"),
+    ("confine:macos", "        if letter == '\"' || letter == '\\\\' {", "        if letter == '\"' {"),
+    (
+        "confine:macos",
+        'let kind = if is_dir { "subpath" } else { "literal" };',
+        'let kind = if is_dir { "literal" } else { "subpath" };',
+    ),
+    ("confine:macos", "path.is_absolute() && !text.chars().any(char::is_control)", "path.is_absolute()"),
+    (
+        "confine:macos",
+        "path.is_absolute() && !text.chars().any(char::is_control)",
+        "!text.chars().any(char::is_control)",
+    ),
+    (
+        "confine:macos",
+        '            "(allow file-read* file-map-executable process-exec {})",\n            named(path, *is_dir)?',
+        '            "(allow file-read* file-write* file-map-executable process-exec {})",\n            named(path, *is_dir)?',
+    ),
+    (
+        "confine:windows",
+        "line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));",
+        "line.extend(std::iter::repeat_n(BACKSLASH, backslashes));",
+    ),
+    (
+        "confine:windows",
+        "line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));",
+        "line.extend(std::iter::repeat_n(BACKSLASH, 1));",
+    ),
+    (
+        "confine:windows",
+        "        line.extend(std::iter::repeat_n(BACKSLASH, backslashes));\n        line.push(QUOTE);",
+        "        line.push(QUOTE);",
+    ),
+    ("confine:windows", "                backslashes = 0;\n", ""),
+    ("confine:windows", "        if part.contains(&0) {", "        if part.is_empty() {"),
+    (
+        "confine:windows",
+        "        take(starts_in.as_os_str().as_encoded_bytes());\n",
+        "",
+    ),
+    (
+        "confine:windows",
+        'extension.eq_ignore_ascii_case("bat") || extension.eq_ignore_ascii_case("cmd")',
+        'extension.eq_ignore_ascii_case("bat")',
+    ),
+    ("confine:windows", "                take(&(bytes.len() as u64).to_le_bytes());\n", ""),
+    (
+        "confine:macos",
+        '        "(deny file-read* file-map-executable process-exec {})",',
+        '        "(allow file-read* file-map-executable process-exec {})",',
     ),
 ]
 
