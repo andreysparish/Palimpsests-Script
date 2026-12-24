@@ -141,6 +141,9 @@ class ToyBackend:
     def detokenize(self, tokens: Sequence[int]) -> str:
         return "".join(VOCABULARY[token] for token in tokens)
 
+    def n_tokens(self) -> int:
+        return len(VOCABULARY)
+
     def decode(self, entries: Sequence[Any]) -> dict[int, list[float]]:
         scores = {}
         for entry in entries:
