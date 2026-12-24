@@ -25,6 +25,7 @@ it has no token that could begin one, nothing is written at all.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -64,10 +65,26 @@ def top(scores: Any) -> int:
 
 
 class Writer:
-    def __init__(self, backend: Backend, step: Callable[[], None], limit: int = 4096) -> None:
+    def __init__(
+        self,
+        backend: Backend,
+        step: Callable[[], None],
+        limit: int = 4096,
+        clock: Callable[[], float] = time.perf_counter,
+        read_at_once: int = READ_AT_ONCE,
+    ) -> None:
         self._backend = backend
         self._step = step
         self._limit = limit
+        # Fewer at once is a shorter wait for a stop and a slower reading:
+        # a model reads many tokens in one pass far faster than one by one.
+        self._at_once = max(1, read_at_once)
+        self._clock = clock
+        # How long each pass took, in seconds: those over one token, and
+        # those over several (with how many). Most of the first are a token
+        # the model has just written, and all of the second are reading.
+        self.single: list[float] = []
+        self.several: list[tuple[int, float]] = []
         self._held = 0  # tokens the model has been given
         self._waiting: list[int] = []  # tokens it is still to be given
         self._pieces: list[str] = []  # the text of every token, once known
@@ -91,7 +108,13 @@ class Writer:
         """One pass over some tokens, asked for first. One step."""
         self._step()
         entry = Entry(SEQUENCE, tuple(tokens), start_pos=self._held, wants_logits=wanted)
+        began = self._clock()
         scores = self._backend.decode([entry])
+        took = self._clock() - began
+        if len(tokens) == 1:
+            self.single.append(took)
+        else:
+            self.several.append((len(tokens), took))
         self._held += len(tokens)
         return scores.get(SEQUENCE)
 
@@ -101,17 +124,60 @@ class Writer:
             raise ValueError("the model has been given nothing to go on from")
         if self._held + len(self._waiting) > self._limit:
             raise ContextFull(f"{self._held + len(self._waiting)} tokens, and the model holds {self._limit}")
-        while len(self._waiting) > READ_AT_ONCE:
-            self._pass(self._waiting[:READ_AT_ONCE], wanted=False)
-            del self._waiting[:READ_AT_ONCE]
+        while len(self._waiting) > self._at_once:
+            self._pass(self._waiting[: self._at_once], wanted=False)
+            del self._waiting[: self._at_once]
         scores = self._pass(self._waiting, wanted=True)
         self._waiting = []
         if not self._pieces:
-            self._pieces = [self._backend.detokenize([token]) for token in range(len(scores))]
-            for token, piece in enumerate(self._pieces):
-                if piece:
-                    self._by_first.setdefault(piece[0], []).append(token)
+            self._know(len(scores))
         return scores
+
+    def _know(self, count: int) -> None:
+        """Turn every token into its text, once."""
+        self._pieces = [self._backend.detokenize([token]) for token in range(count)]
+        for token, piece in enumerate(self._pieces):
+            if piece:
+                self._by_first.setdefault(piece[0], []).append(token)
+
+    def learn(self, grammar: Grammar) -> None:
+        """Do now what would otherwise be done between two steps.
+
+        Turning a whole vocabulary into text, and sorting out which tokens
+        can stand in a text, takes a model with many tokens a good part of
+        a second. Done when it first comes up, that is time between two
+        asks in which a stop is not heard. So it is done before the first
+        step, where the backend says how many tokens it has.
+        """
+        count = getattr(self._backend, "n_tokens", None)
+        if not self._pieces and callable(count):
+            self._know(int(count()))
+        if not self._pieces:
+            return
+        at = grammar.start()
+        while not grammar.complete(at):
+            if grammar.kind(at) == "str":
+                self._text(grammar, at.part)
+            more = grammar.fixed(at) or grammar.finish(at)
+            moved = grammar.advance(at, more)
+            if moved is None:  # pragma: no cover - the grammar takes its own endings
+                return
+            at = moved
+
+    def _text(self, grammar: Grammar, part: int) -> tuple[list[int], list[int], list[int]]:
+        """The tokens that can stand in the text at a part: plain ones with their lengths, and those that end it."""
+        key = (grammar, part)
+        if key not in self._texts:
+            empty = Position(part, 0)
+            plain, lengths, ending = [], [], []
+            for token, piece in enumerate(self._pieces):
+                if '"' in piece:
+                    ending.append(token)
+                elif piece and (moved := grammar.advance(empty, piece)) is not None and moved.part == part:
+                    plain.append(token)
+                    lengths.append(len(piece))
+            self._texts[key] = (plain, lengths, ending)
+        return self._texts[key]
 
     def _allowed(self, grammar: Grammar, at: Position) -> list[int]:
         """The tokens whose text may be written at a position, in rising order."""
@@ -134,18 +200,7 @@ class Writer:
             return tokens
         # Text: most tokens are plain letters, and whether one fits is only a
         # matter of its length. Those are sorted out once for each place.
-        key2 = (grammar, at.part)
-        if key2 not in self._texts:
-            empty = Position(at.part, 0)
-            plain, lengths, ending = [], [], []
-            for token, piece in enumerate(pieces):
-                if '"' in piece:
-                    ending.append(token)
-                elif piece and (moved := grammar.advance(empty, piece)) is not None and moved.part == at.part:
-                    plain.append(token)
-                    lengths.append(len(piece))
-            self._texts[key2] = (plain, lengths, ending)
-        plain, lengths, ending = self._texts[key2]
+        plain, lengths, ending = self._text(grammar, at.part)
         room = grammar.room(at)
         fitting = [token for token, length in zip(plain, lengths, strict=True) if length <= room]
         closing = [token for token in ending if grammar.advance(at, pieces[token]) is not None]
