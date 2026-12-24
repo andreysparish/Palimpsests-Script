@@ -23,7 +23,9 @@ from .model import ActorClass, ActorManifest, OnStop, Schema, canonical_digest
 ALL = "@all"
 
 # What a budget can count. An unknown name would be a rule that never fires.
-COUNTERS = frozenset({"messages", "tool_calls", "board_patches", "board_reads", "signals", "stop_requests", "denials"})
+COUNTERS = frozenset(
+    {"messages", "steps", "tool_calls", "board_patches", "board_reads", "signals", "stop_requests", "denials"}
+)
 
 # A budget that could never fire would bound nothing, so its numbers are kept sane.
 MAX_OVER = 1_000_000
