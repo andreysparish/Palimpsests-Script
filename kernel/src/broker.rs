@@ -670,6 +670,12 @@ impl<J: Journal> Broker<J> {
     /// With a watchdog, it stops everything too, and its latch is set.
     pub fn full_stop(&mut self, operator: &str, via: &str) {
         self.kernel.full_stop(operator, via);
+        self.follow(operator, via);
+    }
+
+    /// The kernel has made a full stop: the watchdog is told, its latch is
+    /// set, and the processes are made to follow.
+    fn follow(&mut self, operator: &str, via: &str) {
         self.followed = self.link.is_some();
         if let Some(link) = self.link.as_mut() {
             link.stop(operator, via);
@@ -790,6 +796,17 @@ impl<J: Journal> Broker<J> {
         if !self.channels[index].open {
             return;
         }
+        // What follows from a fallback's exit depends on who is still
+        // there. An actor whose process has ended already, and whose exit
+        // has not been told yet, is not: it is told first.
+        if self.kernel.is_protected(&self.channels[index].actor) {
+            for other in 0..self.channels.len() {
+                let channel = &self.channels[other];
+                if channel.open && !self.kernel.is_protected(&channel.actor) && channel.exited() {
+                    self.gone(other, "closed");
+                }
+            }
+        }
         // A process the watchdog ended did not end by itself. The watchdog
         // signals before it tells, so it is asked: if it has made its stop,
         // that stop comes first, and ends this process's channel as the
@@ -830,7 +847,15 @@ impl<J: Journal> Broker<J> {
             None => why.to_string(),
         };
         // Not serving, the kernel has nothing to record this in; the processes are what matters then.
-        let _ = self.kernel.actor_exit(&channel.actor, &why);
+        let actor = channel.actor.clone();
+        let latched = self.kernel.latched();
+        let _ = self.kernel.actor_exit(&actor, &why);
+        // A fallback that ended with actors still there is a full stop the
+        // kernel made by itself: the watchdog and the processes follow it.
+        if !latched && self.kernel.latched() {
+            let (operator, via) = crate::kernel::FALLBACK_ENDED;
+            self.follow(operator, via);
+        }
     }
 
     fn close_ended(&mut self) {
