@@ -69,12 +69,41 @@ Both are files in the watchdog's directory of the run (`watch` in the
 examples).
 
 - `stop`: a full stop. Every actor's process is ended, by the watchdog and
-  whatever the kernel is doing. The file stays, and no run begins there
-  until someone removes it. The run ends with 3.
+  whatever the kernel is doing; the fallback and operator actors, which a
+  full stop spares, are ended by the run as it closes. Nothing is left
+  running. The file stays, and no run begins there until someone removes
+  it. The run ends with 3.
 - `end`: the run is asked to end in order. Every actor is stopped on the
   record, the processes are ended, the file is removed, and the run ends
-  with 6. Nothing holds the next run off. After a full stop it ends what
-  the stop left running, and the run still ends with 3.
+  with 6. Nothing holds the next run off.
+
+However a run ends, its last record in the journal says how (`run_ended`:
+`done`, `actor-failed`, `asked` or `full-stop`), and which actors were
+still there and were ended with it, unless the journal is what failed. A run in the journal with no such record was cut off.
+
+## What the journal names
+
+The journal holds digests, not what was said. What a record names by its
+digest (a message's body, a patch to the board, a tool's arguments and its
+result) is kept in a directory beside the journal, `journal.pala.bodies`
+unless the run's file names another (`bodies = "where"`): one file each,
+named by the digest, holding the thing as text, so that the SHA-256 of
+the file is its name.
+
+```
+pscript-run --kept journal.pala
+```
+
+says, of everything the journal names, whether it is kept and is what it
+was. A file can be removed, when what it held is not to be kept any
+longer: the journal still holds, and names something that is no longer
+there. A file that was changed is not passed. `bodies = false` in the
+run's file keeps nothing. What cannot be kept is not recorded, and ends
+the run as a journal that cannot be written does (4). No actor is given
+the directory, anything in it, or anything it is in: a run that would is
+refused. `--kept` also counts the files there that the journal does not
+name, which a run that was cut off between keeping and recording leaves,
+and looks for nothing in a journal that does not hold.
 
 ## What holds a run off
 
