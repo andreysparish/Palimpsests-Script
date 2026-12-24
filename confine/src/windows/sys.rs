@@ -155,6 +155,14 @@ extern "system" {
 #[link(name = "userenv")]
 extern "system" {
     fn DeriveAppContainerSidFromAppContainerName(name: *const u16, sid: *mut Psid) -> i32;
+    fn CreateAppContainerProfile(
+        name: *const u16,
+        display_name: *const u16,
+        description: *const u16,
+        capabilities: *mut c_void,
+        count: u32,
+        sid: *mut Psid,
+    ) -> i32;
 }
 
 const SE_FILE_OBJECT: u32 = 1;
@@ -213,6 +221,33 @@ pub fn derive(name: &[u16]) -> io::Result<Sid> {
         )));
     }
     Ok(Sid(sid))
+}
+
+/// The AppContainer of this name, made known to the system if it was not:
+/// the system starts no process in one it has not been told of. It is
+/// given no capabilities. One that is known already is taken as it is.
+pub fn container(name: &[u16]) -> io::Result<Sid> {
+    let ended_name = ended(name)?;
+    let mut sid: Psid = null_mut();
+    // SAFETY: the name ends in a zero and lives through the call, and is
+    // given three times over, as name, as what is shown, and as what is
+    // said of it; `sid` is where the system puts what it made.
+    let result = unsafe {
+        CreateAppContainerProfile(
+            ended_name.as_ptr(),
+            ended_name.as_ptr(),
+            ended_name.as_ptr(),
+            null_mut(),
+            0,
+            &mut sid,
+        )
+    };
+    if result >= 0 && !sid.is_null() {
+        return Ok(Sid(sid));
+    }
+    // Known already, or not to be made: its name can still be worked out,
+    // and whether a process starts in it is then seen.
+    derive(name)
 }
 
 /// Add to what is at `path` an entry that allows `sid` these rights, passed
