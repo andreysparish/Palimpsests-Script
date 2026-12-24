@@ -22,7 +22,7 @@ The kernel exists twice, on purpose.
 | Where | What it is |
 |---|---|
 | `kernel/` | The kernel, in Rust (`pscript-kernel`). `unsafe` is forbidden. This is the one that will run |
-| `confine/` | Confinement of an actor's process by the operating system (`pscript-confine`), for Linux so far. The one place with `unsafe`: the system calls, in one file |
+| `confine/` | Confinement of an actor's process by the operating system (`pscript-confine`), on Linux, macOS and Windows. The one place with `unsafe`: the calls into the system, in one file each for Linux and Windows |
 | `src/palimpsests_script/` | The reference kernel, in Python. The rules as they are quickest to read and to change |
 | `vectors/` | Scripts of kernel calls with what the reference did; made by `tools/gen_vectors.py`, pinned by a manifest. The Rust kernel must write the same journal |
 | `tools/` | `gen_vectors.py` writes the vectors; `fuzz_kernels.py` runs random scripts through both kernels; `faults.py` checks that the tests catch a wrong kernel |
@@ -81,14 +81,24 @@ Both have the same parts:
 
 ## What it does not do yet
 
-- An actor's process is confined by the operating system on Linux only
-  (kernel 6.2 or later, with Landlock on). There it can open the system's
+- What confinement of an actor's process gives differs by system. On
+  Linux (kernel 6.2 or later, with Landlock on) it can open the system's
   programs, its own program and what it was given to read, and write only
   what it was given to write; it can make no socket; it cannot change the
   mode, owner or times of a file by its name; and it cannot signal, trace,
   limit or reschedule another process. On a kernel older than 6.12 it can
-  still send signals to processes of its user, and the run says so. On
-  Windows and macOS it can do whatever its user can.
+  still send signals to processes of its user, and the run says so.
+- On macOS an actor's program is started through the system's own sandbox
+  with a profile that refuses everything not named: the same files, no
+  network, no signals to processes outside. It rests on `sandbox-exec`,
+  which its maker marks as deprecated; it is tried only by the tests in
+  CI, whose machine for macOS is not always to be had.
+- On Windows an actor's program runs in an AppContainer: it reads what the
+  system opens to every such process and the paths it was given, writes
+  the paths given to write, has no network, and cannot open another
+  process. To give it a path, an entry for it is added to that path's
+  access list, and stays there after the run. It is tried only by the
+  tests in CI.
 - Confinement is not complete and does not claim to be. It is not a limit
   on memory, processor time or the number of processes. A confined process
   can still see that a file is there and how big it is without opening it,
