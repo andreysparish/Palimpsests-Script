@@ -469,16 +469,25 @@ class Kernel:
         if counter not in self._tracked:
             return
         now = self._now()
+        # The rules that count against this actor. A rule never stops a protected
+        # actor, so none counts against one.
+        rules = [
+            (index, rule)
+            for index, rule in enumerate(self.policy.stops)
+            if rule.budget == counter and rule.target in (actor_id, ALL) and self.actors[actor_id].cls not in _PROTECTED
+        ]
+        # What no rule counts against this actor is not kept: an actor that no budget
+        # is on must not be able to make the kernel hold on to every step it ever took.
+        # And what is kept is kept only as long as the longest of its own rules.
+        if not rules:
+            return
         events = self._counters.setdefault((actor_id, counter), deque())
         events.append(now)
-        rules = [(index, rule) for index, rule in enumerate(self.policy.stops) if rule.budget == counter]
         longest = now - max(rule.window_ms for _, rule in rules) * 1_000_000
         while events and events[0] < longest:
             events.popleft()
         due = []
         for index, rule in rules:
-            if rule.target not in (actor_id, ALL):
-                continue
             horizon = now - rule.window_ms * 1_000_000
             if sum(1 for ts in events if ts >= horizon) > rule.over:
                 due.append((actor_id, rule.level, f"budget:{counter}", index))
@@ -800,12 +809,16 @@ class Kernel:
             self._serving()
         except (JournalUnavailable, StopLatched) as exc:
             later = exc
+        except ScriptError as exc:
+            if self.system is not SystemState.READY:
+                raise
+            later = exc  # ready for a start that has not been made, or that failed
         if actor_id not in self.actors:
             raise ScriptError(f"no actor named {actor_id!r}")
         if later is not None and actor_id not in self.states:
             # No run is going on: a start failed, or none was made. The process
             # ended all the same, and the next run that starts says so.
-            if isinstance(later, StopLatched) and actor_id not in self._gone:
+            if not isinstance(later, JournalUnavailable) and actor_id not in self._gone:
                 self._gone.add(actor_id)
                 self._exits.append((actor_id, reason))
             raise later
@@ -823,6 +836,16 @@ class Kernel:
         except JournalUnavailable:
             self._exits.append((actor_id, reason))
             raise
+
+    def step(self, actor_id: str) -> None:
+        """An actor asks whether it may take the next step of its own work.
+
+        For a language model that is the next token. A step that may be taken leaves
+        nothing on the record. It is counted, so a budget on "steps" stops the actor
+        between two of them.
+        """
+        self._running(actor_id)
+        self._spend(actor_id, "steps")
 
     def signal(self, actor_id: str, kind: str, detail: str = "") -> None:
         """An actor raises a signal the policy lets it raise. Stop rules keyed on it fire."""
