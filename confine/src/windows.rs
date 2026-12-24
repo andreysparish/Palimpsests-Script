@@ -372,8 +372,10 @@ mod tests {
         other.apart = String::new();
         others.push(container_name(&other, here));
         // Nor does a name make up for a start directory that differs by as much.
-        other.apart = "\\worker".into();
-        others.push(container_name(&other, Path::new("C:")));
+        other.apart = "orker".into();
+        others.push(container_name(&other, Path::new("C:\\runw")));
+        // A start directory of the same length is still another.
+        others.push(container_name(&spec, Path::new("C:\\rux")));
         // Where one path ends and the next begins is part of it.
         for reads in [["C:\\ab", "C:\\c"], ["C:\\a", "bC:\\c"]] {
             let reads = reads.iter().map(Into::into).collect();
