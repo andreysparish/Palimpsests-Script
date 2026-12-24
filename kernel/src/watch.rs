@@ -46,7 +46,8 @@
 //! - an actor that is not confined by the operating system (see
 //!   `pscript-confine`) can make the `stop` file — which only
 //!   stops — and, where it can write to the directory, remove it. What it
-//!   started outside its process group (a new session) is not ended. And
+//!   started outside its process group (a new session) is not ended; on
+//!   Linux a confined actor cannot leave its group, elsewhere it can. And
 //!   ending a process needs a process to be started: an actor that fills the
 //!   system's process table delays the stop until one can be; the stop is
 //!   tried again until then, and the report says what was not signalled;
