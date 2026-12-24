@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import copy
 
 import pytest
@@ -726,3 +727,29 @@ def test_a_table_with_a_key_that_is_not_text_is_not_plain_data(started):
         deep = [deep]
     with pytest.raises(PolicyDenied):
         kernel.tool_result("worker", kernel.tool_call("worker", "add", {}), deep)
+
+
+def test_only_what_a_rule_can_act_on_is_counted_and_only_as_long_as_it_looks_back():
+    year = 366 * 24 * 3600 * 1000
+    stops = [
+        {"when": {"budget": "steps", "over": 5, "window_ms": 10}, "target": "planner", "level": "pause"},
+        {"when": {"budget": "steps", "over": 10**6, "window_ms": year}, "target": "worker", "level": "pause"},
+        {"when": {"budget": "tool_calls", "over": 3, "window_ms": year}, "target": "@all", "level": "pause"},
+    ]
+    kernel, _ = build({**POLICY, "stop": [*stops, *POLICY["stop"]]})
+    kernel.start()
+    fallback = next(a for a, m in kernel.actors.items() if m.cls.value == "fallback")
+    for _ in range(300):
+        kernel._clock.now += 5_000_000  # one round every five milliseconds: two in the planner's window
+        for actor_id in ("planner", "worker", "reader", fallback):
+            kernel.step(actor_id)
+    held = {key: len(events) for key, events in kernel._counters.items()}
+    # Another's longer window does not make the planner's steps be kept.
+    assert held[("planner", "steps")] <= 6 and held[("worker", "steps")] == 300
+    # No rule on steps is for the reader; and none can stop a protected actor.
+    assert ("reader", "steps") not in held and (fallback, "steps") not in held
+    for _ in range(6):
+        with contextlib.suppress(ScriptError):
+            kernel.tool_call(fallback, "none", {})
+    assert (fallback, "tool_calls") not in kernel._counters
+    assert kernel.states[fallback] is ActorState.RUNNING
