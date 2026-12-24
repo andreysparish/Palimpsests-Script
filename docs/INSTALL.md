@@ -38,6 +38,16 @@ systems and keeps them as its artifacts, with their digests.
 ## A first run
 
 ```
+pscript init my-run --profile pair --start --program kernel/target/release/pscript-run
+```
+
+makes a run ready in `my-run/` from a profile (a policy to begin from,
+with its actors: `pair`, `pipeline` or `hierarchy`; with no `--profile` it
+asks) and begins it. `--model /path/to/model.gguf` makes every actor that
+model, after `pip install ".[native]"`. Without `--start` it says how to
+begin the run. Or, from the examples:
+
+```
 cd examples/language
 pscript pack run.toml --reads "$VIRTUAL_ENV" -o run.json
 ../../kernel/target/release/pscript-run run.json
