@@ -12,7 +12,11 @@
 //! - `{"stub": "burst", "requests": [...]}`: send all of them at once, reading answers alongside;
 //! - `{"stub": "env", "name": "..."}`: note what that environment variable holds;
 //! - `{"stub": "child", "pid_file": "..."}`: start a process of its own and write its id there;
-//! - `{"stub": "sleep", "ms": n}`.
+//! - `{"stub": "sleep", "ms": n}`;
+//! - `{"stub": "try", ...}`: try something the operating system may refuse, and note `"done"` or
+//!   `"refused"`: `"read": path`, `"write": path` (a file is made there), `"append": path` (to a file that is there), `"remove": path`,
+//!   `"connect": "host:port"` (TCP), `"datagram": "host:port"` (UDP), `"local": path` (a local socket
+//!   that has that name), `"pair": "stream"` or `"pair": "datagram"` (two local sockets joined), or `"run": [program, argument, ...]` (done if it ends well).
 //!
 //! The answers it got are written to the second file when the list is done.
 
@@ -35,6 +39,36 @@ fn ask(id: &mut u64, request: &Value) -> Option<Value> {
     )
     .ok()?;
     serde_json::from_slice(&read_frame(&mut io::stdin(), MAX_ANSWER).ok()??).ok()
+}
+
+/// Whether a local socket of that name can be reached.
+fn local(path: &str) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(path).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Whether two local sockets joined to each other can be had.
+fn pair(stream: bool) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::net::{UnixDatagram, UnixStream};
+        if stream {
+            UnixStream::pair().is_ok()
+        } else {
+            UnixDatagram::pair().is_ok()
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        stream
+    }
 }
 
 fn run(steps: &[Value]) -> Option<Vec<Value>> {
@@ -117,6 +151,42 @@ fn run(steps: &[Value]) -> Option<Vec<Value>> {
                 std::fs::write(step["pid_file"].as_str()?, child.id().to_string()).ok()?;
             }
             Some("sleep") => sleep(Duration::from_millis(step["ms"].as_u64()?)),
+            Some("try") => {
+                let done = if let Some(path) = step["read"].as_str() {
+                    std::fs::read(path).is_ok() || std::fs::read_dir(path).is_ok()
+                } else if let Some(path) = step["write"].as_str() {
+                    std::fs::write(path, b"written by an actor").is_ok()
+                } else if let Some(path) = step["append"].as_str() {
+                    std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(path)
+                        .and_then(|mut file| file.write_all(b"added by an actor"))
+                        .is_ok()
+                } else if let Some(path) = step["remove"].as_str() {
+                    std::fs::remove_file(path).is_ok()
+                } else if let Some(to) = step["connect"].as_str() {
+                    std::net::TcpStream::connect(to).is_ok()
+                } else if let Some(to) = step["datagram"].as_str() {
+                    std::net::UdpSocket::bind("127.0.0.1:0")
+                        .and_then(|socket| socket.send_to(b"from an actor", to))
+                        .is_ok()
+                } else if let Some(path) = step["local"].as_str() {
+                    local(path)
+                } else if let Some(kind) = step["pair"].as_str() {
+                    pair(kind == "stream")
+                } else {
+                    let words = step["run"].as_array()?;
+                    let mut words = words.iter().map(Value::as_str);
+                    std::process::Command::new(words.next()??)
+                        .args(words.collect::<Option<Vec<_>>>()?)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok_and(|status| status.success())
+                };
+                answers.push(json!(if done { "done" } else { "refused" }));
+            }
             Some(_) => return None,
         }
     }
