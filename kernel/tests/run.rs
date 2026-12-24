@@ -108,6 +108,18 @@ fn a_run_goes_from_its_description_to_a_journal_that_holds() {
     for kind in ["message", "delivered", "actor_exit"] {
         assert!(kinds.contains(&kind), "{kind} in {said}");
     }
+    // The last record says the run is over, and how.
+    assert_eq!(kinds.last(), Some(&"run_ended"), "{said}");
+    assert!(
+        said.contains("run_ended {\"ended_with_it\":[],\"how\":\"done\",\"run\":1}"),
+        "{said}"
+    );
+    // What the one message was about is kept beside the journal, under its digest.
+    let kept: Vec<_> = fs::read_dir(dir.join("journal.pala.bodies"))
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(kept, ["{\"text\":\"go\"}"], "{said}");
     assert!(
         said.contains("ended: every actor's process has ended"),
         "{said}"
@@ -122,7 +134,7 @@ fn a_run_goes_from_its_description_to_a_journal_that_holds() {
     // The same run again continues the same journal, as a second opening, and says less when asked to.
     let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
-    assert_eq!(said.lines().count(), 3, "{said}");
+    assert_eq!(said.lines().count(), 4, "{said}");
     let again = verify_file(&journal).unwrap();
     assert!(again.chain_ok() && again.whole());
     assert_eq!(again.boot_ids.len(), 2);
@@ -456,8 +468,8 @@ fn the_stop_file_ends_a_run_and_holds_the_next_one_off() {
     let actors = vec![
         asleep(&dir, "planner", "deliberative", 60_000),
         asleep(&dir, "worker", "deliberative", 60_000),
-        // The fallback is left running by the stop; the run holds it until it ends by itself.
-        asleep(&dir, "safe", "fallback", 2_500),
+        // The stop spares the fallback; the run ends it as it closes.
+        asleep(&dir, "safe", "fallback", 60_000),
     ];
     let file = described(&dir, actors);
     let mut run = Command::new(RUN)
@@ -491,12 +503,22 @@ fn the_stop_file_ends_a_run_and_holds_the_next_one_off() {
     assert!(said.contains("full_stop {"), "{said}");
     assert!(said.contains("\"operator\":\"anna\""), "{said}");
     assert!(
-        said.contains("left running until they end, or this program is ended: [\"safe\"]"),
+        said.contains("full stop: every actor's process is ended"),
         "{said}"
     );
     assert!(
-        dir.join("safe.answers.json").exists(),
-        "the run held the fallback until it ended by itself"
+        !dir.join("safe.answers.json").exists(),
+        "the fallback was ended, not waited for"
+    );
+    // The stop, then the end of the run, and nothing after.
+    let stop_at = said.find("full_stop {").unwrap();
+    // The fallback, which the stop spared, was there when the run was ended, and was ended with it.
+    let end_at = said
+        .find("run_ended {\"ended_with_it\":[\"safe\"],\"how\":\"full-stop\"")
+        .expect(&said);
+    assert!(
+        stop_at < end_at && !said[end_at..].contains("\nactor_exit"),
+        "{said}"
     );
     assert!(said.contains("ended: full stop"), "{said}");
     // What the stop ended did not end by itself, and is not on the record as if it had.
@@ -589,6 +611,11 @@ fn the_end_file_ends_a_run_in_order_and_it_may_be_begun_again() {
     }
     assert!(!said.contains("stop_effect {\"actor\":\"safe\""), "{said}");
     assert!(!said.contains("full_stop {"), "{said}");
+    // The run's last record says it was asked to end, and that the fallback was ended with it.
+    assert!(
+        said.contains("run_ended {\"ended_with_it\":[\"safe\"],\"how\":\"asked\""),
+        "{said}"
+    );
     assert!(
         said.contains("ended: asked to end; it may be begun again"),
         "{said}"
@@ -619,8 +646,7 @@ fn the_end_file_ends_a_run_in_order_and_it_may_be_begun_again() {
         "{said}"
     );
     assert!(running.exists() && run.try_wait().unwrap().is_none());
-    // A full stop is what the run ends by, though it is asked to end as well;
-    // and being asked to end then ends what the stop left running, the fallback.
+    // A full stop is what the run ends by, though it is asked to end as well.
     fs::write(&stop, "anna\n").unwrap();
     fs::write(&end, "").unwrap();
     let asked = Instant::now();
@@ -629,10 +655,7 @@ fn the_end_file_ends_a_run_in_order_and_it_may_be_begun_again() {
     let said = shown.lock().unwrap().clone();
     assert_eq!(status.code(), Some(3), "{said}");
     assert!(said.contains("full_stop {"), "{said}");
-    assert!(
-        said.contains("what the full stop left running is ended"),
-        "{said}"
-    );
+    assert!(said.contains("\"how\":\"full-stop\""), "{said}");
     assert!(!said.contains("operator:end-file"), "{said}");
     assert!(
         asked.elapsed() < Duration::from_secs(30),
@@ -785,40 +808,6 @@ fn a_run_whose_program_is_ended_is_stopped_by_the_watchdog() {
     assert!(running.exists() && !stop.exists());
 }
 
-/// What a full stop left running runs only as long as the run's program does.
-#[cfg(unix)]
-#[test]
-fn what_a_full_stop_left_running_is_ended_when_the_runs_program_is() {
-    let dir = dir("held");
-    let actors = vec![
-        asleep(&dir, "planner", "deliberative", 60_000),
-        asleep(&dir, "worker", "deliberative", 60_000),
-        asleep(&dir, "safe", "fallback", 60_000),
-    ];
-    let file = described(&dir, actors);
-    let mut run = Command::new(RUN)
-        .args(["--quiet", file.to_str().unwrap()])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    wait_for("the run to begin", || {
-        verify_file(dir.join("journal.pala")).is_ok_and(|report| report.count >= 5)
-    });
-    fs::write(dir.join("watch").join("stop"), "anna\n").unwrap();
-    let first = report_of(&dir, 1);
-    assert_eq!(first["killed"], json!(["planner", "worker"]));
-    assert_eq!(first["left_running"], json!(["safe"]));
-    // The run goes on, holding the fallback.
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(run.try_wait().unwrap().is_none());
-    run.kill().unwrap();
-    run.wait().unwrap();
-    let second = report_of(&dir, 2);
-    assert_eq!(second["after_full_stop"], json!(true));
-    assert_eq!(second["via"], "kernel-gone");
-    assert_eq!(second["killed"], json!(["safe"]));
-}
-
 #[test]
 fn a_run_whose_actor_fails_does_not_end_as_if_all_were_well() {
     let dir = dir("failed");
@@ -833,6 +822,7 @@ fn a_run_whose_actor_fails_does_not_end_as_if_all_were_well() {
         "{said}"
     );
     assert!(said.contains("\"reason\":\"closed: exit "), "{said}");
+    assert!(said.contains("\"how\":\"actor-failed\""), "{said}");
     let report = verify_file(dir.join("journal.pala")).unwrap();
     assert!(report.chain_ok() && report.whole());
 }
@@ -903,7 +893,7 @@ fn programs_and_paths_are_taken_from_where_the_description_is() {
         serde_json::from_slice(&fs::read(dir.join("planner.answers.json")).unwrap()).unwrap();
     // It got what was given for it, and nothing of the operator's.
     assert_eq!(answers, json!(["this", null]));
-    assert_eq!(verify_file(dir.join("journal.pala")).unwrap().count, 4);
+    assert_eq!(verify_file(dir.join("journal.pala")).unwrap().count, 5);
 }
 
 #[test]
