@@ -6,6 +6,7 @@
 //! the files in `vectors/`: each kernel runs them and must write the
 //! same journal.
 
+pub mod bodies;
 pub mod broker;
 pub mod canon;
 pub mod error;
