@@ -27,9 +27,14 @@
 //! opening in the journal. The run goes on until no actor has a process any
 //! more.
 //!
-//! After a full stop the fallback and operator actors are left running, and
-//! the run goes on holding them until they end. They run only as long as
-//! the run does: when its program is ended, the watchdog ends them too.
+//! After a full stop nothing is left running: the fallback and operator
+//! actors, which a full stop spares, are ended as the run closes. That is
+//! the state a run of programs alone is safe in. When every actor's process
+//! has ended, however the run came to that, its last record says how.
+//!
+//! What the journal names by its digest (a message's body, a patch, a
+//! tool's arguments and result) is kept beside the journal, in a directory
+//! of its own, unless the run says not to: see `bodies`.
 //!
 //! The operator's stop is the `stop` file in the watchdog's directory. A
 //! run there can begin again only once that file has been removed.
@@ -41,9 +46,8 @@
 //! processes are ended, and the program ends with 6. Nothing is latched,
 //! so the run can be begun again; that is the difference from a full stop,
 //! and from the program being ended from outside. It is for a machine
-//! being shut down. After a full stop it ends what the stop left running,
-//! and the run still ends as a full stop; a full stop or a failing journal
-//! that comes while the run is ending is what it ended by. The file is
+//! being shut down. A full stop or a failing journal that comes while the
+//! run is ending is what it ended by. The file is
 //! removed when it has been heeded, and one left from before is removed
 //! when a run begins. An actor that is not confined can make the file, as
 //! it can make the `stop` file.
@@ -104,14 +108,15 @@ use std::{fs, io};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::bodies::Bodies;
 use crate::broker::{Broker, Spawn};
 use crate::head;
 use crate::journal::{Fields, Journal};
 use crate::kernel::{Kernel, SystemState};
 use crate::model::{parse_manifest, ActorManifest};
 use crate::pala::{
-    give_head, set_aside_torn_tail, set_aside_torn_tail_with_head, verify_file,
-    verify_file_with_head, Agreement, PalaJournal,
+    event_of, give_head, set_aside_torn_tail, set_aside_torn_tail_with_head, verify_chain,
+    verify_file, verify_file_with_head, Agreement, PalaJournal,
 };
 use crate::policy::{check, parse_policy, Policy, StopLevel, ALL};
 use crate::watch::{Watch, MAX_SILENCE, MIN_SILENCE, STOP_FILE};
@@ -197,7 +202,11 @@ impl Lines {
 /// A journal that also says what it records, one line an event.
 struct Told {
     journal: PalaJournal,
+    /// Where what the records name by its digest is kept, if it is kept.
+    bodies: Option<Bodies>,
     out: Option<Lines>,
+    /// Where it is said that something could not be kept, shown or not.
+    told: Lines,
 }
 
 impl Journal for Told {
@@ -213,6 +222,19 @@ impl Journal for Told {
         }
         Ok(())
     }
+
+    fn keep(&mut self, digest: &str, body: &Value) -> Result<(), String> {
+        let kept = match &self.bodies {
+            Some(bodies) => bodies.keep(digest, body),
+            None => Ok(()),
+        };
+        // The kernel takes this for the journal failing; why is said here.
+        if let Err(why) = &kept {
+            self.told
+                .say(format!("what a record names could not be kept: {why}"));
+        }
+        kept
+    }
 }
 
 /// What a description asks for, read and checked.
@@ -223,6 +245,8 @@ struct Plan {
     journal: PathBuf,
     /// The journal's head file.
     head: PathBuf,
+    /// Where what the journal names by its digest is kept; `None` if it is not kept.
+    bodies: Option<PathBuf>,
     watch: Watch,
     /// What is said of how the actors' processes are confined.
     confinement: String,
@@ -327,6 +351,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "actors",
             "journal",
             "journal_head",
+            "bodies",
             "watchdog",
             "confine",
         ],
@@ -445,6 +470,29 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     if head == journal {
         return Err("\"journal_head\" is the journal itself".into());
     }
+    // What the journal names by its digest is kept beside it unless the run
+    // says where, or says that it is not to be kept.
+    let bodies = match run.get("bodies") {
+        None | Some(Value::Bool(true)) => Some(bodies_beside(&journal)),
+        Some(Value::Bool(false)) => None,
+        Some(Value::String(_)) => Some(placed(base, text(run, "the run", "bodies")?)),
+        Some(_) => return Err("\"bodies\" is a directory, or false for nothing kept".into()),
+    };
+    if bodies
+        .as_ref()
+        .is_some_and(|dir| *dir == journal || *dir == head)
+    {
+        return Err("\"bodies\" is the journal or its head file".into());
+    }
+    // A directory of its own: the journal and its head file are not kept in it.
+    if let Some(dir) = bodies.as_ref().map(|dir| really(dir)) {
+        if really(&journal).starts_with(&dir) || really(&head).starts_with(&dir) {
+            return Err(
+                "\"bodies\" is a directory of its own: the journal or its head file lies in it"
+                    .into(),
+            );
+        }
+    }
     let watchdog = run.get("watchdog").ok_or("the run needs a \"watchdog\"")?;
     let watchdog = table(watchdog, "the watchdog", &["dir", "silence_ms", "program"])?;
     let silence = watchdog
@@ -477,6 +525,16 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         silence,
         launcher: beside("pscript-launch")?,
     };
+    // Nor is it the watchdog's directory, in it or around it.
+    if let Some(dir) = bodies.as_ref().map(|dir| really(dir)) {
+        let watched = really(&watch.dir);
+        if dir.starts_with(&watched) || watched.starts_with(&dir) {
+            return Err(
+                "\"bodies\" is a directory of its own: it is not the watchdog's, in it or around it"
+                    .into(),
+            );
+        }
+    }
     // What the run itself is kept in is given to no actor, whole or in part.
     let mut programs = vec![watch.program.clone(), watch.launcher.clone()];
     programs.extend(std::env::current_exe());
@@ -493,15 +551,19 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
                 program.display()
             ));
         }
-        let kept = [
-            (&journal, "the journal"),
-            (&head, "the journal's head file"),
-            (&watch.dir, "the watchdog's directory"),
+        // The last says whether it is a directory: nothing in one is given either.
+        let mut kept = vec![
+            (&journal, "the journal", false),
+            (&head, "the journal's head file", false),
+            (&watch.dir, "the watchdog's directory", true),
         ];
-        for (own, what) in kept {
+        if let Some(bodies) = &bodies {
+            kept.push((bodies, "what the journal names is kept", true));
+        }
+        for (own, what, within) in kept {
             let own = really(own);
             if own.starts_with(&path)
-                || (own == really(&watch.dir) && path.starts_with(&own))
+                || (within && path.starts_with(&own))
                 || same_file(&own, &path)
             {
                 return Err(format!(
@@ -518,6 +580,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         spawns,
         journal,
         head,
+        bodies,
         watch,
         confinement: if confined {
             able.told()
@@ -540,6 +603,14 @@ fn wall_clock_ns() -> i64 {
 fn head_beside(journal: &Path) -> PathBuf {
     let mut name = journal.as_os_str().to_owned();
     name.push(".head");
+    PathBuf::from(name)
+}
+
+/// Where what a journal names by its digest is kept when nothing says
+/// otherwise: beside it, in a directory under its name with `.bodies` added.
+fn bodies_beside(journal: &Path) -> PathBuf {
+    let mut name = journal.as_os_str().to_owned();
+    name.push(".bodies");
     PathBuf::from(name)
 }
 
@@ -681,9 +752,28 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         journal.len()
     ));
     say(format!("confinement: {}", plan.confinement));
+    let bodies = match plan.bodies.as_ref().map(Bodies::open) {
+        Some(Ok(bodies)) => Some(bodies),
+        Some(Err(why)) => {
+            say(format!(
+                "refused: what the journal names cannot be kept: {why}"
+            ));
+            return Ended::Refused;
+        }
+        None => None,
+    };
+    say(match &plan.bodies {
+        Some(dir) => format!(
+            "what the journal names by its digest is kept in {}",
+            dir.display()
+        ),
+        None => "what the journal names by its digest is not kept".to_string(),
+    });
     let told = Told {
         journal,
+        bodies,
         out: echo.then(|| lines.clone()),
+        told: lines.clone(),
     };
     let actors: Vec<String> = plan
         .spawns
@@ -738,13 +828,15 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
     while actors.iter().any(|actor| broker.is_open(actor)) {
         broker.step(Duration::from_millis(100));
         match broker.kernel().system() {
-            SystemState::FullStop if ended != Ended::FullStop => {
+            SystemState::FullStop => {
+                // Nothing is left running: the fallback and operator actors
+                // a full stop spares are ended as the run closes.
                 ended = Ended::FullStop;
-                let left: Vec<&String> = actors.iter().filter(|a| broker.is_open(a)).collect();
                 say(format!(
-                    "full stop; left running until they end, or this program is ended: {left:?}. No new run until {} is removed",
+                    "full stop: every actor's process is ended. No new run until {} is removed",
                     stop_file.display()
                 ));
+                break;
             }
             SystemState::JournalDown => {
                 // Nobody is here to repair it: the run is ended, and the file is as it was left.
@@ -756,23 +848,15 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         if !crate::watch::present(&end_file) {
             continue;
         }
-        // Asked to end. After a full stop, that ends what the stop left
-        // running. Otherwise every actor a stop reaches is stopped, as by
-        // an operator and on the record, and its process is ended with
-        // that; fallback and operator actors are ended as the run closes.
-        // A full stop or a failing journal that comes in the way is what
-        // the run ended by: being asked to end does not undo either.
-        if ended != Ended::FullStop && stopped() {
+        // Asked to end. Every actor a stop reaches is stopped, as by an
+        // operator and on the record, and its process is ended with that;
+        // fallback and operator actors are ended as the run closes. A full
+        // stop or a failing journal that comes in the way is what the run
+        // ended by: being asked to end does not undo either.
+        if stopped() {
             // The stop file is there and the kernel has not come to it yet:
             // the full stop is waited for, and is what the run ends by.
             continue;
-        }
-        if ended == Ended::FullStop {
-            say(format!(
-                "asked to end by {}: what the full stop left running is ended",
-                end_file.display()
-            ));
-            break;
         }
         let why = "the run was asked to end";
         let stopped = broker.operator_stop("end-file", ALL, StopLevel::Stop, why);
@@ -828,6 +912,22 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             ));
         }
     }
+    // Every actor's process has ended: the run's last record says how it
+    // ended. A run in whose journal that record is missing was cut off. One
+    // whose journal has failed has nowhere to say it.
+    let how = match ended {
+        Ended::Done => Some("done"),
+        Ended::ActorFailed => Some("actor-failed"),
+        Ended::Asked => Some("asked"),
+        Ended::FullStop => Some("full-stop"),
+        _ => None,
+    };
+    if let Some(Err(error)) = how.map(|how| broker.end_run(how)) {
+        say(format!("the end of the run could not be recorded: {error}"));
+        if broker.kernel().system() == SystemState::JournalDown {
+            ended = Ended::JournalDown;
+        }
+    }
     // The run has come to an end it can tell of. After a full stop the
     // `stop` file holds the next run off; after a journal that failed, the
     // mark of this run is left to.
@@ -880,6 +980,106 @@ fn mark(dir: &Path, path: &Path) -> io::Result<()> {
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Where each kind of record names something that is kept: under which of its fields.
+const NAMED: [(&str, &[&str]); 7] = [
+    ("message", &["digest"]),
+    ("message_held", &["digest"]),
+    ("message_replaced", &["was", "now"]),
+    ("delivered", &["digest"]),
+    ("board_patch", &["digest"]),
+    ("tool_call", &["digest"]),
+    ("tool_result", &["digest"]),
+];
+
+/// Read a journal and say, of everything its records name by a digest,
+/// whether it is kept in `dir` (beside the journal if none is named) and is
+/// what it was. Something that is not there may have been removed, which a
+/// journal allows; something that is there and is not what its name says
+/// has been changed, and that is what this does not pass.
+pub fn kept(journal: &Path, dir: Option<&Path>, mut out: impl Write) -> Ended {
+    let dir = dir.map_or_else(|| bodies_beside(journal), Path::to_path_buf);
+    let bytes = match fs::read(journal) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = writeln!(out, "{}: {error}", journal.display());
+            return Ended::Refused;
+        }
+    };
+    if !fs::metadata(&dir).is_ok_and(|found| found.is_dir()) {
+        let _ = writeln!(
+            out,
+            "{}: not a directory: nothing is kept there",
+            dir.display()
+        );
+        return Ended::Refused;
+    }
+    let bodies = match Bodies::open(&dir) {
+        Ok(bodies) => bodies,
+        Err(why) => {
+            let _ = writeln!(out, "{why}");
+            return Ended::Refused;
+        }
+    };
+    // What a journal that does not hold names is not gone by.
+    let (report, records) = verify_chain(&bytes);
+    if !(report.chain_ok() && report.whole() && report.bad_bodies.is_empty()) {
+        let _ = writeln!(
+            out,
+            "{}: the journal does not hold, and what it names is not looked for: see --verify",
+            journal.display()
+        );
+        return Ended::Refused;
+    }
+    let mut named = std::collections::BTreeSet::new();
+    for (kind, event) in records.iter().filter_map(event_of) {
+        let fields = NAMED
+            .iter()
+            .find(|(name, _)| *name == kind)
+            .map(|found| found.1);
+        for field in fields.into_iter().flatten() {
+            if let Some(Value::String(digest)) = event.get(*field) {
+                named.insert(digest.clone());
+            }
+        }
+    }
+    let (mut whole, mut missing, mut changed) = (0, 0, 0);
+    for digest in &named {
+        match bodies.look(digest) {
+            crate::bodies::Kept::Whole => whole += 1,
+            crate::bodies::Kept::Missing => {
+                missing += 1;
+                let _ = writeln!(out, "not kept: {digest}");
+            }
+            crate::bodies::Kept::Changed => {
+                changed += 1;
+                let _ = writeln!(out, "CHANGED: {digest}");
+            }
+        }
+    }
+    // What is there and is named by nothing: kept for a record that was never written.
+    let unnamed = fs::read_dir(&dir).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| {
+                name.strip_suffix(".json")
+                    .is_none_or(|digest| !named.contains(digest))
+            })
+            .count()
+    });
+    let _ = writeln!(
+        out,
+        "{}: {} thing(s) named by the journal; {whole} kept and what they were, {missing} not kept, {changed} changed; {unnamed} file(s) there that it does not name",
+        dir.display(),
+        named.len()
+    );
+    if changed == 0 {
+        Ended::Done
+    } else {
+        Ended::Refused
+    }
 }
 
 /// Which head file to read a journal with, as asked on the command line.
