@@ -58,5 +58,15 @@ the reviewer, and the record in `reviews/` says that it was the lighter kind.
 
 ## Outside contributions
 
-Not accepted yet. The terms under which they could be are part of the licence
-decision, which is still open.
+Accepted by pull request, under the licence of the project (Apache-2.0, see
+[LICENSE](LICENSE)) and the Developer Certificate of Origin, version 1.1
+(<https://developercertificate.org>).
+
+- Every commit of a contribution carries a line
+  `Signed-off-by: Name <address>`, which `git commit -s` adds. By it the
+  author certifies what the certificate says: that the work is theirs to
+  give, or given with the right to pass it on, under the project's licence.
+- No other agreement is asked for, and no rights are assigned.
+- A contribution passes the same gates as any other change, and one that
+  touches the paths in [REVIEW-CRITICAL.txt](REVIEW-CRITICAL.txt) gets the
+  same independent review.
