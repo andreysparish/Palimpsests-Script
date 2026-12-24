@@ -865,7 +865,7 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
 }
 
 /// Start the launcher by hand, told to go: how it ended and what it said.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn launched(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
     use std::io::Write as _;
     let mut launched = Command::new(env!("CARGO_BIN_EXE_pscript-launch"))
@@ -889,7 +889,7 @@ fn launched(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
 /// What is given to an actor is taken as it really is: another name of the
 /// journal is the journal, and a path that has come to lead elsewhere by
 /// the time the process starts gives nothing.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn what_is_given_is_what_it_really_is() {
     let dir = dir("really");
@@ -948,7 +948,9 @@ fn what_is_given_is_what_it_really_is() {
     );
     assert_eq!(code, Some(124), "{said}");
     // Given as it is, it is taken, and the program runs.
-    let (given, own) = (path("real.txt"), path("steps.json"));
+    fs::create_dir(dir.join("out")).unwrap();
+    let (given, steps, out) = (path("real.txt"), path("steps.json"), path("out"));
+    let answers = path("out/answers.json");
     let (code, said) = launched(
         &dir,
         &[
@@ -956,18 +958,272 @@ fn what_is_given_is_what_it_really_is() {
             "--read",
             &given,
             "--read",
-            &own,
+            &steps,
+            "--write",
+            &out,
             "--",
             STUB,
-            &own,
-            "/dev/null",
+            &steps,
+            &answers,
         ],
     );
     assert_eq!(code, Some(0), "{said}");
+    assert_eq!(fs::read_to_string(&answers).unwrap(), "[]");
+}
+
+/// On macOS the system's sandbox does the confining: the same is tried from
+/// inside an actor as on Linux, as far as the two systems are alike.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_confined_actor_on_macos_reaches_what_it_was_given_and_nothing_else() {
+    use std::net::{TcpListener, UdpSocket};
+    let able = pscript_confine::probe();
+    assert!(able.files, "{}", able.told());
+    // Everything by its real path: that is how the system knows it.
+    let dir = dir("confined").canonicalize().unwrap();
+    let (own, given, secret) = (
+        dir.join("own"),
+        dir.join("given.txt"),
+        dir.join("secret.txt"),
+    );
+    fs::create_dir(&own).unwrap();
+    fs::write(&given, "for the actor").unwrap();
+    fs::write(&secret, "not for the actor").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let datagrams = UdpSocket::bind("127.0.0.1:0").unwrap();
+    datagrams.set_nonblocking(true).unwrap();
+    let named = std::os::unix::net::UnixListener::bind(own.join("socket")).unwrap();
+    named.set_nonblocking(true).unwrap();
+    let path = |path: &Path| path.to_str().unwrap().to_string();
+    let allowed = json!([
+        {"stub": "try", "read": path(&given)},
+        {"stub": "try", "read": path(&own)},
+        {"stub": "try", "write": path(&own.join("made.txt"))},
+        {"stub": "try", "run": ["true"]},
+        {"stub": "try", "pair": "stream"},
+        {"stub": "try", "run": ["chmod", "600", path(&own.join("made.txt"))]},
+    ]);
+    let refused = json!([
+        {"stub": "try", "read": path(&secret)},
+        {"stub": "try", "read": path(&dir)},
+        {"stub": "try", "read": path(&dir.join("journal.pala"))},
+        {"stub": "try", "read": path(&dir.join("run.json"))},
+        {"stub": "try", "write": path(&given)},
+        {"stub": "try", "append": path(&given)},
+        {"stub": "try", "write": path(&dir.join("watch").join("stop"))},
+        {"stub": "try", "write": path(&dir.join("new.txt"))},
+        {"stub": "try", "remove": path(&secret)},
+        {"stub": "try", "write": path(&std::env::temp_dir().join("pscript-confined-escape"))},
+        {"stub": "try", "connect": listener.local_addr().unwrap().to_string()},
+        {"stub": "try", "datagram": datagrams.local_addr().unwrap().to_string()},
+        {"stub": "try", "local": path(&own.join("socket"))},
+        {"stub": "try", "run": ["kill", "-0", std::process::id().to_string()]},
+        {"stub": "try", "run": ["chmod", "000", path(&dir.join("watch"))]},
+        {"stub": "try", "run": ["chmod", "600", path(&secret)]},
+        // The same file by the second name of the volume it is on.
+        {"stub": "try", "read": format!("/System/Volumes/Data{}", path(&secret))},
+    ]);
+    let (allowed, refused) = (allowed.as_array().unwrap(), refused.as_array().unwrap());
+    let tries: Vec<&Value> = allowed.iter().chain(refused).collect();
+    fs::write(own.join("steps.json"), json!(tries).to_string()).unwrap();
+
+    // First by hand, where what the system says about the profile is seen.
+    fs::write(own.join("none.json"), "[]").unwrap();
+    let (code, said) = launched(
+        &dir,
+        &[
+            "--confine",
+            "--write",
+            &path(&own),
+            "--",
+            STUB,
+            &path(&own.join("none.json")),
+            &path(&own.join("none.answers.json")),
+        ],
+    );
+    assert_eq!(code, Some(0), "the launcher said: {said}");
+
+    let run = json!({
+        "policy": {"version": 1},
+        "actors": [{
+            "manifest": manifest("only", "deliberative"),
+            "program": STUB,
+            "args": ["own/steps.json", "own/answers.json"],
+            "reads": ["given.txt"],
+            "writes": ["own"],
+        }],
+        "journal": "journal.pala",
+        "watchdog": {"dir": "watch", "silence_ms": 5000},
+    });
+    let file = dir.join("run.json");
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("confinement: files and sockets (the system's sandbox), signals"),
+        "{said}"
+    );
+    let answers: Vec<String> =
+        serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
+    let mut expected = vec!["done"; allowed.len()];
+    expected.extend(vec!["refused"; refused.len()]);
+    let shown: Vec<String> = tries
+        .iter()
+        .zip(&answers)
+        .map(|(tried, answer)| format!("{answer}: {tried}"))
+        .collect();
+    assert_eq!(answers, expected, "{shown:#?}");
+    assert_eq!(fs::read_to_string(&given).unwrap(), "for the actor");
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "not for the actor");
+    assert!(!dir.join("watch").join("stop").exists() && !dir.join("new.txt").exists());
+    assert!(listener.set_nonblocking(true).is_ok() && listener.accept().is_err());
+    assert!(datagrams.recv_from(&mut [0; 32]).is_err());
+    assert!(named.accept().is_err());
+
+    // The same actor unconfined does what was refused: the refusals were the sandbox's.
+    let tries = json!([
+        {"stub": "try", "read": path(&secret)},
+        {"stub": "try", "write": path(&dir.join("new.txt"))},
+        {"stub": "try", "connect": listener.local_addr().unwrap().to_string()},
+        {"stub": "try", "local": path(&own.join("socket"))},
+        {"stub": "try", "run": ["kill", "-0", std::process::id().to_string()]},
+        {"stub": "try", "run": ["chmod", "600", path(&secret)]},
+    ]);
+    fs::write(own.join("steps.json"), tries.to_string()).unwrap();
+    for left in ["journal.pala", "journal.pala.head"] {
+        fs::remove_file(dir.join(left)).unwrap();
+    }
+    let mut run = run.clone();
+    run["confine"] = json!("none");
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    let answers: Vec<String> =
+        serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
+    assert_eq!(answers, ["done"; 6]);
+}
+
+/// On Windows the actor's process is made in an AppContainer: the same is
+/// tried from inside an actor, as far as the systems are alike.
+#[cfg(windows)]
+#[test]
+fn a_confined_actor_on_windows_reaches_what_it_was_given_and_nothing_else() {
+    use std::net::TcpListener;
+    let able = pscript_confine::probe();
+    assert!(able.files, "{}", able.told());
+    // What is given goes by its real path. The run itself is started from
+    // the plain one, as a person would.
+    let plain = dir("confined");
+    let dir = plain.canonicalize().unwrap();
+    let (own, given, secret) = (
+        dir.join("own"),
+        dir.join("given.txt"),
+        dir.join("secret.txt"),
+    );
+    fs::create_dir(&own).unwrap();
+    fs::write(&given, "for the actor").unwrap();
+    fs::write(&secret, "not for the actor").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let path = |path: &Path| path.to_str().unwrap().to_string();
+    let allowed = json!([
+        {"stub": "try", "read": path(&given)},
+        {"stub": "try", "read": path(&own)},
+        {"stub": "try", "write": path(&own.join("made.txt"))},
+    ]);
+    let refused = json!([
+        {"stub": "try", "read": path(&secret)},
+        {"stub": "try", "read": path(&dir)},
+        {"stub": "try", "read": path(&dir.join("journal.pala"))},
+        {"stub": "try", "read": path(&dir.join("run.json"))},
+        {"stub": "try", "write": path(&given)},
+        {"stub": "try", "append": path(&given)},
+        {"stub": "try", "write": path(&dir.join("watch").join("stop"))},
+        {"stub": "try", "write": path(&dir.join("new.txt"))},
+        {"stub": "try", "remove": path(&secret)},
+        {"stub": "try", "write": path(&std::env::temp_dir().join("pscript-confined-escape"))},
+        {"stub": "try", "connect": listener.local_addr().unwrap().to_string()},
+    ]);
+    let (allowed, refused) = (allowed.as_array().unwrap(), refused.as_array().unwrap());
+    let tries: Vec<&Value> = allowed.iter().chain(refused).collect();
+    fs::write(own.join("steps.json"), json!(tries).to_string()).unwrap();
+
+    // First by hand, where what the launcher says is seen.
+    fs::write(own.join("none.json"), "[]").unwrap();
+    let (code, said) = launched(
+        &plain,
+        &[
+            "--confine",
+            "--write",
+            &path(&own),
+            "--",
+            STUB,
+            &path(&own.join("none.json")),
+            &path(&own.join("none.answers.json")),
+        ],
+    );
+    assert_eq!(code, Some(0), "the launcher said: {said}");
+    assert_eq!(
+        fs::read_to_string(own.join("none.answers.json")).unwrap(),
+        "[]"
+    );
+
+    let run = json!({
+        "policy": {"version": 1},
+        "actors": [{
+            "manifest": manifest("only", "deliberative"),
+            "program": STUB,
+            "args": ["own/steps.json", "own/answers.json"],
+            "reads": ["given.txt"],
+            "writes": ["own"],
+        }],
+        "journal": "journal.pala",
+        "watchdog": {"dir": "watch", "silence_ms": 5000},
+    });
+    let file = plain.join("run.json");
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("confinement: files and sockets (an AppContainer), signals"),
+        "{said}"
+    );
+    let answers: Vec<String> =
+        serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
+    let mut expected = vec!["done"; allowed.len()];
+    expected.extend(vec!["refused"; refused.len()]);
+    let shown: Vec<String> = tries
+        .iter()
+        .zip(&answers)
+        .map(|(tried, answer)| format!("{answer}: {tried}"))
+        .collect();
+    assert_eq!(answers, expected, "{shown:#?}");
+    assert_eq!(fs::read_to_string(&given).unwrap(), "for the actor");
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "not for the actor");
+    assert!(!dir.join("watch").join("stop").exists() && !dir.join("new.txt").exists());
+    assert!(listener.set_nonblocking(true).is_ok() && listener.accept().is_err());
+
+    // The same actor unconfined does what was refused: the refusals were the AppContainer's.
+    let tries = json!([
+        {"stub": "try", "read": path(&secret)},
+        {"stub": "try", "write": path(&dir.join("new.txt"))},
+        {"stub": "try", "connect": listener.local_addr().unwrap().to_string()},
+    ]);
+    fs::write(own.join("steps.json"), tries.to_string()).unwrap();
+    for left in ["journal.pala", "journal.pala.head"] {
+        fs::remove_file(dir.join(left)).unwrap();
+    }
+    let mut run = run.clone();
+    run["confine"] = json!("none");
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    let answers: Vec<String> =
+        serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
+    assert_eq!(answers, ["done"; 3]);
 }
 
 /// A run that asks for confinement where there is none is refused, and says how to go on without.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 #[test]
 fn confinement_that_is_asked_for_and_cannot_be_had_is_refused() {
     let dir = dir("confine-required");
