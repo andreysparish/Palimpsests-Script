@@ -20,8 +20,14 @@
 //!
 //! `r` is `ok`, or the fixed name of what the call failed with. The calls an
 //! actor has are `send`, `recv`, `board_patch`, `board_read`, `tool_call`,
-//! `tool_result`, `request_stop` and `signal`. There is no call here for
-//! anything an operator does.
+//! `tool_result`, `request_stop`, `signal` and `step`. There is no call
+//! here for anything an operator does.
+//!
+//! `step` is how an actor whose work comes in small steps (a language
+//! model's tokens) asks before each one whether it may go on. It is
+//! answered `ok` and leaves nothing on the record, or `not_running` once
+//! the actor has been paused or stopped: an actor that asks before every
+//! token is stopped between two tokens.
 //!
 //! A message carries the labels the kernel gives it; an actor cannot add
 //! its own. (A label is what stops an actor that has read outside data from
@@ -101,6 +107,7 @@ fn keys(call: &str) -> Option<(&'static [&'static str], &'static [&'static str])
         "tool_result" => (&["call", "result"], &[]),
         "request_stop" => (&["target", "level"], &["why"]),
         "signal" => (&["signal"], &["detail"]),
+        "step" => (&[], &[]),
         _ => return None,
     })
 }
@@ -175,6 +182,7 @@ fn call<J: Journal>(
             .request_stop(actor, r.text("target")?, StopLevel::parse(r.text("level")?)?, r.text_or("why", "")?)
             .map(|stopped| json!(stopped)),
         "signal" => kernel.signal(actor, r.text("signal")?, r.text_or("detail", "")?).map(done),
+        "step" => kernel.step(actor).map(done),
         _ => return None,
     })
 }
