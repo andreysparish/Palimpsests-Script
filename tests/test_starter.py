@@ -135,7 +135,8 @@ def test_a_run_is_made_ready_from_a_profile(tmp_path: Path, capsys: pytest.Captu
 
 
 def test_with_a_model_every_actor_is_that_model_and_may_read_it(tmp_path: Path) -> None:
-    model = tmp_path / "models" / 'a "model".gguf'
+    # A name that has to be written with care into a run's files, and that every system takes.
+    model = tmp_path / "models" / "a model's ю.gguf"
     model.parent.mkdir()
     model.write_bytes(b"GGUF")
     packed = starter.make(tmp_path / "site", "pair", model, n_ctx=2048)
