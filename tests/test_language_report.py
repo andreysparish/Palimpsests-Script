@@ -1,0 +1,177 @@
+"""The language actor: what its passes took, what it does before its first step, and the report it leaves."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from palimpsests_script.language import actor as actors
+from palimpsests_script.language.actor import ConfigError, LanguageActor
+from palimpsests_script.language.backend import PlainText
+from palimpsests_script.language.grammar import Grammar
+from palimpsests_script.language.toy import VOCABULARY, ToyBackend
+from palimpsests_script.language.writer import READ_AT_ONCE, Writer
+from test_language import PIECES, WORKER, Inside, Lib, Told, described, run_program, started, whole
+
+
+def test_every_pass_is_timed_and_fewer_tokens_at_once_are_more_passes() -> None:
+    ticks = iter(range(10_000))
+    backend = ToyBackend(2)
+    writer = Writer(backend, lambda: None, clock=lambda: float(next(ticks)), read_at_once=8)
+    said = "hello " * 20
+    writer.give(said)
+    writer.write(Grammar({"ok": "bool"}), max_tokens=5)
+    waiting = len(backend.tokenize(said)) + len(backend.tokenize('{"ok":'))
+    # Every token the model was given is in one pass or another, and every pass is in one list.
+    assert len(writer.single) + len(writer.several) == backend.passes
+    assert len(writer.single) + sum(count for count, _ in writer.several) == writer._held >= waiting
+    assert all(1 < count <= 8 for count, _ in writer.several) and len(writer.several) == -(-waiting // 8)
+    # Each pass took one tick of this clock.
+    assert {took for _, took in writer.several} | set(writer.single) == {1.0}
+    # None at once is still one at once.
+    assert Writer(backend, lambda: None, read_at_once=0)._at_once == 1
+    assert actors._spread([]) == {"count": 0}
+    assert actors._spread([0.001, 0.003, 0.002]) == {
+        "count": 3,
+        "mean_ms": 2.0,
+        "p50_ms": 2.0,
+        "p95_ms": 3.0,
+        "max_ms": 3.0,
+    }
+    for bad in (0, 4097, "8"):
+        with pytest.raises(ConfigError):
+            described(read_at_once=bad)
+    assert described(read_at_once=4096)["read_at_once"] == 4096
+
+
+def test_an_actor_reads_as_many_at_once_as_it_was_told_and_says_what_its_passes_took() -> None:
+    kernel = started()
+    backend = ToyBackend(5)
+    ticks = iter(range(100_000))
+    planner = LanguageActor(
+        Inside(kernel, "planner"), backend, described(read_at_once=4, wait_s=10**4), clock=lambda: float(next(ticks))
+    )
+    assert planner.turn(None)
+    several = planner.passes.several
+    assert several and all(count <= 4 for count, _ in several)
+    facts = actors.timings(planner)
+    assert facts["over_several_tokens"]["tokens"] == sum(count for count, _ in several)
+    assert facts["over_several_tokens"]["count"] == len(several)
+    assert facts["over_one_token"]["count"] == len(planner.passes.single)
+    # From each step let through to the next thing asked: one for every step, the send after the last included.
+    assert facts["from_a_step_to_the_next_ask"]["count"] == planner.steps == len(planner.between)
+    assert all(took >= 1.0 for took in planner.between)
+    # The longest pass is the longest of either kind.
+    planner.passes.single.append(50.0)
+    assert actors.timings(planner)["longest_pass_ms"] == 50_000.0
+    planner.passes.several.append((2, 70.0))
+    assert actors.timings(planner)["longest_pass_ms"] == 70_000.0
+
+
+def test_what_can_be_done_before_the_first_step_is() -> None:
+    backend = ToyBackend(5)
+    writer = Writer(backend, lambda: None)
+    grammar = Grammar({"text": "str", "n": "int", "more": "str"}, 20)
+    writer.learn(grammar)
+    assert len(writer._pieces) == len(VOCABULARY) and backend.passes == 0
+    assert {part for held, part in writer._texts if held is grammar} == {1, 5}
+    known = dict(writer._texts)
+    writer.give("x")
+    assert whole(grammar, writer.write(grammar, max_tokens=6))
+    assert writer._texts == known
+    # A backend that does not say how many tokens it has is learnt at the first pass, as before.
+    quiet = Told(PIECES, ["Done"])
+    late = Writer(quiet, lambda: None)
+    late.learn(Grammar({"text": "str"}))
+    assert not late._pieces
+    late.give("x")
+    assert late.write(Grammar({"text": "str"}, 40), 5) == '{"text":"Done"}'
+
+
+def test_an_actor_leaves_a_report_of_how_it_ended(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "a.json"
+    waiting = {**described(**WORKER), "wait_s": 0, "report": "said.json"}
+    path.write_text(json.dumps(waiting), encoding="utf-8")
+    report = tmp_path / "said.json"
+
+    def said() -> dict:
+        return json.loads(report.read_text(encoding="utf-8"))
+
+    # It did what it was told: one task answered.
+    message = {"from": "planner", "schema": "task/1", "body": {"text": "go"}}
+    answers = [{"id": 1, "r": "ok", "v": message}, *({"id": n, "r": "ok", "v": None} for n in range(2, 60))]
+    assert run_program(path, monkeypatch, *answers) == 0
+    passes = said()["passes"]
+    assert said()["ended"] == 0 and said()["why"] is None and said()["unanswered"] == 0
+    assert said()["steps"] == passes["over_one_token"]["count"] + passes["over_several_tokens"]["count"] > 0
+    assert passes["from_a_step_to_the_next_ask"]["count"] == said()["steps"]
+    assert said()["read_at_once"] == READ_AT_ONCE and said()["model_loaded_s"] >= 0
+    # What it waited for did not come, and the kernel answered what it should not.
+    assert run_program(path, monkeypatch, {"id": 1, "r": "ok", "v": None}) == 3
+    assert said()["why"] == "no message came"
+    assert run_program(path, monkeypatch, {"id": 1, "r": "error"}) == 1
+    assert said()["ended"] == 1
+    # The run ended around it: that is said, and is no failure.
+    assert run_program(path, monkeypatch, {"id": 1, "r": "latched"}) == 0
+    assert "stopped" in said()["why"]
+    # A message it could write no reply to: counted, and the reason kept.
+    path.write_text(json.dumps({**waiting, "system": "hello " * 5000}), encoding="utf-8")
+    assert run_program(path, monkeypatch, {"id": 1, "r": "ok", "v": message}) == 4
+    assert said()["ended"] == 4 and said()["unanswered"] == 1 and said()["why"].startswith("ContextFull")
+    path.write_text(json.dumps(waiting), encoding="utf-8")
+
+    # Whatever the model's library raises in the middle is said too, and the model is still let go of.
+    closed = []
+
+    class Broken(ToyBackend):
+        def decode(self, entries):
+            raise MemoryError("no room")
+
+        def close(self):
+            closed.append(1)
+            raise RuntimeError("and cannot be closed")
+
+    monkeypatch.setattr(actors, "make_backend", lambda config: Broken())
+    assert run_program(path, monkeypatch, {"id": 1, "r": "ok", "v": message}, {"id": 2, "r": "ok", "v": None}) == 1
+    assert said()["why"] == "MemoryError: no room" and closed == [1]
+
+    # A model that cannot be had, for whatever reason its library gives.
+    for error in (RuntimeError("no such model"), ImportError("no llama_cpp"), AttributeError("another version")):
+
+        def none(config, error=error):
+            raise error
+
+        monkeypatch.setattr(actors, "make_backend", none)
+        assert run_program(path, monkeypatch) == 2
+        assert said() == {"ended": 2, "why": f"{type(error).__name__}: {error}"}
+    monkeypatch.undo()
+    # A report that cannot be written is not a failure of the actor's.
+    path.write_text(json.dumps({**waiting, "report": "none/said.json"}), encoding="utf-8")
+    assert run_program(path, monkeypatch, {"id": 1, "r": "latched"}) == 0
+    # One that would be written over what the actor is made from is refused, and nothing is written.
+    before = json.dumps({**waiting, "report": "a.json"})
+    path.write_text(before, encoding="utf-8")
+    assert run_program(path, monkeypatch, {"id": 1, "r": "latched"}) == 2
+    assert path.read_text(encoding="utf-8") == before
+    for name in ("", "a\x00b", "\ud800"):
+        with pytest.raises(ConfigError, match="report"):
+            described(report=name)
+    assert actors.describe(path)["read_at_once"] == READ_AT_ONCE
+
+
+def test_how_many_tokens_a_model_has_is_asked_of_its_library_where_it_can_be() -> None:
+    class Counting(Lib):
+        def llama_n_vocab(self, vocab) -> int:
+            assert vocab == "vocab"
+            return len(self.pieces)
+
+    def inner(lib):
+        return type("Inner", (), {"_lib": lib, "_vocab": "vocab"})()
+
+    assert PlainText(inner(Counting())).n_tokens() == 6
+    # A library without the call is learnt at the first pass instead.
+    assert not hasattr(PlainText(inner(Lib())), "n_tokens")
+    writer = Writer(PlainText(inner(Counting())), lambda: None)
+    writer.learn(Grammar({"text": "str"}))
+    assert writer._pieces == ["", "hello", " world", "", "\ufffd", "x" * 100]
