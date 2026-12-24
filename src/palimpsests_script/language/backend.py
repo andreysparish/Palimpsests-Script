@@ -68,6 +68,9 @@ class PlainText:
         calls = ("llama_tokenize", "llama_token_to_piece")
         if self._vocab is None or not all(hasattr(self._lib, call) for call in calls):
             raise RuntimeError("this version of the Palimpsests library cannot be asked for text that is only text")
+        if hasattr(self._lib, "llama_n_vocab"):
+            # How many tokens the model has: with it, a writer learns them before its first step.
+            self.n_tokens = lambda: int(self._lib.llama_n_vocab(self._vocab))
 
     def tokenize(self, text: str, *, add_special: bool = True) -> list[int]:
         import ctypes
