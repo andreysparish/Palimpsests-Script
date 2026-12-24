@@ -38,7 +38,7 @@
 //! A broker made with `watched` runs with a watchdog process (see `watch`):
 //! every actor's program is started through `pscript-launch`, which holds
 //! it back until the watchdog has its process, so that no actor's program
-//! ever runs that the watchdog cannot stop; it is
+//! ever runs that the watchdog cannot stop;
 //! and a stop the watchdog makes on its own becomes the kernel's full stop
 //! at the broker's next step. Such a broker must be stepped, or an operator
 //! call made, several times within the agreed silence: a kernel that says
@@ -47,8 +47,9 @@
 //!
 //! Not here yet:
 //!
-//! - a process is not confined by the operating system, so an actor can
-//!   still do anything its user can outside the kernel;
+//! - a process is confined by the operating system only where `Spawn` says
+//!   how and the system has a way (see `pscript-confine`); otherwise an
+//!   actor can still do anything its user can outside the kernel;
 //! - what an actor's exit means for the others is not decided here: the exit
 //!   is recorded and the actor is stopped, and nothing else follows from it,
 //!   not even when the actor was a fallback.
@@ -90,6 +91,10 @@ pub struct Spawn {
     pub env: Vec<(OsString, OsString)>,
     /// The directory the process starts in; the broker's own if `None`.
     pub dir: Option<PathBuf>,
+    /// What the operating system is to leave the process with; everything
+    /// its user has if `None`. Only a broker with a watchdog can confine:
+    /// it is the launcher that does it.
+    pub confine: Option<pscript_confine::Spec>,
 }
 
 /// How an actor's process ended.
@@ -237,6 +242,16 @@ fn command(spawn: &Spawn, launcher: Option<&PathBuf>) -> Command {
     let mut command = match launcher {
         Some(launcher) => {
             let mut command = Command::new(launcher);
+            if let Some(spec) = &spawn.confine {
+                command.arg("--confine");
+                for path in &spec.reads {
+                    command.arg("--read").arg(path);
+                }
+                for path in &spec.writes {
+                    command.arg("--write").arg(path);
+                }
+                command.arg("--");
+            }
             command.arg(&spawn.program);
             command
         }
@@ -365,6 +380,12 @@ impl<J: Journal> Broker<J> {
         let spawn = &self.spawns[index];
         let actor = &spawn.actor;
         let launcher = self.watch.as_ref().map(|watch| &watch.launcher);
+        if launcher.is_none() && spawn.confine.is_some() {
+            return Err(format!(
+                "the process of {:?} is to be confined, and that takes a watchdog",
+                spawn.actor
+            ));
+        }
         let mut process = command(spawn, launcher)
             .spawn()
             .map_err(|error| format!("cannot start the process of {actor:?}: {error}"))?;
