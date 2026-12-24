@@ -155,3 +155,20 @@
   sender in it is under a `messages` budget. Before, a budget on any actor
   of a group that can message each other was taken to cover every loop in
   the group, also one that did not go through that actor.
+- A run can be asked to end in order, by an `end` file in the watchdog's
+  directory: every actor is stopped on the record, the processes are
+  ended, and the run ends with 6. Nothing is latched, so it may be begun
+  again; that is for a machine being shut down, where a full stop is not
+  what is meant.
+- While a run goes on, the file `running` is in the watchdog's directory:
+  made before any actor is started, removed when the run has ended in
+  order. No run begins while it is there. So a run whose journal failed,
+  whose program was ended or failed, or that was cut off by the machine
+  losing power, holds the next one off until someone has looked.
+- `pscript unit` writes out a systemd unit that begins a run as the
+  machine starts and never again after it went wrong: it is not started
+  while `stop` or `running` is there, and stopping it asks the run to end.
+- `docs/INSTALL.md`: building, a first run, stopping, beginning a run as
+  the machine starts, and what a run ends with. A `build` workflow builds
+  the programs for Linux, Windows and macOS and the Python package, and
+  keeps them as its artifacts; nothing is published.
