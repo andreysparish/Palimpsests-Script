@@ -10,8 +10,8 @@ Nothing here blocks work on the code.
 | 1 | Licence | Decided: Apache-2.0 (`LICENSE`, `NOTICE`) |
 | 2 | Terms for outside contributions | Decided: the project's licence and the Developer Certificate of Origin (`CONTRIBUTING.md`) |
 | 3 | Journal events: a profile of their own, or a revision of an existing one | Decided: a versioned profile kept in this repository, fixed at the release. Not built yet: events are named, not numbered, behind a seam |
-| 4 | Whether message bodies are always stored | Decided: digests in the journal, bodies in a store of their own beside it, kept by default and removable. Not built yet: only digests are recorded |
-| 5 | What the full stop's safe state is for a software-only run | Decided: every actor's process ended, nothing going out, a last record in the journal, the `stop` file left for the operator. Not built yet: no new outputs or actions |
+| 4 | Whether message bodies are always stored | Decided and built: digests in the journal; what they are digests of in a directory beside it, kept by default and removable |
+| 5 | What the full stop's safe state is for a software-only run | Decided and built: every actor's process ended, nothing going out, a last record in the journal, the `stop` file left for the operator |
 | 6 | What follows when a fallback actor's process ends during a run | Decided and built: a full stop, if an actor a stop reaches is still there |
 | 7 | Whether a run cut off by the machine losing power begins again by itself | Decided: held off, unless the run asks to be begun again. Not built: it was written and taken out again. That the machine ended a run can only be concluded from nothing saying otherwise, and two reviews each found a way for nothing to be left to say so (review 0021). It needs a design of its own |
 
@@ -112,13 +112,19 @@ after the fact.
 - On macOS a journal that had just been closed was once found "in use by
   another journal" by the next opening, in a test of the head file. Seen
   once in CI and not looked into.
+- Left open by review 0022: a test of a run whose journal fails on its
+  last record; `--kept` over a journal with a held or a replaced message,
+  which no run by `pscript-run` writes yet; that what is kept reaches the
+  disk before its record is not shown by any test; what is kept is not
+  encrypted, and removing it is not recorded; how much slower a run is
+  for keeping, not measured.
 - Left open by review 0021: a test with two fallback actors ending
   together, which the telling of earlier exits must not turn in a circle;
   the profiles run with a model that has learned weights, and whether the
   time their actors wait is enough for one.
-- An independent pass over the fixes of reviews 0016 to 0020, and over
-  what followed the second pass of review 0021: the option taken out, and
-  each profile kept whole in one file.
+- An independent pass over the fixes of reviews 0016 to 0020 and 0022, and
+  over what followed the second pass of review 0021: the option taken out,
+  and each profile kept whole in one file.
 
 ## Not started on purpose
 
