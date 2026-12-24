@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # runs 
 
 from palimpsests_script.script import load_scripts, run_script
 from vectors_exit import exit_scripts
+from vectors_loops import loop_checks
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
 
@@ -1252,6 +1253,8 @@ READABLE = [
     "[" * 99 + "1" + "]" * 99,
     "[" * 98 + '{"k": 1}' + "]" * 98,
 ]
+
+CHECKS += loop_checks(POLICY, changed)
 
 CHECKS += [
     {
