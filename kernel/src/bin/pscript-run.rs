@@ -5,6 +5,7 @@
 //! pscript-run --verify <journal> [<head file>]      read a journal and say whether it holds
 //! pscript-run --set-aside <journal> [<head file>]   set a torn tail of a journal aside
 //! pscript-run --give-head <journal> [<head file>]   give a journal begun without a head file one
+//! pscript-run --kept <journal> [<directory>]        say what of what a journal names is kept, and is what it was
 //! ```
 //!
 //! A journal's head file is the one beside it, under its name with `.head`
@@ -23,7 +24,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use pscript_kernel::run::{give, run, set_aside, verify, With};
+use pscript_kernel::run::{give, kept, run, set_aside, verify, With};
 
 /// Which head file the words after a journal's name ask for.
 fn with<'a>(words: &'a [&'a str]) -> Option<With<'a>> {
@@ -54,6 +55,11 @@ fn main() -> ExitCode {
             head.first().map(Path::new),
             std::io::stdout(),
         ),
+        ["--kept", journal, ref dir @ ..] if dir.len() < 2 => kept(
+            Path::new(journal),
+            dir.first().map(Path::new),
+            std::io::stdout(),
+        ),
         ["--quiet", file] | [file] if !file.starts_with("--") => {
             let description = std::fs::read_to_string(file)
                 .map_err(|error| error.to_string())
@@ -73,7 +79,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: pscript-run [--quiet] <run.json> | --verify <journal> [<head file> | --no-head] | --set-aside <journal> [<head file> | --no-head] | --give-head <journal> [<head file>]"
+                "usage: pscript-run [--quiet] <run.json> | --verify <journal> [<head file> | --no-head] | --set-aside <journal> [<head file> | --no-head] | --give-head <journal> [<head file>] | --kept <journal> [<directory>]"
             );
             return ExitCode::from(2);
         }
