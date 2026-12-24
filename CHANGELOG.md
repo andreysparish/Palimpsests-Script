@@ -86,3 +86,15 @@
   so. `--give-head` gives a journal begun without a head file one, and
   `--no-head` reads a journal alone. The id of each opening of the journal
   takes in the system's randomness.
+- An actor's process is confined by the operating system on Linux
+  (`confine/`, Landlock and a seccomp filter): it reads the system's
+  programs, its own program and the paths in `reads`, writes the paths in
+  `writes`, makes no socket and does not reach other processes. A run on
+  Linux is confined unless it says `confine = "none"`; one that says
+  `confine = "required"` does not begin where there is no way. A path given
+  to an actor may not take in the journal, its head file or the watchdog's
+  directory. This changes what a run on Linux does: one whose actors read
+  or write files beside it must name them, and on a kernel older than 6.2,
+  or with Landlock off, a run must say `confine = "none"` to begin.
+- A `stop` file that cannot be looked at, other than for not being there,
+  counts as a stop.
