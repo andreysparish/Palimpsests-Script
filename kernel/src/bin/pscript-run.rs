@@ -13,6 +13,11 @@
 //! when it is not there: a journal is gone by alone only when `--no-head`
 //! stands in the head file's place, and then they say what cannot be told.
 //!
+//! `--key <key file>` before any of the first three names the key the head
+//! file's marks are made with. A head file whose marks say a key made them
+//! is not gone by without it, unless `--no-key` stands there instead:
+//! `--verify` then says that the marks were not checked.
+//!
 //! Everything it does is in `pscript_kernel::run`. It ends with 0 when every
 //! actor's process ended and nothing stopped the run (or the journal holds,
 //! or was dealt with), 1 when nothing was started (or the journal does not
@@ -24,7 +29,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use pscript_kernel::run::{give, kept, run, set_aside, verify, With};
+use pscript_kernel::run::{give, kept, run, set_aside, verify, Check, With};
 
 /// Which head file the words after a journal's name ask for.
 fn with<'a>(words: &'a [&'a str]) -> Option<With<'a>> {
@@ -39,28 +44,48 @@ fn with<'a>(words: &'a [&'a str]) -> Option<With<'a>> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Which key, if the words begin by saying so: only for what reads a head file.
+    let (check, args) = match args[..] {
+        ["--key", file, ref rest @ ..] => (Check::With(Path::new(file)), rest),
+        ["--no-key", ref rest @ ..] => (Check::Without, rest),
+        ref all => (Check::Unasked, all),
+    };
+    let asked = !matches!(check, Check::Unasked);
+    // A key that would not be used is not taken in silence.
+    let unused = match args[..] {
+        ["--verify" | "--set-aside", _, "--no-head"] => asked,
+        ["--give-head", ..] => matches!(check, Check::Without),
+        _ => false,
+    };
     let ended = match args[..] {
+        _ if unused => {
+            eprintln!("pscript-run: a key is named, or said not to be, where no head file is read with one");
+            return ExitCode::from(2);
+        }
         ["--verify", journal, ref head @ ..] if with(head).is_some() => verify(
             Path::new(journal),
             with(head).unwrap_or(With::Beside),
+            check,
             std::io::stdout(),
         ),
         ["--set-aside", journal, ref head @ ..] if with(head).is_some() => set_aside(
             Path::new(journal),
             with(head).unwrap_or(With::Beside),
+            check,
             std::io::stdout(),
         ),
         ["--give-head", journal, ref head @ ..] if head.len() < 2 => give(
             Path::new(journal),
             head.first().map(Path::new),
+            check,
             std::io::stdout(),
         ),
-        ["--kept", journal, ref dir @ ..] if dir.len() < 2 => kept(
+        ["--kept", journal, ref dir @ ..] if dir.len() < 2 && !asked => kept(
             Path::new(journal),
             dir.first().map(Path::new),
             std::io::stdout(),
         ),
-        ["--quiet", file] | [file] if !file.starts_with("--") => {
+        ["--quiet", file] | [file] if !file.starts_with("--") && !asked => {
             let description = std::fs::read_to_string(file)
                 .map_err(|error| error.to_string())
                 .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()));
@@ -79,7 +104,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: pscript-run [--quiet] <run.json> | --verify <journal> [<head file> | --no-head] | --set-aside <journal> [<head file> | --no-head] | --give-head <journal> [<head file>] | --kept <journal> [<directory>]"
+                "usage: pscript-run [--quiet] <run.json> | [--key <key file> | --no-key] --verify <journal> [<head file> | --no-head] | [--key <key file> | --no-key] --set-aside <journal> [<head file> | --no-head] | [--key <key file>] --give-head <journal> [<head file>] | --kept <journal> [<directory>]"
             );
             return ExitCode::from(2);
         }
