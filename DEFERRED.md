@@ -40,16 +40,19 @@ after the fact.
   there to be reached at all instead of each way to them being refused;
   how a run was confined, on its journal; seeing that a process has ended,
   while its pipes are held open, on systems other than Linux.
-- For a language actor: a run with a real model, and how long a pause
-  takes to reach it, measured; the chat format a model expects; choosing
+- For a language actor: a run with a model that has learned weights, and
+  whether what it writes under the grammar is worth reading; times on
+  other machines, with a graphics processor, and with several models at
+  work at once; a run with a model in a file in CI; the chat format a model expects; choosing
   tokens other than by the highest score, with the seed recorded; lists
   and tables in what a model writes; text whose letters are split across
   tokens; one model process for several actors, with a context read once
   and shared; what the model was and how it chose, on the journal; lifting
   a pause in a run, so that a paused actor goes on instead of ending after
   its wait; a message too long for the context answered in some way, not
-  left; whether a tokenizer reads a text given after other text as it
-  would have read the whole.
+  left; text given to the model in parts being read as it would have
+  been read whole (a SentencePiece tokenizer puts a space before each
+  part).
 - For a run: what an operator can do while it goes on, beyond stopping
   everything; a limit on how long a run may take.
 - For the watchdog process: putting the report of a stop made without the
@@ -78,10 +81,13 @@ after the fact.
   `PATH`; programs known by what they are; the one draw in the id of an
   opening.
 - Left open by review 0017: counting against a budget in less than one
-  look at everything kept, or a bound on `over`; steps let through while
+  look at everything kept; steps let through while
   the journal has failed and nothing has yet found out; the reference
   kernel's cost under large budgets, not measured.
-- An independent pass over the fixes of reviews 0016 and 0017.
+- Left open by review 0018: tests for the two tools (`tools/model_run.py`,
+  `tools/make_gguf.py`); a model too large to hold twice in memory while
+  its file is made.
+- An independent pass over the fixes of reviews 0016, 0017 and 0018.
 
 ## Not started on purpose
 
