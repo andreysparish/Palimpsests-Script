@@ -150,6 +150,8 @@ struct Channel {
     life: u64,
     /// How the process ended, once it has been collected.
     how: Option<How>,
+    /// It was seen to have ended before the kernel did anything to end it.
+    by_itself: bool,
 }
 
 impl Channel {
@@ -190,7 +192,8 @@ impl Channel {
         }
         let status = self.process.wait();
         if self.how.is_none() {
-            self.how = Some(status.map_or(How::Ended, how));
+            let by_itself = self.by_itself;
+            self.how = Some(status.map_or(How::Ended, |status| how(status, by_itself)));
         }
     }
 
@@ -222,19 +225,21 @@ impl Channel {
 }
 
 /// How a collected process ended. A process the kernel ended was killed;
-/// one that had ended by itself keeps its own exit code through that.
+/// one that had ended by itself keeps its own exit code through that. The
+/// kernel's is the signal that cannot be caught, and something else can send
+/// the same: `by_itself` says the process was gone before the kernel sent it.
 #[cfg(unix)]
-fn how(status: std::process::ExitStatus) -> How {
+fn how(status: std::process::ExitStatus, by_itself: bool) -> How {
     use std::os::unix::process::ExitStatusExt;
     match (status.code(), status.signal()) {
         (Some(code), _) => How::Exit(code),
-        (None, Some(signal)) if signal != 9 => How::Signal(signal),
+        (None, Some(signal)) if signal != 9 || by_itself => How::Signal(signal),
         _ => How::Ended,
     }
 }
 
 #[cfg(not(unix))]
-fn how(_: std::process::ExitStatus) -> How {
+fn how(_: std::process::ExitStatus, _: bool) -> How {
     How::Ended // it had not ended when it was asked, just before it was ended
 }
 
@@ -244,6 +249,9 @@ fn command(spawn: &Spawn, launcher: Option<&PathBuf>) -> Command {
             let mut command = Command::new(launcher);
             if let Some(spec) = &spawn.confine {
                 command.arg("--confine");
+                if !spec.apart.is_empty() {
+                    command.arg("--as").arg(&spec.apart);
+                }
                 for path in &spec.reads {
                     command.arg("--read").arg(path);
                 }
@@ -267,8 +275,9 @@ fn command(spawn: &Spawn, launcher: Option<&PathBuf>) -> Command {
         command.env("SystemRoot", root);
     }
     // Nor does the system make a confined process without knowing where
-    // the user's local application data is. The confined process is told
-    // of a place of its own instead.
+    // the user's local application data is. The confined process is given
+    // the same variable, and so learns that path, which it cannot use: it
+    // is not told of a place of its own.
     #[cfg(windows)]
     if let (Some(_), Some(local)) = (&spawn.confine, std::env::var_os("LOCALAPPDATA")) {
         command.env("LOCALAPPDATA", local);
@@ -408,6 +417,7 @@ impl<J: Journal> Broker<J> {
             orphans_ended: false,
             life,
             how: None,
+            by_itself: false,
         };
         let (Some(mut input), Some(output)) = pipes else {
             channel.close(self.link.as_mut());
@@ -801,6 +811,18 @@ impl<J: Journal> Broker<J> {
             {
                 thread::sleep(Duration::from_millis(1));
             }
+        }
+        // Its pipes close a moment before a process is seen to have ended. A
+        // process killed from outside, or by the system for want of memory,
+        // was ended by the same signal the kernel ends with: seen gone before
+        // the kernel sends its own, it is not written down as the kernel's.
+        #[cfg(target_os = "linux")]
+        {
+            let started = Instant::now();
+            while !channel.exited() && started.elapsed() < Duration::from_millis(50) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            channel.by_itself = channel.exited();
         }
         channel.close(self.link.as_mut());
         let why = match channel.how {
