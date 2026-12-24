@@ -29,7 +29,7 @@ and always the highest scored. It has no way to hold the choice to a form.
   stopped is told so when it asks.
 - A language actor asks before every pass over its model. A pass gives one
   token to write; what the model is to read first is given to it in
-  stretches of 32 tokens, or as many as its description says, a pass
+  stretches of 8 tokens, or as many as its description says, a pass
   each. So a pause reaches it between two
   passes, and the count of the steps it asks for is kept by the kernel and
   not by the actor. What is counted is passes, not tokens written: reading
@@ -85,7 +85,9 @@ and always the highest scored. It has no way to hold the choice to a form.
 - How long a pause takes to reach a model is one pass, of one token or of
   a stretch read, and depends on the model and the machine. Measured once:
   a stretch of 32 read takes four to six times as long as a token, so it
-  is what a stop waits for longest. What an actor can do before its first
+  is what a stop waits for longest; read 8 at once the run was no slower
+  and a stop waited less than half as long, and 8 is what is read at once
+  unless a description says otherwise. What an actor can do before its first
   step it does then (turning its vocabulary into text), so that it is not
   time between two asks in which a stop is not heard. How many are read at once can be set
   in an actor's description (`read_at_once`): fewer is a shorter wait and
