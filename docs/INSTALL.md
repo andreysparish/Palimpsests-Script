@@ -1,0 +1,131 @@
+# Installing and running
+
+No licence has been granted yet (see `README.md`): this says how to build
+and run what is in the repository, not that you may.
+
+## What is needed
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| To build the programs | Rust 1.89 or later | the same | the same, with the MSVC tools |
+| To pack a run, and for the actors of the examples | Python 3.11 or later | the same | the same |
+| For an actor's process to be confined | Linux 6.2 or later, with Landlock on | `sandbox-exec`, which the system has | Windows 10 or later |
+| For a model in a file | a C++ compiler and CMake, to build llama.cpp | the same | the same |
+
+Where the system has no way to confine a process, a run is refused unless
+its description says `confine = "none"`.
+
+## Build
+
+```
+git clone https://github.com/andreysparish/Palimpsests-Script
+cd Palimpsests-Script
+cargo build --release --locked --manifest-path kernel/Cargo.toml
+python -m venv .venv
+. .venv/bin/activate          # on Windows: .venv\Scripts\activate
+pip install .
+```
+
+The build leaves three programs in `kernel/target/release`: `pscript-run`
+(carries out a run), `pscript-watchdog` and `pscript-launch` (which
+`pscript-run` starts itself, and looks for beside itself). Keep the three
+together. `pip install .` gives the `pscript` command, which checks a
+policy and packs a run.
+
+The workflow `build` in this repository builds the same for the three
+systems and keeps them as its artifacts, with their digests.
+
+## A first run
+
+```
+cd examples/language
+pscript pack run.toml --reads "$VIRTUAL_ENV" -o run.json
+../../kernel/target/release/pscript-run run.json
+../../kernel/target/release/pscript-run --verify journal.pala
+```
+
+Two actors, each a model without weights, exchange four messages under
+the kernel; the journal is in `journal.pala`, and the last command says
+whether it holds. With a model in a GGUF file:
+
+```
+pip install ".[native]"
+python tools/model_run.py /path/to/model.gguf
+```
+
+## Stopping a run
+
+Both are files in the watchdog's directory of the run (`watch` in the
+examples).
+
+- `stop`: a full stop. Every actor's process is ended, by the watchdog and
+  whatever the kernel is doing. The file stays, and no run begins there
+  until someone removes it. The run ends with 3.
+- `end`: the run is asked to end in order. Every actor is stopped on the
+  record, the processes are ended, the file is removed, and the run ends
+  with 6. Nothing holds the next run off. After a full stop it ends what
+  the stop left running, and the run still ends with 3.
+
+## What holds a run off
+
+Two files in the same directory. No run begins while either is there, and
+each is removed by hand, when it is known what happened.
+
+- `stop`, after a full stop.
+- `running`, which a run makes before it starts any actor and removes when
+  it has ended in order. It is left when the journal failed (the run ends
+  with 4), when the run's program was ended from outside or failed, and
+  when the machine lost power in the middle of a run. After the program
+  was ended, the watchdog usually leaves `stop` as well.
+
+After a run that came to its own end, also one where an actor's process
+failed (5), and after one that was asked to end (6), nothing holds the
+next run off. A journal that cannot be written when a run is to begin is
+refused (1) with nothing started, and holds nothing off either: the run is
+tried again whenever it is next begun.
+
+## Beginning a run as the machine starts (Linux, systemd)
+
+```
+pscript unit /path/to/run.json --program /path/to/pscript-run -o pscript-run.service
+sudo cp pscript-run.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now pscript-run.service
+```
+
+The unit begins the run as the machine starts and when it is started by
+hand, as the user who made the unit (`--user` names another), with the
+programs looked for where they were when the unit was made (`--path`
+names other directories; `sleep` has to be among them). It never begins a
+run again that went wrong:
+
+- while `stop` or `running` is there, the unit is not started, and that is
+  not counted as a failure;
+- when the machine is shut down, or the unit is stopped, the run is asked
+  to end by the `end` file, and is begun again at the next start. A run
+  that has not ended 30 seconds after it was asked is ended by systemd,
+  and then `running` is left;
+- a run that ended stays ended until the next start of the machine or of
+  the unit.
+
+`--own` writes a unit of a user's own, for `systemctl --user`; such a unit
+is begun with that user's session, and as the machine starts only where
+the user is set to linger (`loginctl enable-linger`).
+
+Paths with spaces or other characters a unit file gives a meaning to are
+refused. There is nothing yet for Windows or macOS to begin a run as the
+machine starts. The unit has been checked by `systemd-analyze verify` and
+its stop command carried out by hand against a run; it has not been run
+under systemd itself.
+
+## What a run ends with
+
+| | |
+|---|---|
+| 0 | every actor's process ended, and nothing stopped the run |
+| 1 | nothing was started: the description, the policy or the journal would not do, or a `stop` or `running` file is there |
+| 2 | the program was started wrongly |
+| 3 | a full stop |
+| 4 | the journal could not be written; the `running` file is left |
+| 5 | the run came to its end, but an actor's process had failed |
+| 6 | the run was asked to end, and did |
