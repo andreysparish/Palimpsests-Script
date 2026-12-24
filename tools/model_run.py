@@ -125,7 +125,7 @@ def main() -> int:
     parser.add_argument("--max-tokens", type=int, default=24, help="tokens of text in one message")
     parser.add_argument("--wait-s", type=int, default=900, help="how long an actor waits for the other")
     parser.add_argument("--stop-after", type=float, default=None, help="make the stop file this many seconds in")
-    parser.add_argument("--read-at-once", type=int, default=32, help="tokens the model reads in one pass")
+    parser.add_argument("--read-at-once", type=int, default=8, help="tokens the model reads in one pass")
     parser.add_argument("--pause-at", type=int, default=None, help="pause the worker after this many of its steps")
     parser.add_argument("--confine", choices=["default", "none"], default="default")
     args = parser.parse_args()
