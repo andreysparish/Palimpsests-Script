@@ -1,0 +1,13 @@
+{
+  "backend": {"kind": "toy", "seed": 1},
+  "system": "You are the planner. You hand the worker one task at a time.",
+  "opens_with": "Give the worker its first task.",
+  "to": "worker",
+  "schema": "task/1",
+  "fields": {"text": "str", "urgent": "bool"},
+  "turns": 2,
+  "then_hears": 1,
+  "max_tokens": 24,
+  "max_text": 120,
+  "wait_s": 20
+}
