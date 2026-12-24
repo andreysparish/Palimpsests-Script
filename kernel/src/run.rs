@@ -381,6 +381,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         let spec = pscript_confine::Spec {
             reads: paths("reads")?,
             writes: paths("writes")?,
+            apart: manifest.id.clone(),
         };
         given.extend(spec.reads.iter().map(|path| (path.clone(), false)));
         given.extend(spec.writes.iter().map(|path| (path.clone(), true)));
@@ -804,6 +805,24 @@ pub fn verify(path: &Path, with: With, mut out: impl Write) -> Ended {
 
 /// Set a torn tail of a journal file aside, and say what was done.
 pub fn set_aside(path: &Path, with: With, mut out: impl Write) -> Ended {
+    let alone = matches!(with, With::Alone);
+    let beside = head_beside(path);
+    if alone && head::is_there(&beside) {
+        // Cut without it, the journal would no longer be what its head file says.
+        let _ = writeln!(
+            out,
+            "{}: its head file {} is there, and a tail set aside without it would leave the two apart. Set the tail aside with the head file; or, if the head file is not to be gone by any more, remove it first",
+            path.display(),
+            beside.display()
+        );
+        return Ended::Refused;
+    }
+    if alone {
+        let _ = writeln!(
+            out,
+            "read alone: a tail cut off between records, or another journal in its place, would not show"
+        );
+    }
     let done = head_for(path, with).and_then(|head| match head {
         Some(head) => set_aside_torn_tail_with_head(path, head),
         None => set_aside_torn_tail(path),
