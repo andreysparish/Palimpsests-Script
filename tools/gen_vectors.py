@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # runs 
 
 from palimpsests_script.script import load_scripts, run_script
 from vectors_exit import exit_scripts
+from vectors_keep import keep_scripts
 from vectors_loops import loop_checks
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
@@ -1205,6 +1206,7 @@ SCRIPTS += [
 
 
 SCRIPTS += exit_scripts(START, TASK, REPORT, POLICY, changed)
+SCRIPTS += keep_scripts(START, TASK, REPORT, POLICY, changed)
 
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
