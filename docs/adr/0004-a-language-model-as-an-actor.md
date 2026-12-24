@@ -29,7 +29,8 @@ and always the highest scored. It has no way to hold the choice to a form.
   stopped is told so when it asks.
 - A language actor asks before every pass over its model. A pass gives one
   token to write; what the model is to read first is given to it in
-  stretches of 32 tokens, a pass each. So a pause reaches it between two
+  stretches of 32 tokens, or as many as its description says, a pass
+  each. So a pause reaches it between two
   passes, and the count of the steps it asks for is kept by the kernel and
   not by the actor. What is counted is passes, not tokens written: reading
   a long message costs steps too.
@@ -76,11 +77,19 @@ and always the highest scored. It has no way to hold the choice to a form.
 
 ## What this does not give
 
-- No run with a real model is in this repository's tests. The actor is
-  written against the library's backend and has not been run with it here.
-- How long a pause takes to reach a model, in time, is not measured: it is
-  one pass, of one token or of up to 32 read, and how long that is depends
-  on the model and the machine.
+- No run with a model in a file is in this repository's tests: building
+  llama.cpp takes longer than all the rest of CI. The actor has been run
+  with it by hand, on files with a real tokenizer and weights drawn at
+  random (`docs/measured/0001-a-pause-and-a-model.md`), and never with a
+  model that has learned weights.
+- How long a pause takes to reach a model is one pass, of one token or of
+  a stretch read, and depends on the model and the machine. Measured once:
+  a stretch of 32 read takes four to six times as long as a token, so it
+  is what a stop waits for longest. What an actor can do before its first
+  step it does then (turning its vocabulary into text), so that it is not
+  time between two asks in which a stop is not heard. How many are read at once can be set
+  in an actor's description (`read_at_once`): fewer is a shorter wait and
+  a slower reading.
 - A paused actor waits for a set time (`wait_s`) and then ends. Nothing in
   `pscript-run` lifts a pause yet, so under it a pause of a language actor
   ends that actor after its wait. The same time is how long it waits for a
@@ -91,11 +100,14 @@ and always the highest scored. It has no way to hold the choice to a form.
 - What is counted against a budget is looked through at every step. A
   budget of a hundred thousand steps costs nothing that shows beside a
   token; one of a million costs a few per cent, and holds the kernel for
-  most of a millisecond at each step. No bound is put on `over`.
-- Whether a model's tokenizer puts a space before the first word of a text
-  that follows other text, and so whether what is read is exactly what
-  would have been read in one piece, has not been looked at with a real
-  model.
+  most of a millisecond at each step. A million is the most `over` can
+  be.
+- A SentencePiece tokenizer puts a space before the first word of a text
+  that follows other text. So what the model reads between the parts of a
+  message is not letter for letter what it would have read in one piece.
+  What is sent is not touched by it.
+- Nothing an actor prints reaches whoever runs it. An actor says how it
+  ended, and why, in a file its description names (`report`).
 - One process for each actor means the same weights are mapped twice and
   each actor's context is its own. Sharing a context between actors (one
   model process, a slot for each actor, a prefix read once) is what the
