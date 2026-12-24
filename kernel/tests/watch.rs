@@ -63,6 +63,7 @@ fn asleep(dir: &Path, actor: &str) -> Spawn {
         args: sleeper(dir, actor).into_iter().map(Into::into).collect(),
         env: Vec::new(),
         dir: None,
+        confine: None,
     }
 }
 
