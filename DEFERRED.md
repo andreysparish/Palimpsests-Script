@@ -92,7 +92,16 @@ after the fact.
   has and not their words or order, and the two kernels write a name in
   some older findings with different quotes; a loop whose messages are
   held for an operator is refused like any other.
-- An independent pass over the fixes of reviews 0016 to 0019.
+- Beginning a run as the machine starts on Windows and macOS; the systemd
+  unit run under systemd itself.
+- Left open by review 0020: a journal that cannot be written when a run
+  is to begin is refused with nothing held off; a run asked to end gives
+  its actors no time to finish what they are at; an actor's process that
+  failed does not hold the next run off; a whole run whose journal fails
+  is tested only where a shell can limit a file's size; that a wish to
+  end waits for a full stop that is on its way, and that such a stop is
+  then what the run ends by, is not reached by any test.
+- An independent pass over the fixes of reviews 0016 to 0020.
 
 ## Not started on purpose
 
