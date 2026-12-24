@@ -196,3 +196,19 @@
 - After a full stop a run leaves nothing running: the fallback and operator
   actors are ended as it closes, and it ends at once. It used to hold them
   until they ended by themselves.
+- A key for the journal's head file: with `journal_key` in a run's file,
+  every mark in the head file carries the HMAC-SHA-256 of it under that
+  key, and a head file written without the key is refused, by the run that
+  would continue the journal and by `pscript-run --key <file> --verify`.
+  A journal kept with a key is not read back without it unless `--no-key`
+  says so. A record after the last one the key marked is not taken for
+  the journal's: it is set aside with the key before the journal goes on.
+  No actor is given the key. `pscript key` makes one, and
+  `pscript init` makes one with every run. The head file's form changed
+  with it; one made before is not read.
+- A profile of events with a version, `profile/pscript-events.json`: which
+  events there are and what each one's fields hold. Every event a run
+  writes names it (`"profile": "pscript-events/0"`), and `--verify` holds
+  every event against it, and does not pass a journal with an event that
+  names no profile: a journal written before this is not passed. Version
+  0 until the first release.
