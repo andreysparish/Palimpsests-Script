@@ -45,6 +45,22 @@
 //! - no way for an operator to approve, reject or replace a held message, to
 //!   stop or resume one actor, or to repair the journal, while the run goes on.
 //!
+//! Where the system has a way to confine a process (Linux, see the
+//! `pscript-confine` crate), every actor's process is confined before its
+//! program begins: it may read and run the system's programs, its own
+//! program, and the paths in its `"reads"`; read and write the paths in its
+//! `"writes"`; and has no network. Nothing else of the file system is open
+//! to it: not the journal, not the watchdog's directory, not the
+//! description; a path that takes in the journal or its head file (under
+//! any of its names), or touches the watchdog's directory, or is to be
+//! written and takes in a program of the run, is refused. The paths are
+//! taken as they really are when the run is read, and a process whose path
+//! leads elsewhere by the time it starts does not begin. What is confined
+//! and what is not is set out in `pscript-confine`. `"confine": "none"` turns that off, and
+//! `"confine": "required"` refuses a run on a system that has no way; what
+//! is in effect is said when the run begins. Elsewhere `"reads"` and
+//! `"writes"` are read and checked, and change nothing.
+//!
 //! The journal keeps a head file (see `head`): beside the journal, named
 //! after it with `.head` added, or where `"journal_head"` in the description
 //! says. A journal that is there without it, or that is not what it says, is
@@ -167,6 +183,8 @@ struct Plan {
     /// The journal's head file.
     head: PathBuf,
     watch: Watch,
+    /// What is said of how the actors' processes are confined.
+    confinement: String,
 }
 
 fn table<'a>(
@@ -225,6 +243,35 @@ fn program(base: &Path, name: &str) -> Result<PathBuf, String> {
     found.ok_or_else(|| format!("the program {name:?} is not found"))
 }
 
+/// Where a path really is: through links, as far as it is there.
+fn really(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => really(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Whether two paths are names of one file: a file given under another of
+/// its names is that file all the same.
+fn same_file(one: &Path, other: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (one.metadata(), other.metadata()) {
+            (Ok(one), Ok(other)) => one.dev() == other.dev() && one.ino() == other.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (one, other);
+        false
+    }
+}
+
 /// A text that can be handed to a process.
 fn handable(text: &str) -> bool {
     !text.contains('\0')
@@ -234,17 +281,43 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     let run = table(
         description,
         "the run",
-        &["policy", "actors", "journal", "journal_head", "watchdog"],
+        &[
+            "policy",
+            "actors",
+            "journal",
+            "journal_head",
+            "watchdog",
+            "confine",
+        ],
     )?;
+    // Whether the operating system is to confine every actor's process.
+    let able = pscript_confine::probe();
+    let confined = match run.get("confine").map(Value::as_str) {
+        // Where there is a way to confine, it is used unless the run says not to.
+        None => cfg!(target_os = "linux"),
+        Some(Some("required")) => true,
+        Some(Some("none")) => false,
+        Some(_) => return Err("\"confine\" is \"required\" or \"none\"".into()),
+    };
+    if confined && !able.files {
+        return Err(format!(
+            "the actors' processes are to be confined, and confinement is {}. A run that is to go on without it says \"confine\": \"none\"",
+            able.told()
+        ));
+    }
     let policy = run.get("policy").ok_or("the run needs a \"policy\"")?;
     let policy = parse_policy(policy).map_err(|error| error.to_string())?;
     let actors = run
         .get("actors")
         .and_then(Value::as_array)
         .ok_or("the run needs \"actors\", a list")?;
-    let (mut manifests, mut spawns) = (Vec::new(), Vec::new());
+    let (mut manifests, mut spawns, mut given) = (Vec::new(), Vec::new(), Vec::new());
     for actor in actors {
-        let actor = table(actor, "an actor", &["manifest", "program", "args", "env"])?;
+        let actor = table(
+            actor,
+            "an actor",
+            &["manifest", "program", "args", "env", "reads", "writes"],
+        )?;
         let manifest = actor
             .get("manifest")
             .ok_or("an actor needs a \"manifest\"")?;
@@ -285,6 +358,32 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         {
             return Err(format!("{what} is there twice"));
         }
+        // What the process may read, and what it may write: paths that are there.
+        let paths = |key: &str| -> Result<Vec<PathBuf>, String> {
+            let Some(paths) = actor.get(key) else {
+                return Ok(Vec::new());
+            };
+            paths
+                .as_array()
+                .and_then(|paths| paths.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+                .filter(|paths| paths.iter().all(|path| !path.is_empty() && handable(path)))
+                .ok_or_else(|| format!("{what}: \"{key}\" must be a list of paths"))?
+                .into_iter()
+                .map(|path| {
+                    // As it really is, through any links: that is what is
+                    // checked below, and what the process is then given.
+                    let path = placed(base, path);
+                    path.canonicalize()
+                        .map_err(|_| format!("{what}: \"{key}\": {} is not there", path.display()))
+                })
+                .collect()
+        };
+        let spec = pscript_confine::Spec {
+            reads: paths("reads")?,
+            writes: paths("writes")?,
+        };
+        given.extend(spec.reads.iter().map(|path| (path.clone(), false)));
+        given.extend(spec.writes.iter().map(|path| (path.clone(), true)));
         spawns.push(Spawn {
             actor: manifest.id.clone(),
             program: program(base, text(actor, &what, "program")?)
@@ -292,6 +391,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             args,
             env,
             dir: Some(base.to_path_buf()),
+            confine: confined.then_some(spec),
         });
         manifests.push(manifest);
     }
@@ -335,6 +435,41 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         silence,
         launcher: beside("pscript-launch")?,
     };
+    // What the run itself is kept in is given to no actor, whole or in part.
+    let mut programs = vec![watch.program.clone(), watch.launcher.clone()];
+    programs.extend(std::env::current_exe());
+    programs.extend(spawns.iter().map(|spawn: &Spawn| spawn.program.clone()));
+    for (path, to_write) in given {
+        if let Some(program) = programs
+            .iter()
+            .map(|program| really(program))
+            .find(|program| to_write && program.starts_with(&path))
+        {
+            return Err(format!(
+                "{} is given to an actor to write, and a program of the run lies there: {}",
+                path.display(),
+                program.display()
+            ));
+        }
+        let kept = [
+            (&journal, "the journal"),
+            (&head, "the journal's head file"),
+            (&watch.dir, "the watchdog's directory"),
+        ];
+        for (own, what) in kept {
+            let own = really(own);
+            if own.starts_with(&path)
+                || (own == really(&watch.dir) && path.starts_with(&own))
+                || same_file(&own, &path)
+            {
+                return Err(format!(
+                    "{} is given to an actor, and {what} lies there: {}",
+                    path.display(),
+                    own.display()
+                ));
+            }
+        }
+    }
     Ok(Plan {
         policy,
         manifests,
@@ -342,6 +477,11 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         journal,
         head,
         watch,
+        confinement: if confined {
+            able.told()
+        } else {
+            "none: an actor's process can do whatever its user can".into()
+        },
     })
 }
 
@@ -451,7 +591,7 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         return Ended::Refused;
     }
     let stop_file = plan.watch.dir.join(STOP_FILE);
-    let stopped = || std::fs::symlink_metadata(&stop_file).is_ok();
+    let stopped = || crate::watch::present(&stop_file);
     if stopped() {
         // Said before the journal is touched: a run that is held off leaves no mark in it.
         say(format!(
@@ -488,6 +628,7 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         plan.journal.display(),
         journal.len()
     ));
+    say(format!("confinement: {}", plan.confinement));
     let told = Told {
         journal,
         out: echo.then(|| lines.clone()),
