@@ -8,8 +8,10 @@ change to shared memory, every tool call and every stop goes through one small
 kernel, which checks it against a policy and records it before it takes effect.
 
 **Status: pre-alpha.** A run goes from a policy to a journal with actors as
-processes of their own, but the actors are stand-ins: no model runs under it
-yet. The Rust kernel can write its journal as a PALA-1 chain, which
+processes of their own. An actor can be a language model that asks the
+kernel before every token and writes its messages under a grammar; it has
+been run here only with a model that has no weights, not with a real one.
+The Rust kernel can write its journal as a PALA-1 chain, which
 shows a change to what the file holds, and keeps the chain's head in a file
 of its own, which shows a tail cut off between records or another journal
 put in its place. Neither is encrypted, signed or witnessed: someone who
@@ -45,6 +47,7 @@ Both have the same parts:
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
+| `language` (Python only) | An actor that is a language model: it asks before every token, writes under the grammar of the message it sends, and chooses tokens by a rule with no chance in it |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -75,12 +78,35 @@ Both have the same parts:
 7. Data crosses the kernel by value. What a receiver gets is a copy the sender
    can no longer change.
 8. There are no models in the kernel, the watchdog or a fallback actor.
+   A model is an actor, and asks the kernel before each step of its work
+   (for a language model, each pass over the model: a token written, or up
+   to 32 read): if it asks, a pause reaches it between two, and a policy
+   can bound how many it takes.
 9. The kernel is deterministic: the same calls at the same times give the same
    journal, in either kernel. Numbers in data are 64-bit integers, so that a
    digest is the same in every language.
 
 ## What it does not do yet
 
+- No real model has been run under it here. The language actor is written
+  against the Palimpsests library's backend over llama.cpp and tried with a
+  model that has no weights. How long a pause takes to reach a real model
+  is one pass over it, and has not been measured in time.
+- A language actor that asks before every pass is paused between two. A
+  paused one waits for a set time and then ends: nothing in `pscript-run`
+  lifts a pause yet. One
+  that did not ask would not be: asking is the actor's part. What does not
+  depend on the actor is the rest: a paused actor's other calls are
+  refused, a stopped actor's process is ended, and the process is confined.
+- Each language actor is a process with a model of its own; two on one
+  file of weights share the file and nothing else. Each reply is written
+  from what the actor was told to be and the message it answers.
+- A model writes only messages whose fields are text, whole numbers and
+  true-or-false, and text with no quote, backslash or line break in it.
+  A message too long for its context gets no reply; the actor then ends
+  with a failure when its work is done.
+- What model an actor was, and how it chose its tokens, can be printed and
+  kept beside the journal; it is not on the journal.
 - What confinement of an actor's process gives differs by system. On
   Linux (kernel 6.2 or later, with Landlock on) it can open the system's
   programs, its own program and what it was given to read, and write only
@@ -108,8 +134,9 @@ Both have the same parts:
   `confine/src/lib.rs`. How a run was confined is said when it begins but
   is not on the journal.
 - An unconfined actor can make the `stop` file (which only stops) and
-  remove it where it can write to that directory. Any actor can leave
-  behind what it started in a session of its own. Ending a process needs a
+  remove it where it can write to that directory. An actor that is not
+  confined, or is confined on macOS, can leave behind what it started in a
+  session of its own; confined on Linux it cannot make one. Ending a process needs a
   process to be started.
 - When an actor's process ends by itself the exit is recorded and the actor
   is held stopped; nothing else follows from it. A fallback that is gone is
@@ -167,6 +194,38 @@ recorded, and ends when the actors' processes have: with 0 if all went well,
 journal could not be written. To stop everything while it runs, make a file
 named `stop` in `examples/hello/watch/`; no run starts there again until
 that file is removed.
+
+Two actors that are language models, each asking the kernel before every
+pass over its model and writing its messages under a grammar:
+
+```
+cd examples/language
+pscript pack run.toml --reads "$VIRTUAL_ENV" -o run.json
+../../kernel/target/release/pscript-run run.json
+```
+
+This is for the package installed into a virtual environment with
+`pip install .`. Installed for development (`pip install -e .`), the code is
+read from this directory and not from the environment: add
+`--reads ../../src`. A Python that is not under the system's own
+directories has to be named with `--reads` as well.
+
+As it stands the model is one with no weights, which writes words by a
+fixed rule: the run needs nothing but Python and is the same everywhere.
+`--reads` names what every actor may read besides its own files: here,
+where this Python environment is, since the actors are confined and are
+made of a package installed there. For a model in a GGUF file, install
+`palimpsests-script[native]`, and in an actor's description write
+`"backend": {"kind": "llamacpp", "model": "model.gguf"}` and name the file
+in its `reads`. That path has not been run here. `policy.toml` there bounds
+how many passes over its model the worker may make in a minute: over that,
+it is paused between two. It then waits for the time its description sets
+(`wait_s`, which also has to cover another actor loading its model) and
+ends.
+
+`pscript-language-actor --describe planner.json` prints what an actor made
+from a description is: its model (by the digest of its file), how tokens
+are chosen, and what it sends.
 
 The run keeps `journal.pala.head` beside the journal: where the journal
 stands after its last record. `--verify` reads both, and a journal that is
