@@ -98,3 +98,12 @@
   or with Landlock off, a run must say `confine = "none"` to begin.
 - A `stop` file that cannot be looked at, other than for not being there,
   counts as a stop.
+- An actor's process is confined on macOS too, by the system's sandbox: its
+  program is started through `sandbox-exec` with a profile that names what
+  it may read, run and write and refuses the rest. A run on macOS is
+  confined unless it says `confine = "none"`.
+- An actor's process is confined on Windows too: its program runs in an
+  AppContainer, which is allowed the paths given to it and nothing else of
+  the user's, and no network. The paths are opened to it by an entry in
+  their access lists, which stays. A run on Windows is confined unless it
+  says `confine = "none"`.
