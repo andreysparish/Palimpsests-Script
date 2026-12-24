@@ -11,6 +11,10 @@ serde = "1"
 # `float_roundtrip`: a number in a file of scripts is read exactly as the reference reads it.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
+# The project's own: what `pscript-launch` puts on an actor's process before
+# the actor's program begins. The kernel itself calls it only to ask what
+# the system can do.
+pscript-confine = { path = "../confine" }
 
 [features]
 # What the test harness needs and nothing else may have: the script runner,
