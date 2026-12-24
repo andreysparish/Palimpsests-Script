@@ -92,6 +92,13 @@ def _pack(args: argparse.Namespace) -> int:
             f"from {SILENCE_MS[0]} to {SILENCE_MS[1]}"
         )
     raw_policy = read(base / run["policy"])
+    # What every actor is to be able to read besides its own: where the
+    # programs they are made of are installed, on this machine.
+    everyone_reads = []
+    for path in args.reads or []:
+        if not Path(path).exists():
+            raise ScriptError(f"--reads {path}: is not there")
+        everyone_reads.append(str(Path(path).resolve()))
     actors = []
     for actor in run["actor"]:
         if not isinstance(actor, dict) or set(actor) - {"manifest", "program", "args", "env", "reads", "writes"}:
@@ -107,6 +114,8 @@ def _pack(args: argparse.Namespace) -> int:
             if not texts(paths) or not all(paths):
                 raise ScriptError(f"{source}: an actor's '{key}' is a list of paths")
         packed = {key: actor[key] for key in ("program", "args", "env", "reads", "writes") if key in actor}
+        if everyone_reads:
+            packed["reads"] = [*packed.get("reads", []), *everyone_reads]
         actors.append({"manifest": read(base / actor["manifest"]), **packed})
     manifests = [parse_manifest(actor["manifest"]) for actor in actors]
     twice = sorted({one.id for n, one in enumerate(manifests) if any(one.id == other.id for other in manifests[:n])})
@@ -198,6 +207,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     pack_cmd = commands.add_parser("pack", help="turn a run written as TOML into the JSON that pscript-run takes")
     pack_cmd.add_argument("run_file", help="the run, as TOML")
     pack_cmd.add_argument("-o", "--output", help="where to write the JSON (default: standard output)")
+    pack_cmd.add_argument(
+        "--reads",
+        action="append",
+        metavar="PATH",
+        help="a path every actor may read besides its own, such as where Python packages are installed here "
+        "(may be given more than once)",
+    )
     pack_cmd.set_defaults(run=_pack)
 
     demo_cmd = commands.add_parser("demo", help="run three stub actors and print the journal")
