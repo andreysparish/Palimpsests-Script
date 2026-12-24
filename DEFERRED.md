@@ -12,7 +12,8 @@ Nothing here blocks work on the code.
 | 3 | Journal events: a profile of their own, or a revision of an existing one | Decided: a versioned profile kept in this repository, fixed at the release. Not built yet: events are named, not numbered, behind a seam |
 | 4 | Whether message bodies are always stored | Decided: digests in the journal, bodies in a store of their own beside it, kept by default and removable. Not built yet: only digests are recorded |
 | 5 | What the full stop's safe state is for a software-only run | Decided: every actor's process ended, nothing going out, a last record in the journal, the `stop` file left for the operator. Not built yet: no new outputs or actions |
-| 6 | What follows when a fallback actor's process ends during a run | Decided: a full stop. Not built yet: nothing but the record |
+| 6 | What follows when a fallback actor's process ends during a run | Decided and built: a full stop, if an actor a stop reaches is still there |
+| 7 | Whether a run cut off by the machine losing power begins again by itself | Decided: held off, unless the run asks to be begun again. Not built: it was written and taken out again. That the machine ended a run can only be concluded from nothing saying otherwise, and two reviews each found a way for nothing to be left to say so (review 0021). It needs a design of its own |
 
 ## Repository settings
 
@@ -54,7 +55,14 @@ after the fact.
   been read whole (a SentencePiece tokenizer puts a space before each
   part).
 - For a run: what an operator can do while it goes on, beyond stopping
-  everything; a limit on how long a run may take.
+  everything; a limit on how long a run may take; seeing that an actor's
+  process has ended before a fallback's exit is told, on systems other
+  than Linux, and on Linux in the moment between its pipes closing and
+  its process being seen to have ended.
+- For the profiles: one that works through the board, with an actor that
+  watches and may ask for a stop, once a language actor can read and
+  write the board and ask for one; a profile with a human in it, once
+  there is an interface for one.
 - For the watchdog process: putting the report of a stop made without the
   kernel on the journal of the next run; ending processes without having to
   start one, and ending what left an actor's process group (both come with
@@ -101,7 +109,13 @@ after the fact.
   is tested only where a shell can limit a file's size; that a wish to
   end waits for a full stop that is on its way, and that such a stop is
   then what the run ends by, is not reached by any test.
-- An independent pass over the fixes of reviews 0016 to 0020.
+- Left open by review 0021: a test with two fallback actors ending
+  together, which the telling of earlier exits must not turn in a circle;
+  the profiles run with a model that has learned weights, and whether the
+  time their actors wait is enough for one.
+- An independent pass over the fixes of reviews 0016 to 0020, and over
+  what followed the second pass of review 0021: the option taken out, and
+  each profile kept whole in one file.
 
 ## Not started on purpose
 
