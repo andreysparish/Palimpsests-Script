@@ -96,6 +96,8 @@ class _OpenCall:
 _PROTECTED = (ActorClass.FALLBACK, ActorClass.OPERATOR)  # never stopped by a rule, a request or an outage
 _MAX_TEXT = 1024
 _NOT_TEXT = "(not text)"
+# Who makes the full stop that follows a fallback actor's process ending, and how it is named.
+FALLBACK_ENDED = ("(kernel)", "fallback-ended")
 
 
 _MAX_DEPTH = 64
@@ -830,12 +832,33 @@ class Kernel:
         self.watchdog.forget(actor_id)
         if later is not None:
             self._exits.append((actor_id, reason))
+            # With the journal out the rule holds all the same; a full stop
+            # is in effect already if that is what `later` says.
+            if isinstance(later, JournalUnavailable):
+                self._fallback_ended(actor_id)
             raise later
         try:
             self._record(j.ACTOR_EXIT, {"actor": actor_id, "reason": reason})
         except JournalUnavailable:
             self._exits.append((actor_id, reason))
             raise
+        finally:
+            self._fallback_ended(actor_id)
+
+    def _fallback_ended(self, actor_id: str) -> None:
+        """A fallback actor's process ended while an actor a stop can reach was still there.
+
+        What the rules count on to take over is gone, so everything is
+        stopped. With no such actor left the run is closing, and a fallback
+        that ends then is part of that.
+        """
+        if self.actors[actor_id].cls is not ActorClass.FALLBACK:
+            return
+        if any(
+            manifest.cls not in _PROTECTED and self.states[name] not in (ActorState.STOPPED, ActorState.KILLED)
+            for name, manifest in self.actors.items()
+        ):
+            self.full_stop(*FALLBACK_ENDED)
 
     def step(self, actor_id: str) -> None:
         """An actor asks whether it may take the next step of its own work.
