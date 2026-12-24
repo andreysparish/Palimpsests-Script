@@ -35,13 +35,15 @@ use serde_json::{json, Map, Value};
 use crate::canon;
 use crate::error::Error;
 use crate::journal::{self as j, Fields, Journal};
-use crate::model::{ActorManifest, Message, OnStop, UNTRUSTED_PREFIX};
+use crate::model::{ActorClass, ActorManifest, Message, OnStop, UNTRUSTED_PREFIX};
 use crate::policy::{check, Policy, StopLevel, ALL};
 use crate::watchdog::{StopTarget, Watchdog};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 const NOT_TEXT: &str = "(not text)";
+/// Who makes the full stop that follows a fallback actor's process ending, and how it is named.
+pub const FALLBACK_ENDED: (&str, &str) = ("(kernel)", "fallback-ended");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActorState {
@@ -1428,16 +1430,43 @@ impl<J: Journal> Kernel<J> {
                 self.watchdog.forget(actor);
                 if let Some(later) = later {
                     self.run.exits.push((i, reason.to_string()));
+                    // With the journal out the rule holds all the same; a
+                    // full stop is in effect already if that is what `later` says.
+                    if matches!(later, Error::JournalUnavailable(_)) {
+                        self.fallback_ended(i);
+                    }
                     return Err(later);
                 }
             }
         }
         let gone = json!({"actor": actor, "reason": reason});
-        if let Err(error) = self.record(j::ACTOR_EXIT, gone) {
+        let recorded = self.record(j::ACTOR_EXIT, gone);
+        if recorded.is_err() {
             self.run.exits.push((i, reason.to_string()));
-            return Err(error);
         }
-        Ok(())
+        self.fallback_ended(i);
+        recorded
+    }
+
+    /// A fallback actor's process ended while an actor a stop can reach was
+    /// still there: what the rules count on to take over is gone, so
+    /// everything is stopped. With no such actor left the run is closing,
+    /// and a fallback that ends then is part of that.
+    fn fallback_ended(&mut self, i: usize) {
+        if self.actors[i].cls != ActorClass::Fallback {
+            return;
+        }
+        let someone_left = self
+            .actors
+            .iter()
+            .zip(&self.states)
+            .any(|(manifest, state)| {
+                !manifest.cls.protected()
+                    && !matches!(state, None | Some(ActorState::Stopped | ActorState::Killed))
+            });
+        if someone_left {
+            self.full_stop(FALLBACK_ENDED.0, FALLBACK_ENDED.1);
+        }
     }
 
     // ---- the full manual stop -----------------------------------------------------
