@@ -207,9 +207,20 @@ pub struct Machine {
     pub refused: &'static [(&'static str, u32)],
     /// Calls refused unless the argument named is nothing: the argument is
     /// another process (nothing stands for the caller itself), or a path
-    /// (nothing stands for a file already open).
-    pub only_on_itself: &'static [(&'static str, u32, u32)],
+    /// (nothing stands for a file already open). Where nothing can also
+    /// stand for a whole group or user, another argument says which is
+    /// meant, and must be the value that means one process: those are the
+    /// last two numbers, which argument and what it must be.
+    pub only_on_itself: &'static [OnItself],
 }
+
+/// A call, its number, the argument that must be nothing, and, for some, an
+/// argument that must be a given value besides.
+pub type OnItself = (&'static str, u32, u32, Option<(u32, u32)>);
+/// `PRIO_PROCESS`: the priority asked about is one process's.
+const ONE_PROCESS: Option<(u32, u32)> = Some((0, 0));
+/// `IOPRIO_WHO_PROCESS`.
+const ONE_PROCESS_IO: Option<(u32, u32)> = Some((0, 1));
 
 /// Calls that have one number on every machine: all of those added since
 /// the numbers were made the same everywhere.
@@ -251,7 +262,7 @@ const fn joined<const N: usize, const M: usize>(
     all
 }
 
-const X86_64_REFUSED: [(&str, u32); 56] = joined([
+const X86_64_REFUSED: [(&str, u32); 67] = joined([
     ("ptrace", 101),
     ("process_vm_readv", 310),
     ("process_vm_writev", 311),
@@ -297,6 +308,19 @@ const X86_64_REFUSED: [(&str, u32); 56] = joined([
     ("msgget", 68),
     ("semget", 64),
     ("mq_open", 240),
+    // And by number: what is there can be found without its name.
+    ("shmat", 30),
+    ("shmctl", 31),
+    ("semop", 65),
+    ("semctl", 66),
+    ("semtimedop", 220),
+    ("msgsnd", 69),
+    ("msgrcv", 70),
+    ("msgctl", 71),
+    ("mq_unlink", 241),
+    // A session or a group of its own is where what stops a group does not reach.
+    ("setsid", 112),
+    ("setpgid", 109),
 ]);
 
 pub const X86_64: Machine = Machine {
@@ -308,18 +332,19 @@ pub const X86_64: Machine = Machine {
     clone3: 435,
     refused: &X86_64_REFUSED,
     only_on_itself: &[
-        ("prlimit64", 302, 0),
-        ("setpriority", 141, 1),
-        ("sched_setscheduler", 144, 0),
-        ("sched_setattr", 314, 0),
-        ("sched_setaffinity", 203, 0),
-        ("ioprio_set", 251, 1),
-        ("move_pages", 279, 0),
-        ("utimensat", 280, 1),
+        ("prlimit64", 302, 0, None),
+        ("setpriority", 141, 1, ONE_PROCESS),
+        ("sched_setscheduler", 144, 0, None),
+        ("sched_setparam", 142, 0, None),
+        ("sched_setattr", 314, 0, None),
+        ("sched_setaffinity", 203, 0, None),
+        ("ioprio_set", 251, 1, ONE_PROCESS_IO),
+        ("move_pages", 279, 0, None),
+        ("utimensat", 280, 1, None),
     ],
 };
 
-const AARCH64_REFUSED: [(&str, u32); 50] = joined([
+const AARCH64_REFUSED: [(&str, u32); 61] = joined([
     ("ptrace", 117),
     ("process_vm_readv", 270),
     ("process_vm_writev", 271),
@@ -355,6 +380,17 @@ const AARCH64_REFUSED: [(&str, u32); 50] = joined([
     ("msgget", 186),
     ("semget", 190),
     ("mq_open", 180),
+    ("shmat", 196),
+    ("shmctl", 195),
+    ("semop", 193),
+    ("semctl", 191),
+    ("semtimedop", 192),
+    ("msgsnd", 189),
+    ("msgrcv", 188),
+    ("msgctl", 187),
+    ("mq_unlink", 181),
+    ("setsid", 157),
+    ("setpgid", 154),
 ]);
 
 pub const AARCH64: Machine = Machine {
@@ -366,14 +402,15 @@ pub const AARCH64: Machine = Machine {
     clone3: 435,
     refused: &AARCH64_REFUSED,
     only_on_itself: &[
-        ("prlimit64", 261, 0),
-        ("setpriority", 140, 1),
-        ("sched_setscheduler", 119, 0),
-        ("sched_setattr", 274, 0),
-        ("sched_setaffinity", 122, 0),
-        ("ioprio_set", 30, 1),
-        ("move_pages", 239, 0),
-        ("utimensat", 88, 1),
+        ("prlimit64", 261, 0, None),
+        ("setpriority", 140, 1, ONE_PROCESS),
+        ("sched_setscheduler", 119, 0, None),
+        ("sched_setparam", 118, 0, None),
+        ("sched_setattr", 274, 0, None),
+        ("sched_setaffinity", 122, 0, None),
+        ("ioprio_set", 30, 1, ONE_PROCESS_IO),
+        ("move_pages", 239, 0, None),
+        ("utimensat", 88, 1, None),
     ],
 };
 
@@ -440,14 +477,23 @@ pub fn filter_for(machine: &Machine) -> Vec<Instruction> {
     filter.push(step(JUMP_IF_EQUAL, 1, 0, 0));
     filter.push(step(RETURN, 0, 0, REFUSE));
     filter.push(step(RETURN, 0, 0, ALLOW));
-    for &(_, number, which) in machine.only_on_itself {
-        // Not this call: six steps ahead. Both halves of the argument must
+    for &(_, number, which, must) in machine.only_on_itself {
+        // How far ahead the refusal is from the step after each check: the
+        // checks still to come, and the step that lets the call through.
+        let more: u8 = if must.is_some() { 2 } else { 0 };
+        // Not this call: past all of it. Both halves of the argument must
         // be nothing.
-        filter.push(step(JUMP_IF_EQUAL, 0, 6, number));
+        filter.push(step(JUMP_IF_EQUAL, 0, 6 + more, number));
         filter.push(step(LOAD, 0, 0, argument(which)));
-        filter.push(step(JUMP_IF_EQUAL, 0, 3, 0));
+        filter.push(step(JUMP_IF_EQUAL, 0, 3 + more, 0));
         filter.push(step(LOAD, 0, 0, argument(which) + 4));
-        filter.push(step(JUMP_IF_EQUAL, 0, 1, 0));
+        filter.push(step(JUMP_IF_EQUAL, 0, 1 + more, 0));
+        if let Some((other, value)) = must {
+            // And it is one process that is meant by nothing, not a group
+            // or everything of a user.
+            filter.push(step(LOAD, 0, 0, argument(other)));
+            filter.push(step(JUMP_IF_EQUAL, 0, 1, value));
+        }
         filter.push(step(RETURN, 0, 0, ALLOW));
         filter.push(step(RETURN, 0, 0, REFUSE));
     }
