@@ -45,6 +45,7 @@ KINDS = [
     "journal_recovered",
     "board_read",
     "tool_call",
+    "actor_exit",
 ]
 VALUES = [0, 1, -1, "x", "ю", True, None, [], [1, {"a": None}], {"k": "v"}, 0.5, 2**63, -(2**63), '\u0001"\\']
 
@@ -123,9 +124,11 @@ def one_op(rng: random.Random) -> dict:
     if roll < 0.81:
         return {"op": "operator_resume", "operator": "op", "target": pick(NAMES)}
     if roll < 0.83:
-        if rng.random() < 0.6:
+        if rng.random() < 0.4:
             return {"op": "step", "actor": pick(["worker", "worker", actor])}
-        return {"op": "actor_exit", "actor": pick(NAMES), "reason": pick(["closed", "unreadable"])}
+        # A fallback's exit is what stops everything: it is tried more often than its share.
+        gone = pick([*NAMES, "reflex-safe", "reflex-safe", "reflex-safe"])
+        return {"op": "actor_exit", "actor": gone, "reason": pick(["closed", "unreadable"])}
     if roll < 0.88:
         return {
             "op": pick(["approve", "reject", "replace"]),
