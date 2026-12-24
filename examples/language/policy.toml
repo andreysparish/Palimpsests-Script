@@ -1,0 +1,35 @@
+# Two language models: a planner hands a task to a worker, the worker reports
+# back, and that is done twice. Each writes its messages token by token and
+# asks the kernel before every pass over its model.
+version = 1
+
+[schema."task/1"]
+text = "str"
+urgent = "bool"
+
+[schema."report/1"]
+text = "str"
+steps_taken = "int"
+
+[[allow.message]]
+from = "planner"
+to = "worker"
+schema = "task/1"
+
+[[allow.message]]
+from = "worker"
+to = "planner"
+schema = "report/1"
+
+# The two can message each other in a loop, so the loop is bounded.
+[[stop]]
+when = { budget = "messages", over = 20, window_ms = 60000 }
+target = "@all"
+level = "pause"
+
+# And so is how much work a model may do: a worker that makes more than this
+# many passes over its model in a minute is paused between two of them.
+[[stop]]
+when = { budget = "steps", over = 400, window_ms = 60000 }
+target = "worker"
+level = "pause"
