@@ -22,12 +22,25 @@ It is told what to be by a description, a JSON file:
 come: the actor speaks first. `turns` is how many replies it writes, and
 `then_hears` how many more messages it takes without answering, before it
 ends. `wait_s` is how long it waits, for a message or to be let go on after
-a pause, before it gives up and ends. `fields` is the schema it sends, as the policy has it; the kernel
-checks what is sent against its own.
+a pause, before it gives up and ends. `fields` is the schema it sends, as
+the policy has it; the kernel checks what is sent against its own.
+
+`read_at_once` is how many tokens of what it is given the model reads in
+one pass (32 if not said): fewer is a shorter wait for a stop, and slower.
+
+`report`, if there, names a file the actor writes when it ends: how it
+ended and why, how long its passes over the model took, and the longest
+it went from being let take a step to asking the kernel for anything
+again. That last is the longest a stop waited to be heard by it. Nothing
+the actor prints reaches whoever runs it, so this is also where a failure
+can be read. The file is named from where the description is; it may not
+be the description or the model; and under confinement it must be in what
+the actor may write.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -41,7 +54,7 @@ from typing import Any, BinaryIO, Protocol
 from . import backend as backends
 from .grammar import Grammar, GrammarError
 from .toy import ToyBackend
-from .writer import CannotWrite, ContextFull, Writer
+from .writer import READ_AT_ONCE, CannotWrite, ContextFull, Writer
 
 # How long to wait before asking again, while paused or while no message has come.
 ASK_AGAIN_S = 0.05
@@ -120,6 +133,8 @@ _KEYS = {
     "max_tokens": int,
     "max_text": int,
     "wait_s": (int, float),
+    "report": str,
+    "read_at_once": int,
 }
 _DEFAULTS: dict[str, Any] = {
     "opens_with": None,
@@ -128,6 +143,7 @@ _DEFAULTS: dict[str, Any] = {
     "max_tokens": 64,
     "max_text": 400,
     "wait_s": 60,
+    "read_at_once": READ_AT_ONCE,
 }
 
 
@@ -168,8 +184,15 @@ def read_config(text: str) -> dict[str, Any]:
         raise ConfigError('"backend": "n_ctx" is out of bounds')
     if not 0 <= config["turns"] <= 1_000_000 or not 1 <= config["max_tokens"] <= 100_000:
         raise ConfigError('"turns" or "max_tokens" is out of bounds')
-    if not 0 <= config["then_hears"] <= 1_000_000:
-        raise ConfigError('"then_hears" is out of bounds')
+    if not 0 <= config["then_hears"] <= 1_000_000 or not 1 <= config["read_at_once"] <= 4096:
+        raise ConfigError('"then_hears" or "read_at_once" is out of bounds')
+    report = config.get("report", "x")
+    try:
+        report.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ConfigError('"report" is not a name a file can have') from error
+    if not report or "\x00" in report:
+        raise ConfigError('"report" is not a name a file can have')
     if not 0 <= config["max_text"] <= 1_000_000 or not 0 <= config["wait_s"] <= 86_400:
         raise ConfigError('"max_text" or "wait_s" is out of bounds')
     try:
@@ -206,9 +229,17 @@ class LanguageActor:
         self._clock = clock
         self._grammar = Grammar(config["fields"], config["max_text"])
         limit = config["backend"].get("n_ctx", 4096)
-        self._writer = Writer(backend, self._may_go_on, limit)
+        self._writer = Writer(backend, self._may_go_on, limit, read_at_once=config["read_at_once"])
+        # What can be done before the first step is: see `Writer.learn`.
+        self._writer.learn(self._grammar)
+        self.passes = self._writer  # how long its passes took is kept there
         self.steps = 0  # how many the kernel has let through
         self.unanswered = 0  # messages it could write no reply to
+        self.last_unanswered: str | None = None  # why the last of them
+        # From being let take a step to asking the kernel for anything again:
+        # in between, the actor hears nothing, a stop included.
+        self.between: list[float] = []
+        self._let_go: float | None = None
 
     def _ask(self, op: str, **fields: Any) -> Any:
         """Ask the kernel for one thing, waiting out a pause. What it gives; `Ended` if it will give no more.
@@ -220,6 +251,9 @@ class LanguageActor:
         to wait for anything, it ends.
         """
         until = None
+        if self._let_go is not None:
+            self.between.append(self._clock() - self._let_go)
+            self._let_go = None
         while True:
             answer = self._channel.call(op, **fields)
             outcome = answer.get("r")
@@ -241,6 +275,7 @@ class LanguageActor:
         """Asked before every pass over the model. It returns when the kernel lets the step be taken."""
         self._ask("step")
         self.steps += 1
+        self._let_go = self._clock()
 
     def receive(self) -> dict[str, Any]:
         """The next message, waited for as long as the description says."""
@@ -274,8 +309,9 @@ class LanguageActor:
         self._writer.give(self.prompt(message))
         try:
             text = self._writer.write(self._grammar, self._config["max_tokens"])
-        except (ContextFull, CannotWrite):
+        except (ContextFull, CannotWrite) as error:
             self.unanswered += 1
+            self.last_unanswered = f"{type(error).__name__}: {error}"
             return False
         body = json.loads(text)
         try:
@@ -308,6 +344,7 @@ def describe(path: Path) -> dict[str, Any]:
         "sends": {"to": config["to"], "schema": config["schema"], "fields": config["fields"]},
         "max_tokens": config["max_tokens"],
         "max_text": config["max_text"],
+        "read_at_once": config["read_at_once"],
     }
     if config["backend"]["kind"] == "toy":
         facts["seed"] = config["backend"].get("seed", 0)
@@ -320,6 +357,41 @@ def describe(path: Path) -> dict[str, Any]:
         facts["model_sha256"] = digest.hexdigest()
         facts["n_ctx"] = config["backend"].get("n_ctx", 4096)
     return facts
+
+
+def _spread(seconds: list[float]) -> dict[str, Any]:
+    """How long some passes took, in milliseconds: how many, the middle one, nearly the longest, the longest."""
+    took = sorted(seconds)
+    if not took:
+        return {"count": 0}
+
+    def at(part: float) -> float:
+        return round(1000 * took[min(len(took) - 1, int(part * len(took)))], 3)
+
+    mean = round(1000 * sum(took) / len(took), 3)
+    return {"count": len(took), "mean_ms": mean, "p50_ms": at(0.5), "p95_ms": at(0.95), "max_ms": at(1.0)}
+
+
+def timings(actor: LanguageActor) -> dict[str, Any]:
+    """What an actor's passes over its model took, and how long it went between asking the kernel."""
+    writer = actor.passes
+    several = writer.several
+    return {
+        "over_one_token": _spread(writer.single),
+        "over_several_tokens": {**_spread([took for _, took in several]), "tokens": sum(n for n, _ in several)},
+        "longest_pass_ms": round(1000 * max([*writer.single, *(took for _, took in several)], default=0.0), 3),
+        # A stop is heard when the actor next asks the kernel for anything. This is
+        # the pass and whatever the actor itself did around it.
+        "from_a_step_to_the_next_ask": _spread(actor.between),
+    }
+
+
+def _write_report(path: Path | None, facts: dict[str, Any]) -> None:
+    """Leave the report where the description said, if it said. A report that cannot be written is not a failure."""
+    if path is None:
+        return
+    with contextlib.suppress(OSError, ValueError):
+        path.write_text(json.dumps(facts, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _own_output() -> BinaryIO:
@@ -352,29 +424,69 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: python -m palimpsests_script.language [--describe] <description.json>", file=sys.stderr)
         return 2
     path = Path(args[-1])
+    report: Path | None = None
     try:
         if describing:
             print(json.dumps(describe(path), indent=2, sort_keys=True))
             return 0
         config = read_config(path.read_text(encoding="utf-8"))
+        model = None
         if config["backend"]["kind"] == "llamacpp":
             # A model's file is named from where its description is.
-            config["backend"]["model"] = str((path.parent / config["backend"]["model"]).resolve())
-        backend = make_backend(config)
-    except (OSError, UnicodeDecodeError, ConfigError, RuntimeError) as error:
+            model = (path.parent / config["backend"]["model"]).resolve()
+            config["backend"]["model"] = str(model)
+        if "report" in config:
+            report = (path.parent / config["report"]).resolve()
+            if report in (path.resolve(), model):
+                report = None
+                raise ConfigError('"report" names the description or the model: it would be written over')
+    except (OSError, UnicodeDecodeError, ConfigError) as error:
         print(f"{path}: {error}", file=sys.stderr)
         return 2
-    actor = LanguageActor(Pipe(sys.stdin.buffer, _own_output()), backend, config)
+    backend = None
+    try:
+        # First, so that nothing the model's library prints while loading goes to the kernel.
+        output = _own_output()
+        began = time.perf_counter()
+        backend = make_backend(config)
+        loaded = round(time.perf_counter() - began, 3)
+        actor = LanguageActor(Pipe(sys.stdin.buffer, output), backend, config)
+    except Exception as error:
+        # Whatever the model's library raised, or was missing: said in the
+        # report, since nothing printed is seen.
+        why = f"{type(error).__name__}: {error}"
+        print(f"{path}: {why}", file=sys.stderr)
+        _write_report(report, {"ended": 2, "why": why})
+        if backend is not None:
+            with contextlib.suppress(Exception):
+                backend.close()
+        return 2
+    code, why = 0, None
     try:
         actor.run()
-    except Gone:
-        return 0
+        code = 4 if actor.unanswered else 0
+        why = actor.last_unanswered
+    except Gone as error:
+        why = str(error)
     except GaveUp as error:
-        print(f"{path}: {error}", file=sys.stderr)
-        return 3
+        code, why = 3, str(error)
     except Ended as error:
-        print(f"{path}: {error}", file=sys.stderr)
-        return 1
-    finally:
+        code, why = 1, str(error)
+    except Exception as error:
+        code, why = 1, f"{type(error).__name__}: {error}"
+    if code:
+        print(f"{path}: {why}", file=sys.stderr)
+    facts = {
+        "ended": code,
+        "why": why,
+        "steps": actor.steps,
+        "unanswered": actor.unanswered,
+        "model_loaded_s": loaded,
+        "read_at_once": config["read_at_once"],
+        "passes": timings(actor),
+    }
+    # Said before the model is let go of: letting go can fail too, and changes nothing by then.
+    _write_report(report, facts)
+    with contextlib.suppress(Exception):
         backend.close()
-    return 4 if actor.unanswered else 0
+    return code
