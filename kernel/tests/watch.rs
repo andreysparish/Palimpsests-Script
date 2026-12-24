@@ -299,6 +299,87 @@ fn the_brokers_own_full_stop_sets_the_latch_and_is_recorded_once() {
     assert!(Broker::watched(kernel(), everyone(&dir), &watch(&dir, 5000)).is_err());
 }
 
+/// A stub that ends by itself after so long.
+fn ends_after(dir: &Path, actor: &str, ms: u64) -> Spawn {
+    let steps = dir.join(format!("{actor}.short.json"));
+    fs::write(&steps, json!([{"stub": "sleep", "ms": ms}]).to_string()).unwrap();
+    Spawn {
+        args: vec![
+            steps.into(),
+            dir.join(format!("{actor}.answers.json")).into(),
+        ],
+        ..asleep(dir, actor)
+    }
+}
+
+#[test]
+fn a_fallback_that_ends_while_actors_are_there_stops_everything_and_sets_the_latch() {
+    let dir = dir("fallback");
+    let spawns = vec![
+        asleep(&dir, "planner"),
+        asleep(&dir, "worker"),
+        ends_after(&dir, "safe", 200),
+    ];
+    let mut broker = Broker::watched(kernel(), spawns, &watch(&dir, 5000)).unwrap();
+    broker.start().unwrap();
+    until_stopped(&mut broker);
+    assert!(!broker.is_open("planner") && !broker.is_open("worker") && !broker.is_open("safe"));
+    // The kernel made the stop by itself; the watchdog was told and the latch is set.
+    let stops = full_stops(&broker);
+    assert_eq!(stops.len(), 1);
+    assert_eq!(
+        (&stops[0]["operator"], &stops[0]["via"]),
+        (&json!("(kernel)"), &json!("fallback-ended"))
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join(STOP_FILE)).unwrap(),
+        "(kernel)\nfallback-ended\n"
+    );
+    report(&dir, 1);
+    for _ in 0..10 {
+        broker.step(Duration::from_millis(20));
+    }
+    assert_eq!(full_stops(&broker).len(), 1);
+    drop(broker);
+    assert!(Broker::watched(kernel(), everyone(&dir), &watch(&dir, 5000)).is_err());
+}
+
+#[test]
+fn a_fallback_that_ends_after_a_full_stop_is_no_second_stop() {
+    let dir = dir("fallback-after");
+    let spawns = vec![asleep(&dir, "planner"), ends_after(&dir, "safe", 300)];
+    let mut broker = Broker::watched(kernel(), spawns, &watch(&dir, 5000)).unwrap();
+    broker.start().unwrap();
+    broker.full_stop("op", "button");
+    assert!(broker.run_until_ended(&["safe"], Duration::from_secs(20)));
+    for _ in 0..10 {
+        broker.step(Duration::from_millis(20));
+    }
+    // The stop is the one that was made, by whom it was made.
+    assert_eq!(full_stops(&broker).len(), 1);
+    assert_eq!(
+        fs::read_to_string(dir.join(STOP_FILE)).unwrap(),
+        "op\nbutton\n"
+    );
+}
+
+#[test]
+fn a_fallback_that_ends_after_every_other_actor_stops_nothing() {
+    let dir = dir("fallback-last");
+    let spawns = vec![
+        ends_after(&dir, "planner", 50),
+        ends_after(&dir, "worker", 50),
+        ends_after(&dir, "safe", 600),
+    ];
+    let mut broker = Broker::watched(kernel(), spawns, &watch(&dir, 5000)).unwrap();
+    broker.start().unwrap();
+    assert!(broker.run_until_ended(&["planner", "worker", "safe"], Duration::from_secs(20)));
+    assert_eq!(broker.kernel().system(), SystemState::Running);
+    assert!(full_stops(&broker).is_empty());
+    drop(broker);
+    assert!(!dir.join(STOP_FILE).exists());
+}
+
 #[test]
 fn a_broker_that_was_stopped_with_its_watchdog_does_not_start_again() {
     // Only the fallback actor has a process, so no ended process stands in the way of a start.
