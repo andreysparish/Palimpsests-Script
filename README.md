@@ -302,8 +302,9 @@ audit format the production journal will write.
 
 ## Licence
 
-No licence has been chosen yet. Until a `LICENSE` file is added to this
-repository, no licence is granted.
+Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Outside contributions are taken under the same licence and the Developer
+Certificate of Origin: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
