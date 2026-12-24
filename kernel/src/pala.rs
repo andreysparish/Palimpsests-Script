@@ -642,13 +642,20 @@ pub fn verify_chain(bytes: &[u8]) -> (Report, Vec<Record>) {
 }
 
 /// Check a file of any size without holding it in memory.
+/// Open a journal to read. What is not a file is told before it is opened:
+/// opening a pipe that nothing writes to waits for ever.
+fn a_file(path: &Path) -> Result<File, String> {
+    let fail = |error: io::Error| format!("{}: cannot read: {error}", path.display());
+    if !std::fs::metadata(path).map_err(fail)?.is_file() {
+        return Err(format!("{}: not a file", path.display()));
+    }
+    File::open(path).map_err(fail)
+}
+
 pub fn verify_file(path: impl AsRef<Path>) -> Result<Report, String> {
     let path = path.as_ref();
     let fail = |error: io::Error| format!("{}: cannot read: {error}", path.display());
-    let file = File::open(path).map_err(fail)?;
-    if !file.metadata().map_err(fail)?.is_file() {
-        return Err(format!("{}: not a file", path.display()));
-    }
+    let file = a_file(path)?;
     scan(&mut BufReader::new(file), None).map_err(fail)
 }
 
@@ -1354,10 +1361,7 @@ pub fn verify_file_with_head(
     let (path, head) = (path.as_ref(), head.as_ref());
     let held = head::read(head)?;
     let fail = |error: io::Error| format!("{}: cannot read: {error}", path.display());
-    let file = File::open(path).map_err(fail)?;
-    if !file.metadata().map_err(fail)?.is_file() {
-        return Err(format!("{}: not a file", path.display()));
-    }
+    let file = a_file(path)?;
     let report =
         scan_to(&mut BufReader::new(file), None, Some(held.mark.whole_len)).map_err(fail)?;
     if head::read(head)? != held {
