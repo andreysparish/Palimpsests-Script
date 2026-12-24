@@ -62,6 +62,10 @@ fn described(dir: &Path, actors: Vec<Value>) -> PathBuf {
         "actors": actors,
         "journal": "journal.pala",
         "watchdog": {"dir": "watch", "silence_ms": 5000},
+        // These tests are of the run. The stand-in actors keep their files
+        // beside the journal, which a confined actor could not; confinement
+        // has tests of its own.
+        "confine": "none",
     });
     let file = dir.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
@@ -118,7 +122,7 @@ fn a_run_goes_from_its_description_to_a_journal_that_holds() {
     // The same run again continues the same journal, as a second opening, and says less when asked to.
     let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
-    assert_eq!(said.lines().count(), 2, "{said}");
+    assert_eq!(said.lines().count(), 3, "{said}");
     let again = verify_file(&journal).unwrap();
     assert!(again.chain_ok() && again.whole());
     assert_eq!(again.boot_ids.len(), 2);
@@ -320,7 +324,33 @@ fn a_run_that_would_not_do_starts_nothing() {
     );
     assert!(nothing_made(&dir));
 
-    let spoil: [Spoil; 16] = [
+    let spoil: [Spoil; 23] = [
+        ("to write, and a program of the run lies there", |run| {
+            let programs = Path::new(STUB).parent().unwrap();
+            run["actors"][0]["writes"] = json!([programs]);
+        }),
+        (
+            "is given to an actor, and the watchdog's directory lies there",
+            |run| {
+                run["watchdog"]["dir"] = json!("kept");
+                run["actors"][1]["reads"] = json!(["kept/inside"]);
+            },
+        ),
+        ("is given to an actor, and the journal lies there", |run| {
+            run["actors"][1]["writes"] = json!(["."])
+        }),
+        ("\"confine\" is \"required\" or \"none\"", |run| {
+            run["confine"] = json!("maybe")
+        }),
+        ("\"reads\" must be a list of paths", |run| {
+            run["actors"][0]["reads"] = json!("planner.steps.json")
+        }),
+        ("\"writes\" must be a list of paths", |run| {
+            run["actors"][0]["writes"] = json!([""])
+        }),
+        ("no-such-path is not there", |run| {
+            run["actors"][0]["reads"] = json!(["no-such-path"])
+        }),
         ("\"journal_head\" is the journal itself", |run| {
             run["journal_head"] = json!("journal.pala")
         }),
@@ -362,6 +392,7 @@ fn a_run_that_would_not_do_starts_nothing() {
             run["watchdog"]["silence_ms"] = json!("2000")
         }),
     ];
+    fs::create_dir_all(dir.join("kept").join("inside")).unwrap();
     for (why, change) in spoil {
         let file = described(&dir, exchange(&dir));
         let mut run: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -604,6 +635,7 @@ fn programs_and_paths_are_taken_from_where_the_description_is() {
         }],
         "journal": "journal.pala",
         "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "confine": "none",
     });
     let file = dir.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
@@ -671,4 +703,284 @@ fn a_journal_that_does_not_hold_is_said_so_and_its_torn_tail_can_be_set_aside() 
     assert_eq!(fs::read(&journal).unwrap(), damaged);
     assert_eq!(pscript_run(&["--verify", "no-such-journal"]).0, 1);
     assert_eq!(pscript_run(&["--set-aside", "no-such-journal"]).0, 1);
+}
+
+/// What the operating system leaves a confined actor's process with, tried
+/// from inside it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
+    use std::net::{TcpListener, UdpSocket};
+    let able = pscript_confine::probe();
+    assert!(
+        able.files,
+        "this test needs a kernel with Landlock: {}",
+        able.told()
+    );
+    let dir = dir("confined");
+    // The actor's own corner, and things it was not given.
+    let (own, given, secret) = (
+        dir.join("own"),
+        dir.join("given.txt"),
+        dir.join("secret.txt"),
+    );
+    fs::create_dir(&own).unwrap();
+    fs::write(&given, "for the actor").unwrap();
+    fs::write(&secret, "not for the actor").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let datagrams = UdpSocket::bind("127.0.0.1:0").unwrap();
+    datagrams.set_nonblocking(true).unwrap();
+    // A named local socket, in the one place the actor may write: the rules
+    // about files do not stand between it and the actor.
+    let named = std::os::unix::net::UnixListener::bind(own.join("socket")).unwrap();
+    named.set_nonblocking(true).unwrap();
+    let path = |path: &Path| path.to_str().unwrap().to_string();
+    let tries = json!([
+        {"stub": "try", "read": path(&given)},
+        {"stub": "try", "read": path(&own)},
+        {"stub": "try", "write": path(&own.join("made.txt"))},
+        {"stub": "try", "run": ["true"]},
+        {"stub": "try", "pair": "stream"},
+        // Everything from here on is refused.
+        {"stub": "try", "read": path(&secret)},
+        {"stub": "try", "read": path(&dir)},
+        {"stub": "try", "read": path(&dir.join("journal.pala"))},
+        {"stub": "try", "read": path(&dir.join("journal.pala.head"))},
+        {"stub": "try", "read": path(&dir.join("run.json"))},
+        {"stub": "try", "write": path(&given)},
+        {"stub": "try", "append": path(&given)},
+        {"stub": "try", "write": path(&dir.join("watch").join("stop"))},
+        {"stub": "try", "write": path(&dir.join("new.txt"))},
+        {"stub": "try", "remove": path(&secret)},
+        {"stub": "try", "write": path(&std::env::temp_dir().join("pscript-confined-escape"))},
+        {"stub": "try", "connect": listener.local_addr().unwrap().to_string()},
+        {"stub": "try", "datagram": datagrams.local_addr().unwrap().to_string()},
+        {"stub": "try", "run": ["kill", "-0", std::process::id().to_string()]},
+        {"stub": "try", "run": ["unshare", "--user", "true"]},
+        {"stub": "try", "local": path(&own.join("socket"))},
+        {"stub": "try", "pair": "datagram"},
+        // What is recorded about a file it may not open, and about its own.
+        {"stub": "try", "run": ["chmod", "000", path(&dir.join("watch"))]},
+        {"stub": "try", "run": ["chmod", "600", path(&secret)]},
+        {"stub": "try", "run": ["chmod", "600", path(&own.join("made.txt"))]},
+        // Another process, by other means than a signal.
+        {"stub": "try", "run": ["prlimit", "--pid", std::process::id().to_string(), "--core=0:0"]},
+        {"stub": "try", "run": ["renice", "-n", "0", "-p", std::process::id().to_string()]},
+    ]);
+    fs::write(own.join("steps.json"), tries.to_string()).unwrap();
+    let run = json!({
+        "policy": {"version": 1},
+        "actors": [{
+            "manifest": manifest("only", "deliberative"),
+            "program": STUB,
+            "args": ["own/steps.json", "own/answers.json"],
+            "reads": ["given.txt"],
+            "writes": ["own"],
+        }],
+        "journal": "journal.pala",
+        "watchdog": {"dir": "watch", "silence_ms": 5000},
+    });
+    let file = dir.join("run.json");
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("confinement: files and sockets (Landlock"),
+        "{said}"
+    );
+    let answers: Vec<String> =
+        serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
+    let mut expected = vec!["done"; 5];
+    expected.extend(["refused"; 22]);
+    if !able.signals {
+        expected[18] = "done"; // an older kernel does not stop signals
+    }
+    assert_eq!(answers, expected);
+    // And nothing it was refused happened.
+    assert_eq!(fs::read_to_string(&given).unwrap(), "for the actor");
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "not for the actor");
+    assert!(!dir.join("watch").join("stop").exists() && !dir.join("new.txt").exists());
+    assert!(listener.set_nonblocking(true).is_ok() && listener.accept().is_err());
+    assert!(datagrams.recv_from(&mut [0; 32]).is_err());
+    assert!(named.accept().is_err());
+
+    // The same actor unconfined does all of it: the refusals above were the confinement's.
+    let dir = self::dir("unconfined");
+    let own = dir.join("own");
+    fs::create_dir(&own).unwrap();
+    fs::write(dir.join("secret.txt"), "not for the actor").unwrap();
+    let tries = json!([
+        {"stub": "try", "append": path(&dir.join("secret.txt"))},
+        {"stub": "try", "read": path(&dir.join("secret.txt"))},
+        {"stub": "try", "write": path(&dir.join("new.txt"))},
+        {"stub": "try", "connect": listener.local_addr().unwrap().to_string()},
+        {"stub": "try", "datagram": datagrams.local_addr().unwrap().to_string()},
+        {"stub": "try", "run": ["kill", "-0", std::process::id().to_string()]},
+        {"stub": "try", "local": path(&own.join("socket"))},
+        {"stub": "try", "pair": "datagram"},
+        {"stub": "try", "run": ["chmod", "600", path(&dir.join("secret.txt"))]},
+        {"stub": "try", "run": ["prlimit", "--pid", std::process::id().to_string(), "--core=0:0"]},
+        {"stub": "try", "run": ["renice", "-n", "0", "-p", std::process::id().to_string()]},
+    ]);
+    fs::write(own.join("steps.json"), tries.to_string()).unwrap();
+    let named = std::os::unix::net::UnixListener::bind(own.join("socket")).unwrap();
+    let mut run = run.clone();
+    run["confine"] = json!("none");
+    run["actors"][0].as_object_mut().unwrap().remove("reads");
+    let file = dir.join("run.json");
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("confinement: none"), "{said}");
+    let answers: Vec<String> =
+        serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
+    assert_eq!(answers, ["done"; 11]);
+    drop(named);
+
+    // A process that cannot be confined as asked does not begin its program.
+    let dir = self::dir("confined-not");
+    fs::write(dir.join("steps.json"), "[]").unwrap();
+    let mut launched = Command::new(env!("CARGO_BIN_EXE_pscript-launch"))
+        .args(["--confine", "--read", "/no/such/path", "--", STUB])
+        .args(["steps.json", "answers.json"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write as _;
+        launched
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&[pscript_kernel::broker::GO])
+            .unwrap();
+    }
+    let ended = launched.wait_with_output().unwrap();
+    assert_eq!(ended.status.code(), Some(124));
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(said.contains("cannot confine: /no/such/path"), "{said}");
+    assert!(!dir.join("answers.json").exists());
+}
+
+/// Start the launcher by hand, told to go: how it ended and what it said.
+#[cfg(target_os = "linux")]
+fn launched(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    use std::io::Write as _;
+    let mut launched = Command::new(env!("CARGO_BIN_EXE_pscript-launch"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = launched.stdin.take().unwrap();
+    input.write_all(&[pscript_kernel::broker::GO]).unwrap();
+    drop(input);
+    let ended = launched.wait_with_output().unwrap();
+    (
+        ended.status.code(),
+        String::from_utf8_lossy(&ended.stderr).into_owned(),
+    )
+}
+
+/// What is given to an actor is taken as it really is: another name of the
+/// journal is the journal, and a path that has come to lead elsewhere by
+/// the time the process starts gives nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_given_is_what_it_really_is() {
+    let dir = dir("really");
+    let file = described(&dir, exchange(&dir));
+    assert_eq!(pscript_run(&[file.to_str().unwrap()]).0, 0);
+    // A journal is there now. Its other names are refused like its own.
+    fs::hard_link(dir.join("journal.pala"), dir.join("second-name")).unwrap();
+    std::os::unix::fs::symlink(dir.join("journal.pala.head"), dir.join("a-link")).unwrap();
+    fs::create_dir(dir.join("apart")).unwrap();
+    std::os::unix::fs::symlink(&dir, dir.join("apart").join("back")).unwrap();
+    let before = fs::read(dir.join("journal.pala")).unwrap();
+    for (given, why) in [
+        ("second-name", "the journal lies there"),
+        ("a-link", "the journal's head file lies there"),
+        ("apart/back", "the journal lies there"),
+    ] {
+        let mut run: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        run["confine"] = json!("required");
+        run["actors"][0]["reads"] = json!([given]);
+        fs::write(&file, run.to_string()).unwrap();
+        let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+        assert_eq!(code, 1, "{given}: {said}");
+        assert!(said.contains(why), "{given}: {said}");
+    }
+    assert_eq!(fs::read(dir.join("journal.pala")).unwrap(), before);
+
+    // The launcher takes a path only if it is where it says it is.
+    fs::write(dir.join("steps.json"), "[]").unwrap();
+    fs::write(dir.join("real.txt"), "real").unwrap();
+    std::os::unix::fs::symlink(dir.join("real.txt"), dir.join("led.txt")).unwrap();
+    let real = dir.canonicalize().unwrap();
+    let path = |name: &str| real.join(name).to_str().unwrap().to_string();
+    let led = path("led.txt");
+    let (code, said) = launched(
+        &dir,
+        &["--confine", "--read", &led, "--", STUB, "steps.json", "a"],
+    );
+    assert_eq!(code, Some(124), "{said}");
+    assert!(
+        said.contains("leads to") && said.contains("real.txt"),
+        "{said}"
+    );
+    assert!(!dir.join("a").exists());
+    // A path that is not whole is not where it says it is either.
+    let (code, said) = launched(
+        &dir,
+        &[
+            "--confine",
+            "--read",
+            "real.txt",
+            "--",
+            STUB,
+            "steps.json",
+            "a",
+        ],
+    );
+    assert_eq!(code, Some(124), "{said}");
+    // Given as it is, it is taken, and the program runs.
+    let (given, own) = (path("real.txt"), path("steps.json"));
+    let (code, said) = launched(
+        &dir,
+        &[
+            "--confine",
+            "--read",
+            &given,
+            "--read",
+            &own,
+            "--",
+            STUB,
+            &own,
+            "/dev/null",
+        ],
+    );
+    assert_eq!(code, Some(0), "{said}");
+}
+
+/// A run that asks for confinement where there is none is refused, and says how to go on without.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn confinement_that_is_asked_for_and_cannot_be_had_is_refused() {
+    let dir = dir("confine-required");
+    let mut run: Value =
+        serde_json::from_slice(&fs::read(described(&dir, exchange(&dir))).unwrap()).unwrap();
+    run["confine"] = json!("required");
+    let file = dir.join("run.json");
+    fs::write(&file, run.to_string()).unwrap();
+    let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(
+        said.contains("confinement is not available on this system"),
+        "{said}"
+    );
+    assert!(!dir.join("journal.pala").exists());
 }
