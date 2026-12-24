@@ -145,6 +145,19 @@ def exit_scripts(start: dict, task: dict, report: dict, policy: dict, changed: C
             ],
         },
         {
+            "name": "an exit told before any start, or after one that failed, is recorded by the start that works",
+            "ops": [
+                gone("planner"),
+                gone("planner"),
+                {"op": "journal", "fail_kind": "policy_loaded"},
+                START,
+                gone("worker"),
+                {"op": "journal", "broken": False},
+                START,
+                TASK,
+            ],
+        },
+        {
             "name": "late exits are recorded before late stops",
             "policy": changed(
                 stop=[
