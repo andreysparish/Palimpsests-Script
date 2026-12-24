@@ -109,6 +109,9 @@ after the fact.
   is tested only where a shell can limit a file's size; that a wish to
   end waits for a full stop that is on its way, and that such a stop is
   then what the run ends by, is not reached by any test.
+- On macOS a journal that had just been closed was once found "in use by
+  another journal" by the next opening, in a test of the head file. Seen
+  once in CI and not looked into.
 - Left open by review 0021: a test with two fallback actors ending
   together, which the telling of earlier exits must not turn in a circle;
   the profiles run with a model that has learned weights, and whether the
