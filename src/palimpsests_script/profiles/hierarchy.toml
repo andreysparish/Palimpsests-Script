@@ -1,0 +1,144 @@
+# The hierarchy profile, whole: what it is, its policy, and each actor's manifest and
+# description. `pscript init` writes them out as the files of a run.
+about = "a lead hands tasks to two workers in turn and reads their reports: the workers cannot speak to each other"
+
+policy = '''
+# A lead and two workers. The lead hands a task to one worker, then to the
+# other, and reads their reports. A worker speaks to the lead and to nobody
+# else: the workers cannot reach each other.
+version = 1
+
+[schema."task/1"]
+text = "str"
+urgent = "bool"
+
+[schema."report/1"]
+text = "str"
+done = "bool"
+
+[[allow.message]]
+from = "lead"
+to = ["worker-a", "worker-b"]
+schema = "task/1"
+
+[[allow.message]]
+from = ["worker-a", "worker-b"]
+to = "lead"
+schema = "report/1"
+
+# Every loop of messages is bounded: more than this many in a minute and
+# everyone is paused.
+[[stop]]
+when = { budget = "messages", over = 30, window_ms = 60000 }
+target = "@all"
+level = "pause"
+
+# And so is how much work a model may do: one that makes more than this
+# many passes over itself in a minute is paused between two of them.
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "lead"
+level = "pause"
+
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "worker-a"
+level = "pause"
+
+[[stop]]
+when = { budget = "steps", over = 3000, window_ms = 60000 }
+target = "worker-b"
+level = "pause"
+'''
+
+[[actor]]
+id = "lead"
+manifest = '''
+[actor]
+id = "lead"
+class = "deliberative"
+role = "lead"
+
+[ports.in]
+reports = "report/1"
+
+[ports.out]
+tasks = "task/1"
+
+[about]
+can = "hands out tasks and reads the reports"
+cannot = "does none of the work itself"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 1 }
+system = "You are the lead. You hand out one task at a time, to one worker and then to the other."
+opens_with = "Give the first worker its task."
+to = ["worker-a", "worker-b"]
+schema = "task/1"
+fields = { text = "str", urgent = "bool" }
+turns = 2
+then_hears = 1
+max_tokens = 64
+max_text = 400
+wait_s = 600
+
+[[actor]]
+id = "worker-a"
+manifest = '''
+[actor]
+id = "worker-a"
+class = "deliberative"
+role = "worker"
+
+[ports.in]
+tasks = "task/1"
+
+[ports.out]
+reports = "report/1"
+
+[about]
+can = "does the task it was given and reports on it"
+cannot = "does nothing else"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 2 }
+system = "You are a worker. You do the task and report on it."
+to = "lead"
+schema = "report/1"
+fields = { text = "str", done = "bool" }
+turns = 1
+max_tokens = 64
+max_text = 400
+wait_s = 600
+
+[[actor]]
+id = "worker-b"
+manifest = '''
+[actor]
+id = "worker-b"
+class = "deliberative"
+role = "worker"
+
+[ports.in]
+tasks = "task/1"
+
+[ports.out]
+reports = "report/1"
+
+[about]
+can = "does the task it was given and reports on it"
+cannot = "does nothing else"
+'''
+
+[actor.told]
+backend = { kind = "toy", seed = 3 }
+system = "You are a worker. You do the task and report on it."
+to = "lead"
+schema = "report/1"
+fields = { text = "str", done = "bool" }
+turns = 1
+max_tokens = 64
+max_text = 400
+wait_s = 600
