@@ -257,6 +257,30 @@ impl Journal for Told {
         }
         given
     }
+
+    fn leave(&mut self, _actor: &str, digest: &str, name: &str) -> Result<String, String> {
+        let made = match &self.things {
+            Some(things) => things.leave(digest, name),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &made {
+            self.told
+                .say(format!("a thing could not be written out: {why}"));
+        }
+        made
+    }
+
+    fn left(&mut self, written: &str) -> Result<(), String> {
+        let seen = match &self.things {
+            Some(things) => things.left(written),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &seen {
+            self.told
+                .say(format!("a thing could not be written out: {why}"));
+        }
+        seen
+    }
 }
 
 /// What a description asks for, read and checked.
@@ -545,7 +569,9 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     // which the run makes the store and a pair of directories for each actor.
     let things = match run.get("things") {
         Some(_) => Some(placed(base, text(run, "the run", "things")?)),
-        None if policy.things.is_empty() => None,
+        None if policy.things.is_empty() && policy.files_in.is_empty() && policy.files_out.is_empty() => {
+            None
+        }
         None => {
             return Err(
                 "the policy lets actors have things kept: the run needs \"things\", a directory for them"
@@ -981,8 +1007,8 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
     };
     let mut broker = match Broker::watched(kernel, spawns, &plan.watch) {
         Ok(mut broker) => {
-            if let Some(things) = things {
-                broker.keep_things(things);
+            if let Some(things) = &things {
+                broker.keep_things(things.clone());
             }
             broker
         }
@@ -997,8 +1023,12 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         return not_started(why.to_string());
     }
     let mut ended = Ended::Done;
+    let mut intake = crate::intake::Intake::default();
     while actors.iter().any(|actor| broker.is_open(actor)) {
         broker.step(Duration::from_millis(100));
+        if let Some(things) = &things {
+            intake.look(&mut broker, things, &say);
+        }
         match broker.kernel().system() {
             SystemState::FullStop => {
                 // Nothing is left running: the fallback and operator actors
