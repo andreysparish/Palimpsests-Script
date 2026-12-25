@@ -90,3 +90,16 @@ found made; two held only in part.
 | 9 | Notes. Ten thousand files under one name end the run; on Windows a read-only file taken in may stay in `in` | In `DEFERRED.md` |
 
 The fixes of this second look were seen by their author alone.
+
+## What CI showed
+
+On Windows the run of the new test with a large file was stopped by the
+watchdog: the file was written with the kernel telling that it is alive,
+and then made sure of on the disk all at once, which took longer than the
+second allowed. A file is now made sure of every four mebibytes as it is
+written, with a telling after each. Seen by its author alone.
+
+Six deliberate faults for things pointed at text that this change moved
+or doubled, and would have been skipped as stale. They point at it again;
+kinds and sizes of the rules for things and for files are read in one
+place.
