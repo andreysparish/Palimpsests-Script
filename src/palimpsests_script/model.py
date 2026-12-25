@@ -48,6 +48,46 @@ _FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
 }
 
 
+# The largest a thing may be said to be: a rule's `max_bytes` goes no higher.
+MAX_THING_BYTES = 1 << 40
+
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_TYPE_PART = r"[a-z0-9][a-z0-9.+-]{0,62}"
+_MEDIA_TYPE = re.compile(rf"{_TYPE_PART}/{_TYPE_PART}")
+_TYPE_PATTERN = re.compile(rf"\*/\*|{_TYPE_PART}/(?:{_TYPE_PART}|\*)")
+
+
+def is_digest(text: object) -> bool:
+    """Whether a text is a digest as the kernel writes one."""
+    return isinstance(text, str) and _DIGEST.fullmatch(text) is not None
+
+
+def is_media_type(text: object) -> bool:
+    """Whether a text names what a thing is, the way it is written here: `image/png`."""
+    return isinstance(text, str) and _MEDIA_TYPE.fullmatch(text) is not None
+
+
+def is_type_pattern(text: object) -> bool:
+    """Whether a text says which things are meant: a media type, `image/*`, or `*/*`."""
+    return isinstance(text, str) and _TYPE_PATTERN.fullmatch(text) is not None
+
+
+def type_matches(pattern: str, kind: str) -> bool:
+    """Whether a media type is among those a pattern means."""
+    if pattern in ("*/*", kind):
+        return True
+    return pattern.endswith("/*") and "/" in kind and kind.split("/", 1)[0] == pattern[:-2]
+
+
+def thing_pattern(type_name: object) -> str | None:
+    """Which things a field takes, if it takes a thing: `thing` any, `thing:image/*` those meant."""
+    if type_name == "thing":
+        return "*/*"
+    if isinstance(type_name, str) and type_name.startswith("thing:") and is_type_pattern(type_name[6:]):
+        return type_name[6:]
+    return None
+
+
 @dataclass(frozen=True)
 class Schema:
     """A flat description of a message body: field name to type name."""
@@ -57,7 +97,7 @@ class Schema:
 
     def __post_init__(self) -> None:
         for key, type_name in self.fields.items():
-            if type_name not in _FIELD_TYPES:
+            if not isinstance(type_name, str) or (type_name not in _FIELD_TYPES and thing_pattern(type_name) is None):
                 raise SchemaError(f"schema {self.name!r}: field {key!r} has unknown type {type_name!r}")
 
     def validate(self, body: Mapping[str, object]) -> None:
@@ -67,12 +107,27 @@ class Schema:
             raise SchemaError(f"schema {self.name!r}: missing {missing}, unexpected {extra}")
         for key, type_name in self.fields.items():
             value = body[key]
+            if type_name not in _FIELD_TYPES:
+                # A thing is named by its digest. Whether the sender holds it is the kernel's to say.
+                if not is_digest(value):
+                    raise SchemaError(f"schema {self.name!r}: field {key!r} must name a thing by its digest")
+                continue
             expected = _FIELD_TYPES[type_name]
             # bool is an int in Python; an int field must not accept True.
             if isinstance(value, bool) and type_name != "bool":
                 raise SchemaError(f"schema {self.name!r}: field {key!r} must be {type_name}")
             if not isinstance(value, expected):
                 raise SchemaError(f"schema {self.name!r}: field {key!r} must be {type_name}")
+
+    def things(self, body: Mapping[str, object]) -> list[tuple[str, str]]:
+        """The things a body names: for each field that takes one, in the order of the names, pattern and digest."""
+        found = []
+        for key in sorted(self.fields):
+            pattern = thing_pattern(self.fields[key])
+            value = body.get(key)
+            if pattern is not None and isinstance(value, str):
+                found.append((pattern, value))
+        return found
 
 
 @dataclass(frozen=True)
