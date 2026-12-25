@@ -506,3 +506,357 @@ def thing_malformed() -> list[dict]:
         field("thing "),
         field("Thing"),
     ]
+
+
+# The first and the last of each run of characters that are not seen in a name, and their neighbours that are.
+UNSEEN_ENDS = [0x600, 0x605, 0x61C, 0x6DD, 0x70F, 0x180E, 0x200B, 0x200F, 0x202A, 0x2060, 0x2064, 0x2065, 0x206F]
+UNSEEN_ENDS += [0xFFF9, 0xFFFB]
+SEEN_ENDS = [0x5FF, 0x606, 0x180D, 0x200A, 0x202F, 0x205F, 0x2070, 0xFFF8, 0xFFFC]
+
+
+def arrive(name: str, n: int | str, kind: str = "text/plain", size: int = 10) -> dict:
+    return {"op": "arrive", "name": name, "digest": n if isinstance(n, str) else d(n), "type": kind, "size": size}
+
+
+def emit(actor: str, name: str, n: int | str) -> dict:
+    return {"op": "emit", "actor": actor, "name": name, "digest": n if isinstance(n, str) else d(n)}
+
+
+def file_parts(policy: dict, actor: Callable[..., dict]) -> tuple[dict, list[dict]]:
+    """The policy with things, and with files that come in to the worker and go out from it."""
+    with_files, actors = thing_parts(policy, actor)
+    with_files["schema"] |= {
+        "file/1": {"name": "str", "file": "thing:text/*"},
+        "doc/1": {"name": "str", "file": "thing"},
+    }
+    with_files["allow"]["file_in"] = [
+        {"to": "worker", "schema": "file/1", "types": ["text/*", "image/png"], "max_bytes": 100},
+        {"to": "holder", "schema": "doc/1", "types": "application/pdf", "max_bytes": LARGEST},
+        # What the first rule does not take for its size, a later one may.
+        {"to": "holder", "schema": "doc/1", "types": "text/csv", "max_bytes": 200},
+        {"to": "reflex", "schema": "doc/1", "types": "image/png", "max_bytes": 5},
+    ]
+    with_files["allow"]["file_out"] = [
+        {"actor": "worker", "types": "text/markdown", "max_bytes": 5},
+        {"actor": ["worker", "planner"], "types": ["text/*", "application/pdf"], "max_bytes": 50},
+        {"actor": "worker", "types": "*/*", "max_bytes": 2},
+    ]
+    for one in actors:
+        if one["actor"]["id"] == "worker":
+            one["ports"]["in"]["f"] = "file/1"
+        if one["actor"]["id"] in ("holder", "reflex"):
+            one["ports"]["in"] = {"d": "doc/1"}
+    return with_files, actors
+
+
+def file_scripts(start: dict, policy: dict, actor: Callable[..., dict]) -> list[dict]:
+    START = start
+    POLICY, ACTORS = file_parts(policy, actor)
+    bounded = copy.deepcopy(POLICY)
+    bounded["stop"].append(
+        {"when": {"budget": "files_out", "over": 2, "window_ms": 1000}, "target": "worker", "level": "pause"}
+    )
+    scripts = [
+        {
+            "name": "a file comes in, is handed to the actor it is for, marked as from outside, and is written out again",
+            "ops": [
+                START,
+                arrive("notes.md", 1, "text/markdown", 20),
+                # Not the worker's until it is delivered.
+                emit("worker", "copy.md", 1),
+                recv("worker"),
+                emit("worker", "copy.md", 1),
+                # A second of the same name is beside the first, and a third beside that.
+                emit("worker", "copy.md", 1),
+                emit("worker", "copy.md", 1),
+                emit("worker", "copy", 1),
+                emit("worker", "copy", 1),
+                emit("worker", ".copy", 1),
+                emit("worker", ".copy", 1),
+                emit("worker", "a.b.c", 1),
+                emit("worker", "a.b.c", 1),
+                # The worker has read what came from outside, and what it sends says so.
+                any_of("worker", "planner", 1),
+                recv("planner"),
+                emit("planner", "from-the-planner.md", 1),
+                recv("worker"),
+            ],
+        },
+        {
+            "name": "what cannot come in as a file is refused, and why",
+            "ops": [
+                START,
+                arrive("", 1),
+                arrive("a/b", 1),
+                arrive("..", 1),
+                arrive("nul.txt", 1),
+                arrive("COM1", 1),
+                arrive("com10", 1),
+                arrive("a.", 1),
+                arrive("a ", 1),
+                arrive("a:b", 1),
+                arrive("a\tb", 1),
+                arrive("a\u0085b", 1),
+                arrive("a\u00a0b", 1),
+                arrive("сторінка 1.txt", 2),
+                arrive("x" * 255, 3),
+                arrive("x" * 256, 3),
+                arrive("ю" * 127, 4),
+                arrive("ю" * 128, 4),
+                arrive("a.txt", "no"),
+                arrive("a.txt", 5, "text"),
+                # Asked in order: the name, the kind, the size, a rule, and the digest last.
+                arrive("a/b", 5, "text", LARGEST + 1),
+                arrive("a.txt", "no", "text", LARGEST + 1),
+                arrive("a.txt", "no", "text/plain", LARGEST + 1),
+                arrive("a.txt", "no", "text/plain", 101),
+                arrive("a.bin", "no", "application/octet-stream", 1),
+                arrive("CONOUT$", 5),
+                arrive("conout$.txt", 5),
+                arrive("NUL .txt", 5),
+                arrive("com\u00b9", 5),
+                arrive("LPT\u00b3.txt", 5),
+                arrive("a\u202eb.txt", 5),
+                arrive("a\u200bb.txt", 5),
+                arrive("\ufeffa.txt", 5),
+                arrive("a\u2028b.txt", 5),
+                arrive("a\u00adb.txt", 5),
+                *(arrive(f"a{chr(c)}b", 5) for c in UNSEEN_ENDS),
+                # Next to what is not seen, and seen; and a space that is not the space a device's name ends in.
+                *(arrive(f"a{chr(c)}b", 40 + n) for n, c in enumerate(SEEN_ENDS)),
+                arrive("NUL\u00a0.txt", 39),
+                # Names that only look like a device's: these are files' names.
+                arrive("con\u0131n$", 11),
+                arrive("COM\u0663", 12),
+                arrive("-rf", 13),
+                arrive("~a.txt", 14),
+                arrive(" a.txt", 15),
+                arrive("a.csv", 16, "text/csv", 101),
+                arrive("a.csv", 17, "text/csv", 201),
+                arrive("a.txt", 5, "text/plain", LARGEST + 1),
+                arrive("a.txt", 5, "text/plain", 101),
+                arrive("a.txt", 5, "text/plain", 100),
+                arrive("a.png", 6, "image/png", 10),
+                arrive("a.jpg", 6, "image/jpeg", 10),
+                arrive("a.pdf", 7, "application/pdf", LARGEST),
+                arrive("a.bin", 8, "application/octet-stream", 1),
+                # The same bytes again: under another name they are the file they were; as another kind or size they are not.
+                arrive("b.txt", 5, "text/plain", 100),
+                arrive("b.md", 5, "text/markdown", 100),
+                arrive("b.txt", 5, "text/plain", 99),
+                arrive("b.md", 5, "text/markdown", 99),
+                # Marked when the file is taken, not when it has come: until then the actor calls its tools.
+                {"op": "tool_call", "actor": "worker", "tool": "add", "args": {"a": 1}},
+                recv("worker"),
+                {"op": "tool_call", "actor": "worker", "tool": "add", "args": {"a": 1}},
+                recv("worker"),
+                recv("worker"),
+                recv("worker"),
+                recv("worker"),
+                recv("worker"),
+                recv("holder"),
+                recv("worker"),
+                recv("worker"),
+                recv("worker"),
+                recv("worker"),
+                recv("holder"),
+            ],
+        },
+        {
+            "name": "what cannot be written out is refused, and why",
+            "ops": [
+                START,
+                arrive("notes.txt", 1, "text/plain", 50),
+                arrive("long.txt", 2, "text/plain", 51),
+                recv("worker"),
+                recv("worker"),
+                put("planner", 3, "image/png", 5),
+                put("worker", 4, "application/pdf", 5),
+                emit("worker", "", 1),
+                emit("worker", "a/b", 1),
+                emit("worker", "../x", 1),
+                emit("worker", "nul", 1),
+                emit("worker", "x" * 200, 1),
+                emit("worker", "x" * 201, 1),
+                emit("worker", "ю" * 100, 1),
+                emit("worker", "ю" * 100 + "x", 1),
+                emit("worker", ".hidden", 1),
+                emit("worker", ".a.txt.leaving", 1),
+                emit("worker", "-rf", 1),
+                emit("worker", "~a.txt", 1),
+                emit("worker", " a.txt", 1),
+                emit("worker", "a\u202etxt.exe", 1),
+                emit("worker", "com\u00b2.txt", 1),
+                # Asked in order: the name before the thing.
+                emit("worker", "a/b", 9),
+                emit("worker", "a.txt", "no"),
+                emit("worker", "a.txt", 9),
+                emit("worker", "a.txt", 3),
+                emit("worker", "a.txt", 2),
+                emit("planner", "a.png", 3),
+                emit("reader", "a.txt", 1),
+                emit("nobody", "a.txt", 1),
+                emit("worker", "a.pdf", 4),
+                # One that holds a thing of a kind that may leave, and is not one who may write out.
+                arrive("a.pdf", 7, "application/pdf", 5),
+                recv("holder"),
+                emit("holder", "a.pdf", 7),
+                # The first rule that takes the kind and the size, not the first that takes the kind.
+                arrive("s.md", 21, "text/markdown", 5),
+                arrive("m.md", 22, "text/markdown", 6),
+                recv("worker"),
+                recv("worker"),
+                emit("worker", "s.md", 21),
+                emit("worker", "m.md", 22),
+                put("worker", 23, "application/pdf", 2),
+                emit("worker", "tiny.pdf", 23),
+                # A name written is taken, whichever name was asked for.
+                emit("worker", "s.md", 21),
+                emit("worker", "s.2.md", 21),
+                emit("worker", "s.md", 21),
+                drop("worker", 1),
+                emit("worker", "a.txt", 1),
+            ],
+        },
+        {
+            "name": "a file is not handed to an actor that is not there to take it; a budget on writing out; a new run",
+            "policy": bounded,
+            "ops": [
+                START,
+                {"op": "operator_stop", **OP, "target": "holder", "level": "stop"},
+                arrive("a.pdf", 7, "application/pdf", 5),
+                {"op": "operator_stop", **OP, "target": "reflex", "level": "switch"},
+                arrive("r.png", 8, "image/png", 5),
+                # One that is paused is there to take it, when it goes on.
+                {"op": "operator_stop", **OP, "target": "worker", "level": "pause"},
+                arrive("a.txt", 1),
+                arrive("b.txt", 2),
+                recv("worker"),
+                {"op": "operator_resume", **OP, "target": "worker"},
+                recv("worker"),
+                recv("worker"),
+                emit("worker", "one.txt", 1),
+                emit("worker", "", 1),
+                emit("worker", "three.txt", 1),
+                {"op": "operator_resume", **OP, "target": "worker"},
+                {"op": "end_run", "how": "done"},
+                START,
+                emit("worker", "one.txt", 1),
+                arrive("a.md", 1, "text/markdown", 3),
+                recv("worker"),
+                {"op": "emit", "actor": "worker", "name": "one.txt", "digest": d(1), "t": 9_000_000_000},
+            ],
+        },
+        {
+            "name": "a file whose coming in or going out could not be recorded did neither",
+            "ops": [
+                START,
+                {"op": "journal", "fail_kind": "thing_entered"},
+                arrive("a.txt", 1),
+                *MEND,
+                {"op": "operator_resume", **OP, "target": "@all"},
+                recv("worker"),
+                # What did not come in fixed nothing: the same bytes may come as another kind.
+                {"op": "journal", "fail_kind": "thing_entered"},
+                arrive("k.txt", 31),
+                *MEND,
+                {"op": "operator_resume", **OP, "target": "@all"},
+                arrive("k.md", 31, "text/markdown", 10),
+                {"op": "journal", "fail_keep": True},
+                arrive("a.txt", 1),
+                *MEND,
+                {"op": "operator_resume", **OP, "target": "@all"},
+                recv("worker"),
+                arrive("a.txt", 1),
+                recv("worker"),
+                {"op": "journal", "fail_leave": True},
+                emit("worker", "out.txt", 1),
+                *MEND,
+                {"op": "operator_resume", **OP, "target": "@all"},
+                {"op": "journal", "fail_kind": "thing_left"},
+                emit("worker", "out.txt", 1),
+                *MEND,
+                {"op": "operator_resume", **OP, "target": "@all"},
+                # Recorded, and then not let be seen: that is a journal that cannot be written.
+                {"op": "journal", "fail_left": True},
+                emit("worker", "out.txt", 1),
+                *MEND,
+                {"op": "operator_resume", **OP, "target": "@all"},
+                emit("worker", "out.txt", 1),
+                {"op": "full_stop", **OP},
+                arrive("b.txt", 2),
+                emit("worker", "out.txt", 1),
+            ],
+        },
+    ]
+    return [{"policy": POLICY, "actors": ACTORS, **script} for script in scripts]
+
+
+def file_checks(actor: Callable[..., dict]) -> list[dict]:
+    """A small policy with files in it, as the check reads it: sound, and each way it can be unsound."""
+    actors = [actor("a", ins={"f": "file/1"}), actor("b")]
+    sound = {
+        "version": 1,
+        "schema": {
+            "file/1": {"name": "str", "file": "thing"},
+            "odd/1": {"name": "str", "file": "thing", "more": "int"},
+        },
+        "allow": {
+            "file_in": [{"to": "a", "schema": "file/1", "types": "*/*", "max_bytes": 1000}],
+            "file_out": [{"actor": "a", "types": "text/plain", "max_bytes": 1000}],
+        },
+    }
+
+    def other(**changes: object) -> dict:
+        policy = copy.deepcopy(sound)
+        policy["allow"]["file_in"][0] |= changes
+        return policy
+
+    nobody = copy.deepcopy(sound)
+    nobody["allow"]["file_out"][0]["actor"] = ["a", "nobody"]
+    named = {**sound, "schema": {"file/1": {"name": "int", "file": "thing"}}}
+    filed = {**sound, "schema": {"file/1": {"name": "str", "file": "str"}}}
+    pictures = {"schema": {"file/1": {"name": "str", "file": "thing:image/png"}}}
+    apart = {**other(types=["text/*", "image/jpeg"]), **pictures}
+    partly = {**other(types=["text/*", "image/*"]), **pictures}
+    return [
+        {"name": "a policy with files in it", "policy": sound, "actors": actors},
+        {"name": "a file is for an actor there is not", "policy": other(to="nobody"), "actors": actors},
+        {"name": "a file is for an actor with no port for it", "policy": other(to="b"), "actors": actors},
+        {"name": "a file comes as a schema there is not", "policy": other(schema="none/1"), "actors": actors},
+        {"name": "a file comes as a schema with more in it", "policy": other(schema="odd/1"), "actors": actors},
+        {"name": "a file comes as a schema whose name is no text", "policy": named, "actors": actors},
+        {"name": "a file comes as a schema whose file is no thing", "policy": filed, "actors": actors},
+        {"name": "a rule for writing out names an actor there is not", "policy": nobody, "actors": actors},
+        {"name": "a file comes as a schema that takes none of its kinds", "policy": apart, "actors": actors},
+        {"name": "a file comes as a schema that takes some of its kinds", "policy": partly, "actors": actors},
+    ]
+
+
+def file_malformed() -> list[dict]:
+    def rule(which: str, **changes: object) -> dict:
+        base = {"file_in": {"to": "a", "schema": "file/1"}, "file_out": {"actor": "a"}}[which]
+        made = {**base, "types": "text/plain", "max_bytes": 10, **changes}
+        return {"version": 1, "allow": {which: [{key: value for key, value in made.items() if value != "left out"}]}}
+
+    return [
+        rule("file_in", to="left out"),
+        rule("file_in", to=7),
+        rule("file_in", to=["a"]),
+        rule("file_in", schema="left out"),
+        rule("file_in", schema=7),
+        rule("file_in", types="text"),
+        rule("file_in", types="left out"),
+        rule("file_in", max_bytes=0),
+        rule("file_in", max_bytes=LARGEST + 1),
+        rule("file_in", max_bytes="left out"),
+        rule("file_in", actor="a"),
+        rule("file_out", actor="left out"),
+        rule("file_out", actor=[]),
+        rule("file_out", types=["text/plain", "*/x"]),
+        rule("file_out", max_bytes=True),
+        rule("file_out", max_bytes="left out"),
+        rule("file_out", to="a"),
+        {"version": 1, "allow": {"file_in": {"to": "a"}}},
+        {"version": 1, "allow": {"files_in": []}},
+    ]
