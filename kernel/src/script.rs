@@ -75,6 +75,16 @@ fn shape(name: &str) -> Option<Shape> {
             &[],
         ),
         "drop" => (&[("actor", Text), ("digest", Text)], &[]),
+        "arrive" => (
+            &[
+                ("name", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+            ],
+            &[],
+        ),
+        "emit" => (&[("actor", Text), ("name", Text), ("digest", Text)], &[]),
         "refuse_thing" => (&[("actor", Text), ("reason", Text)], &[]),
         "approve" | "reject" => (&[("hold", Id), ("operator", Text)], &[]),
         "replace" => (&[("hold", Id), ("operator", Text), ("body", Table)], &[]),
@@ -103,6 +113,8 @@ fn shape(name: &str) -> Option<Shape> {
                 ("fail_kind", Text),
                 ("fail_keep", Flag),
                 ("fail_give", Flag),
+                ("fail_leave", Flag),
+                ("fail_left", Flag),
             ],
         ),
         _ => return None,
@@ -240,6 +252,17 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
         "drop" => kernel
             .drop_thing(text(op, "actor")?, text(op, "digest")?)
             .map(done),
+        "arrive" => kernel
+            .arrive(
+                text(op, "name")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+            )
+            .map(|to| json!(to)),
+        "emit" => kernel
+            .emit(text(op, "actor")?, text(op, "name")?, text(op, "digest")?)
+            .map(|written| json!(written)),
         "refuse_thing" => Err(kernel.refuse_thing(text(op, "actor")?, text(op, "reason")?)),
         "approve" => kernel
             .approve(id(op, "hold")?, text(op, "operator")?)
@@ -331,6 +354,14 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 .unwrap_or(false);
             journal.fail_give = op
                 .get("fail_give")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.fail_leave = op
+                .get("fail_leave")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.fail_left = op
+                .get("fail_left")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             Ok(Value::Null)
