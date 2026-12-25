@@ -682,3 +682,42 @@ fn a_closed_broker_starts_nothing_more() {
     assert!(error.contains("the broker is closed"), "{error}");
     assert!(!broker.is_open("worker"));
 }
+
+/// A process ended from elsewhere by the signal the kernel ends processes
+/// with is written down as that, also when the kernel stops its actor
+/// before the closing of its pipe has been dealt with.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_killed_from_elsewhere_is_not_written_down_as_ended_by_the_kernel() {
+    use pscript_kernel::broker::How;
+    let one = || {
+        let policy = parse_policy(&json!({"version": 1})).unwrap();
+        let actor = json!({"actor": {"id": "worker", "class": "deliberative"}});
+        let started = std::time::Instant::now();
+        let clock = Box::new(move || started.elapsed().as_nanos() as i64);
+        let manifests = vec![parse_manifest(&actor).unwrap()];
+        let kernel = Kernel::new(policy, manifests, MemoryJournal::default(), clock).unwrap();
+        let ends_itself = Spawn {
+            actor: "worker".into(),
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "kill -9 $$".into()],
+            env: Vec::new(),
+            dir: None,
+            confine: None,
+        };
+        let mut broker = Broker::new(kernel, vec![ends_itself]).unwrap();
+        broker.start().unwrap();
+        broker
+    };
+    // Seen to have ended, and then told.
+    let mut broker = one();
+    assert!(broker.run_until_ended(&["worker"], LIMIT));
+    assert_eq!(broker.how("worker"), Some(How::Signal(9)));
+    // Stopped by an operator before anyone looked.
+    let mut broker = one();
+    std::thread::sleep(Duration::from_millis(500));
+    broker
+        .operator_stop("op", "worker", StopLevel::Stop, "x")
+        .unwrap();
+    assert_eq!(broker.how("worker"), Some(How::Signal(9)));
+}
