@@ -124,8 +124,11 @@ def test_what_is_not_given_is_taken_from_where_the_task_is_made(
     monkeypatch.setattr("palimpsests_script.autostart.shutil.which", lambda name, path=None: str(program))
     root = read(task(run_file))
     assert said(root, "t:Actions/t:Exec/t:Command") == str(program.resolve())
-    assert said(root, "t:Principals/t:Principal/t:UserId") == getpass.getuser()
-    assert said(read(ending_task(run_file)), "t:Principals/t:Principal/t:UserId") == getpass.getuser()
+    # Whoever asks: on Windows with where the account is from before the name.
+    for made in (root, read(ending_task(run_file))):
+        user = said(made, "t:Principals/t:Principal/t:UserId")
+        assert user is not None and user.rsplit("\\", 1)[-1].lower() == getpass.getuser().lower()
+        assert ("\\" in user) == (os.name == "nt")
     monkeypatch.setattr("palimpsests_script.autostart.shutil.which", lambda name, path=None: None)
     with pytest.raises(ScriptError, match="name it with --program"):
         task(run_file)
