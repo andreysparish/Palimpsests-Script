@@ -56,11 +56,16 @@ from .model import (
     OnStop,
     canonical_digest,
     is_digest,
+    is_file_name,
     is_media_type,
+    is_out_name,
     type_matches,
 )
 from .policy import ALL, Policy, StopLevel, check
 from .watchdog import Watchdog
+
+# Who a file that came in is from: no actor has this name.
+INTAKE = "@in"
 
 
 class ActorState(enum.Enum):
@@ -699,12 +704,12 @@ class Kernel:
 
     def holds(self, actor_id: str, digest: str) -> bool:
         """Whether an actor holds a thing."""
-        known = self._holds.get(actor_id, {}).get(digest)
+        known = self._holds.get(actor_id, {}).get(digest) if actor_id in self.actors else None
         return known is not None and known[2]
 
     def held(self, digest: str) -> bool:
-        """Whether any actor holds a thing."""
-        return any(self.holds(actor_id, digest) for actor_id in self._holds)
+        """Whether a thing is held: by an actor, or by the run for the actor a file that came in is for."""
+        return any(held[digest][2] for held in self._holds.values() if digest in held)
 
     def _things_fault(self, sender: str, schema: str, body: Mapping[str, object]) -> str | None:
         """Why the things a body names cannot be sent by this actor, in fixed words; None if they can."""
@@ -735,6 +740,93 @@ class Kernel:
         except Exception as exc:
             self._journal_down()
             raise JournalUnavailable(f"could not hand a thing over: {exc}") from exc
+
+    # ---- files -----------------------------------------------------------
+    #
+    # A file that comes into a run is a thing nobody in the run has kept. A
+    # rule says which actor it is for, and it is handed to that actor as a
+    # message from `@in`, marked as data from outside. An actor that holds a
+    # thing may ask for it to be written out under a name, which a rule must
+    # allow. What is written out is recorded with what its actor was marked
+    # with at the time.
+
+    def arrive(self, name: str, digest: str, kind: str, size: int) -> str:
+        """A file has come in: know it, and hand it to the actor the policy says it is for. Gives that actor."""
+        self._serving()
+        if not all(_is_text(text) for text in (name, digest, kind)):
+            raise ScriptError("a file's name, digest and type are text")
+        # What is asked of the file itself comes before what is asked of its bytes:
+        # whoever reads files in can ask about one it has not read.
+        about = {"name": name, "type": kind}
+        if not is_file_name(name):
+            raise self._deny(INTAKE, "file", "not named as one file is", **about)
+        if not is_media_type(kind):
+            raise self._deny(INTAKE, "file", "type is not a media type", **about)
+        if type(size) is not int or not 0 <= size <= MAX_THING_BYTES:
+            raise self._deny(INTAKE, "file", "size is not one a thing can have", **about)
+        rule = self.policy.file_in_rule(kind, size)
+        if rule is None:
+            raise self._deny(INTAKE, "file", "no rule allows it", **about)
+        if not is_digest(digest):
+            raise self._deny(INTAKE, "file", "not named by a digest", **about)
+        to, schema = self.policy.files_in[rule].to, self.policy.files_in[rule].schema
+        if to not in self.actors:  # pragma: no cover - a run with such a rule does not start
+            raise self._deny(INTAKE, "file", "unknown receiver", **about)
+        if not self._deliverable(to):
+            raise self._deny(INTAKE, "file", f"receiver is {self.states[to].value}", **about)
+        # To the run a file is of one kind and one size, as a thing is to an actor.
+        known = self._holds.get(INTAKE, {}).get(digest)
+        if known is not None and known[0] != kind:
+            raise self._deny(INTAKE, "file", "held as another type", **about)
+        if known is not None and known[1] != size:
+            raise self._deny(INTAKE, "file", "held with another size", **about)
+        body = {"name": name, "file": digest}
+        # What comes from outside the run is marked as that.
+        message = Message(INTAKE, to, schema, body, frozenset({UNTRUSTED_PREFIX + INTAKE}))
+        named = message.digest()
+        self._keep(named, body)
+        entered = {"digest": digest, "type": kind, "size": size, "name": name, "to": to, "rule": rule}
+        self._record(j.THING_ENTERED, {**entered, "message": named})
+        self._holds.setdefault(INTAKE, {})[digest] = (kind, size, True)
+        self._queues[to].append(message)
+        return to
+
+    def emit(self, actor_id: str, name: str, digest: str) -> str:
+        """Have a thing an actor holds written out as a file under a name. Gives the name it was written under."""
+        self._running(actor_id)
+        self._spend(actor_id, "files_out")
+        self._texts(actor_id, "file", name=name, digest=digest)
+        if not is_out_name(name):
+            raise self._deny(actor_id, "file", "not named as a file written out is", digest=digest)
+        known = self._holds.get(actor_id, {}).get(digest)
+        if known is None or not known[2]:
+            raise self._deny(actor_id, "file", "not held by the actor", digest=digest)
+        kind, size, _ = known
+        rule = self.policy.file_out_rule(actor_id, kind, size)
+        if rule is None:
+            # Said apart: no rule for the kind at all, or none that takes one so large.
+            some = self.policy.file_out_rule(actor_id, kind, 0) is not None
+            reason = "larger than its rule allows" if some else "no rule allows it"
+            raise self._deny(actor_id, "file", reason, digest=digest, type=kind)
+        leave = getattr(self._journal, "leave", None)
+        written = name
+        if leave is not None:
+            try:
+                written = leave(actor_id, digest, name)
+            except Exception as exc:
+                self._journal_down()
+                raise JournalUnavailable(f"could not write a thing out: {exc}") from exc
+        left = {"actor": actor_id, "digest": digest, "name": name, "as": written, "type": kind, "size": size}
+        self._record(j.THING_LEFT, {**left, "labels": sorted(self._taint[actor_id]), "rule": rule})
+        # On the record first, to be seen after.
+        let_be_seen = getattr(self._journal, "left_as", None)
+        if let_be_seen is not None:
+            try:
+                let_be_seen(written)
+            except Exception as exc:
+                self._journal_down()
+                raise JournalUnavailable(f"could not write a thing out: {exc}") from exc
+        return written
 
     def _things_of(self, message: Message) -> list[tuple[str, tuple[str, int], dict[str, object]]]:
         """The things a message names: each once, as its sender holds or held it, with the record of handing it over."""
