@@ -30,6 +30,40 @@ after the fact.
 
 ## Next in the code, no decision needed
 
+- For things: `--kept` does not look at the store; nothing removes from
+  the store what nobody holds or what a run that was cut off left half
+  made there; the kernel answers nobody while it reads a large file into
+  the store, and does not hear a stop file until it has (the watchdog
+  does); a budget counts how often an actor asks, not how many bytes;
+  what a thing is said to be is not held against its bytes; a message
+  whose thing is gone from the store stops the run each time its delivery
+  is tried, until the thing is put back; the check before a run has no
+  finding for a field that takes things no rule lets its senders keep;
+  an operator who lets a held message through is not held to what its
+  sender still holds, one who replaces it is; a thing
+  is copied to each actor it is handed to, where a system that can share
+  a file's blocks between copies would not have to; a confined actor can
+  ask the system about names in the store and in other actors'
+  directories, and on Linux watch them, and so learn that a thing of a
+  digest and size is there (names that say nothing, and watching refused,
+  would close it); an actor that can make a second name for a file it
+  cannot read can, with luck, have the kernel read it: confinement keeps
+  it from making one, which is tried from inside a confined actor on
+  Linux, macOS and Windows, the last two by CI alone;
+  on Windows nothing is asked of how many names a file has; where the
+  flags to open a file without following a link are not known (Linux on
+  other processors than the five named, other Unix systems) no thing is
+  kept at all; a program of the run lying in an actor's `out` directory
+  is not looked for; the name of an actor's file is refused if it would
+  not be a file's name on every system, Windows included; an
+  actor's `out` directory is not emptied between runs; the store's
+  failing while a file is read into it is told to the actor as an error
+  and recorded as a refusal, where a journal's failing ends the run.
+  Not there at all: programs that turn one kind of thing into another, a
+  directory a person puts files into and takes them from, labels on
+  things, things that come as a stream, limits on the memory and
+  processor time of a process.
+
 - For the PALA-1 journal: a head that is witnessed outside the machine,
   or counted by something that cannot be turned back, so that both files
   put back to an earlier state are seen; a signature in place of the one
