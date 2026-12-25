@@ -57,6 +57,8 @@ use crate::model::{beside, is_digest, is_file_name, is_out_name};
 
 /// How much of a file is read before the caller is told that work goes on.
 const AT_ONCE: usize = 1 << 20;
+/// How much of a file is written before it is made sure of on the disk.
+const SURE_EVERY: u64 = 4 << 20;
 
 /// The store and the actors' directories.
 #[derive(Debug)]
@@ -649,6 +651,12 @@ fn copy_hashed(
         hash.update(&buffer[..read]);
         out.write_all(&buffer[..read]).map_err(wrote)?;
         beat();
+        // Made sure of piece by piece: making sure of a large file all at
+        // once, at the end, can take longer than a kernel may be silent.
+        if size / SURE_EVERY != (size - read as u64) / SURE_EVERY {
+            out.sync_data().map_err(wrote)?;
+            beat();
+        }
     }
     out.sync_all().map_err(wrote)?;
     drop(out);
