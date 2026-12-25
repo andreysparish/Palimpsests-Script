@@ -11,8 +11,10 @@ the machine lost power in the middle of a run. When the machine is shut
 down the run is asked to end in order, by the `end` file, and is begun
 again at the next start; so is a run that came to its own end.
 
-Only systemd, so only Linux. The unit is written out, not installed: where
-it goes, and enabling it, is for whoever owns the machine.
+The unit is for systemd, so for Linux. For Windows there is a task for
+the Task Scheduler (`task`, and `ending_task` for what a unit's stop
+command does). Both are written out, not installed: where they go, and
+enabling them, is for whoever owns the machine.
 """
 
 from __future__ import annotations
@@ -134,3 +136,178 @@ def unit(
         "",
     ]
     return "\n".join(lines)
+
+
+# --- Windows: a task for the Task Scheduler ---------------------------------
+
+_TASK_NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
+# The record Windows makes when a shutdown or a restart is asked for.
+_SHUTDOWN_ASKED = "*[System[Provider[@Name='User32'] and EventID=1074]]"
+
+
+def _watch_of(run_file: Path) -> Path:
+    """The watchdog's directory of a run as `pscript pack` writes it."""
+    try:
+        described = json.loads(run_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ScriptError(f"{run_file}: {error}") from error
+    watchdog = described.get("watchdog") if isinstance(described, dict) else None
+    if not isinstance(watchdog, dict) or not isinstance(watchdog.get("dir"), str) or not watchdog["dir"]:
+        raise ScriptError(f"{run_file}: not a run as `pscript pack` writes it: no watchdog's directory in it")
+    return (run_file.parent / watchdog["dir"]).resolve()
+
+
+def _in_task(text: str, what: str) -> str:
+    """A text as it stands inside a task's XML. What a command line reads otherwise is refused."""
+    from xml.sax.saxutils import escape  # nosec B406 - writes XML, reads none
+
+    if '"' in text or "%" in text or "$(" in text or not all(_printable(char) for char in text):
+        raise ScriptError(f'{what} {text!r}: a " or a % or $( or a control character cannot be written into a task')
+    return escape(text)
+
+
+def _printable(char: str) -> bool:
+    """Whether a character can stand in a task's XML and means only itself there."""
+    return ord(char) >= 32 and not 0xD800 <= ord(char) <= 0xDFFF and ord(char) not in (0xFFFE, 0xFFFF)
+
+
+def _task_user(user: str | None) -> str:
+    """Who a task is carried out as, as it stands in the task's XML."""
+    from xml.sax.saxutils import escape  # nosec B406 - writes XML, reads none
+
+    if user is None:
+        # On Windows the account with where it is from: a name alone may be another's.
+        domain, name = os.environ.get("USERDOMAIN"), os.environ.get("USERNAME")
+        user = f"{domain}\\{name}" if os.name == "nt" and domain and name else getpass.getuser()
+    bare = user.rsplit("\\", 1)[-1].strip().upper()
+    # The system's own accounts are not who a run is carried out as.
+    system = bare in ("", "SYSTEM", "LOCAL SERVICE", "NETWORK SERVICE", "LOCALSYSTEM") or bare.startswith("S-1-")
+    if system or any(char in user for char in '"<>%/[]:;|=,+*?') or not all(_printable(char) for char in user):
+        raise ScriptError(f"user {user!r}: not a name a task takes")
+    return escape(user)
+
+
+def _task(description: str, trigger: str, principal: str, command: str, arguments: str, here: str) -> str:
+    return "\n".join(
+        [
+            '<?xml version="1.0" encoding="UTF-16"?>',
+            f'<Task version="1.2" xmlns="{_TASK_NS}">',
+            "  <RegistrationInfo>",
+            f"    <Description>{description}</Description>",
+            "  </RegistrationInfo>",
+            "  <Triggers>",
+            trigger,
+            "  </Triggers>",
+            "  <Principals>",
+            '    <Principal id="Author">',
+            principal,
+            "      <RunLevel>LeastPrivilege</RunLevel>",
+            "    </Principal>",
+            "  </Principals>",
+            "  <Settings>",
+            "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+            "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+            "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+            "    <AllowHardTerminate>true</AllowHardTerminate>",
+            "    <StartWhenAvailable>false</StartWhenAvailable>",
+            "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>",
+            "    <AllowStartOnDemand>true</AllowStartOnDemand>",
+            "    <Enabled>true</Enabled>",
+            "    <Hidden>false</Hidden>",
+            "    <RunOnlyIfIdle>false</RunOnlyIfIdle>",
+            "    <WakeToRun>false</WakeToRun>",
+            "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+            # As any program is carried out: a task's own default is below that.
+            "    <Priority>5</Priority>",
+            "  </Settings>",
+            '  <Actions Context="Author">',
+            "    <Exec>",
+            f"      <Command>{command}</Command>",
+            f"      <Arguments>{arguments}</Arguments>",
+            f"      <WorkingDirectory>{here}</WorkingDirectory>",
+            "    </Exec>",
+            "  </Actions>",
+            "</Task>",
+            "",
+        ]
+    )
+
+
+def task(run_file: Path, program: Path | None = None, user: str | None = None, own: bool = False) -> str:
+    """The XML of a task for the Windows Task Scheduler that begins the run in `run_file` as the machine starts.
+
+    It holds to what the systemd unit holds to. The task begins the run
+    when the machine starts (with `own`, when its user signs in) and when
+    it is started by hand, and has nothing that begins it again: no
+    restart after a failure, no making up for a start that was missed, no
+    second run beside one that goes on, and no limit of time. `pscript-run`
+    itself does not begin a run while `stop` or `running` is in the
+    watchdog's directory.
+
+    The Task Scheduler has nothing that is carried out as the machine shuts
+    down. `ending_task` is the other half: a task that asks the run to end
+    when a shutdown is asked for.
+    """
+    run_file = run_file.resolve()
+    _watch_of(run_file)
+    if program is None:
+        found = shutil.which("pscript-run")
+        if found is None:
+            raise ScriptError("pscript-run is not among the programs found here: name it with --program")
+        program = Path(found)
+    program = program.resolve()
+    if not program.is_file():
+        raise ScriptError(f"{program}: not a file")
+    user = _task_user(user)
+    here = _in_task(str(run_file.parent), "the run's directory")
+    if own:
+        trigger = (
+            f"    <LogonTrigger>\n      <Enabled>true</Enabled>\n      <UserId>{user}</UserId>\n    </LogonTrigger>"
+        )
+        # As the user who signed in, with what that session has.
+        logon = "InteractiveToken"
+    else:
+        trigger = "    <BootTrigger>\n      <Enabled>true</Enabled>\n    </BootTrigger>"
+        # Whether or not the user is signed in, with no password kept and nothing reached over the network.
+        logon = "S4U"
+    principal = f"      <UserId>{user}</UserId>\n      <LogonType>{logon}</LogonType>"
+    return _task(
+        f"Palimpsests Script run {_in_task(run_file.stem, 'the name of the run')} ({here}). "
+        "Begun as the machine starts and by hand; nothing begins it again by itself.",
+        trigger,
+        principal,
+        _in_task(str(program), "the program"),
+        f'--quiet "{_in_task(str(run_file), "the run")}"',
+        here,
+    )
+
+
+def ending_task(run_file: Path, user: str | None = None) -> str:
+    """The XML of a task that asks the run in `run_file` to end when a shutdown of the machine is asked for.
+
+    It makes the `end` file in the watchdog's directory, which a run takes
+    as a wish to end in order. A run that has ended in order is begun again
+    at the next start; one that Windows ended before it had, leaves
+    `running`, and is held off until someone removes it.
+    """
+    run_file = run_file.resolve()
+    end = _watch_of(run_file) / "end"
+    user = _task_user(user)
+    query = (
+        f'<QueryList><Query Id="0" Path="System"><Select Path="System">{_SHUTDOWN_ASKED}</Select></Query></QueryList>'
+    )
+    from xml.sax.saxutils import escape  # nosec B406 - writes XML, reads none
+
+    trigger = f"    <EventTrigger>\n      <Enabled>true</Enabled>\n      <Subscription>{escape(query)}</Subscription>\n    </EventTrigger>"
+    principal = f"      <UserId>{user}</UserId>\n      <LogonType>S4U</LogonType>"
+    here = _in_task(str(run_file.parent), "the run's directory")
+    return _task(
+        f"Asks the Palimpsests Script run {_in_task(run_file.stem, 'the name of the run')} ({here}) "
+        "to end in order when the machine is shut down.",
+        trigger,
+        principal,
+        # The system's own, by where it is, with nothing in the command read as anything but itself.
+        "%SystemRoot%\\System32\\cmd.exe",
+        f'/d /v:off /c type nul &gt; "{_in_task(str(end), "the end file")}"',
+        here,
+    )
