@@ -11,7 +11,7 @@ from importlib import resources
 from pathlib import Path
 
 from . import __version__
-from .autostart import unit
+from .autostart import ending_task, task, unit
 from .errors import PolicyDenied, ScriptError
 from .journal import MemoryJournal
 from .kernel import Kernel
@@ -224,6 +224,22 @@ def _unit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _task(args: argparse.Namespace) -> int:
+    run_file = Path(args.run_file)
+    if args.ending and (args.own or args.program):
+        raise ScriptError("--ending is the other task: it takes neither --own nor --program")
+    if args.ending:
+        text = ending_task(run_file, user=args.user)
+    else:
+        text = task(run_file, program=Path(args.program) if args.program else None, user=args.user, own=args.own)
+    if args.output:
+        # As the Task Scheduler reads a task's file: UTF-16, with its mark.
+        Path(args.output).write_text(text, encoding="utf-16", newline="\r\n")
+    else:
+        print(text, end="")
+    return 0
+
+
 def _key(args: argparse.Namespace) -> int:
     from .keys import make_key
 
@@ -297,6 +313,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     unit_cmd.add_argument("--path", help="where the run's programs are looked for (default: as it is now)")
     unit_cmd.add_argument("--own", action="store_true", help="a unit of a user's own, for `systemctl --user`")
     unit_cmd.set_defaults(run=_unit)
+
+    task_cmd = commands.add_parser(
+        "task",
+        help="write out a task for the Windows Task Scheduler that begins a run as the machine starts, "
+        "and never again by itself",
+    )
+    task_cmd.add_argument("run_file", help="the run, as `pscript pack` wrote it")
+    task_cmd.add_argument("-o", "--output", help="where to write the task (default: standard output)")
+    task_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
+    task_cmd.add_argument("--user", help="who the run is carried out as (default: whoever asks)")
+    task_cmd.add_argument("--own", action="store_true", help="begun when that user signs in, not as the machine starts")
+    task_cmd.add_argument(
+        "--ending",
+        action="store_true",
+        help="the other task instead: one that asks the run to end when the machine is shut down",
+    )
+    task_cmd.set_defaults(run=_task)
 
     init_cmd = commands.add_parser(
         "init", help="make a run ready to begin from a profile: a policy, its actors, and a model for them"
