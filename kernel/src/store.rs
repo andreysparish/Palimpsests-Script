@@ -13,6 +13,10 @@
 //! <things>/store/<digest>          every thing kept, one file each
 //! <things>/box/<actor>/in/<digest> what the actor was handed: a copy of its own
 //! <things>/box/<actor>/out/<name>  what the actor has for the kernel to keep
+//! <things>/in/<name>              files put there for the run to take in
+//! <things>/in/taken/<name>        where a file is moved once it was taken in
+//! <things>/out/<name>             things written out of the run as files
+//! <things>/leaving/<digest>       a thing being made ready to be written out
 //! <things>/lock                    held by the run that is using the directory
 //! ```
 //!
@@ -49,7 +53,7 @@ use sha2::{Digest, Sha256};
 
 use crate::bodies::Kept;
 use crate::canon;
-use crate::model::is_digest;
+use crate::model::{beside, is_digest, is_file_name, is_out_name};
 
 /// How much of a file is read before the caller is told that work goes on.
 const AT_ONCE: usize = 1 << 20;
@@ -59,6 +63,11 @@ const AT_ONCE: usize = 1 << 20;
 pub struct Things {
     store: PathBuf,
     boxes: BTreeMap<String, (PathBuf, PathBuf)>,
+    /// Where files are put for the run to take in, and where things are written out as files.
+    files: (PathBuf, PathBuf),
+    /// Where a thing is made ready to be written out, and the one that is
+    /// ready and not yet let be seen: the name it will have, and its digest.
+    leaving: (PathBuf, Mutex<Option<(String, String)>>),
     /// What each thing's file in the store was when it was last read whole.
     seen: Mutex<BTreeMap<String, Stamp>>,
     /// Held while this is in use: one run to a directory.
@@ -103,31 +112,13 @@ pub enum Taken {
 
 static MAKING: AtomicU64 = AtomicU64::new(0);
 
-/// Names that are a device, not a file, on Windows, whatever follows a dot.
-const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
-
-/// Whether a text can be the name of one file in a directory, on any system
-/// a run is carried out on.
-pub fn is_file_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let numbered = |port: &str| {
-        stem.strip_prefix(port)
-            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
-    };
-    !name.is_empty()
-        && name.len() <= 255
-        // A name that ends in a dot or a space loses it on Windows; `.` and `..` are among them.
-        && !name.ends_with(['.', ' '])
-        && !DEVICES.contains(&stem.as_str())
-        && !numbered("COM")
-        && !numbered("LPT")
-        && !name.chars().any(|c| {
-            c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
-        })
-}
-
 fn failed(path: &Path, error: impl std::fmt::Display) -> String {
     format!("{}: {error}", path.display())
+}
+
+fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    held.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Make a directory that is this user's alone, and give it as it really is.
@@ -252,6 +243,22 @@ impl Things {
         };
         let store = within(root.join("store"))?;
         let all = within(root.join("box"))?;
+        let files = (within(root.join("in"))?, within(root.join("out"))?);
+        within(files.0.join("taken"))?;
+        // What a run that was cut off left half made is not left there:
+        // what was being made ready to leave, and what was being read in.
+        let leaving = within(root.join("leaving"))?;
+        for (dir, all) in [(&leaving, true), (&store, false)] {
+            for entry in fs::read_dir(dir).map_err(|error| failed(dir, error))? {
+                let path = entry.map_err(|error| failed(dir, error))?.path();
+                let name = path.file_name().and_then(|name| name.to_str());
+                if all
+                    || name.is_some_and(|name| name.starts_with('.') && name.ends_with(".making"))
+                {
+                    release(&path).map_err(|error| failed(&path, error))?;
+                }
+            }
+        }
         let mut boxes = BTreeMap::new();
         for actor in actors {
             if !is_file_name(actor) {
@@ -270,6 +277,8 @@ impl Things {
         Ok(Things {
             store,
             boxes,
+            files,
+            leaving: (leaving, Mutex::default()),
             seen: Mutex::default(),
             _lock: held,
         })
@@ -345,13 +354,147 @@ impl Things {
         limit: u64,
         beat: &mut dyn FnMut(),
     ) -> Result<Taken, String> {
-        let Some(outbox) = self.outbox(actor) else {
-            return Ok(Taken::NotAFile);
+        match self.outbox(actor) {
+            Some(outbox) => self.take_at(outbox, true, name, limit, beat),
+            None => Ok(Taken::NotAFile),
+        }
+    }
+
+    /// Where files are put for the run to take in.
+    pub fn files_in(&self) -> &Path {
+        &self.files.0
+    }
+
+    /// Where things are written out of the run as files.
+    pub fn files_out(&self) -> &Path {
+        &self.files.1
+    }
+
+    /// Read a file someone put in for the run into the store, as `take`
+    /// reads an actor's: it is a person's file, so it may have other names.
+    pub fn take_in(&self, name: &str, limit: u64, beat: &mut dyn FnMut()) -> Result<Taken, String> {
+        self.take_at(&self.files.0, false, name, limit, beat)
+    }
+
+    /// Move a file that was taken in out of the way, under its name or one
+    /// beside it: it is in the store now, and is not taken in again. No
+    /// file that is there is replaced.
+    pub fn taken_in(&self, name: &str) -> Result<(), String> {
+        let (from, aside) = (self.files.0.join(name), self.files.0.join("taken"));
+        for n in 1..=10_000 {
+            let to = aside.join(beside(name, n));
+            if fs::symlink_metadata(&to).is_ok() {
+                continue;
+            }
+            // A second name and then the first removed: unlike a renaming, that does not replace.
+            return match fs::hard_link(&from, &to) {
+                Ok(()) => fs::remove_file(&from).map_err(|error| failed(&from, error)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                // Where a file has no second names it is renamed.
+                Err(_) => fs::rename(&from, &to).map_err(|error| failed(&from, error)),
+            };
+        }
+        Err(failed(&from, "no name is free for it"))
+    }
+
+    /// Where a thing stands while it is made ready to be written out.
+    fn ready_at(&self, digest: &str) -> PathBuf {
+        self.leaving.0.join(digest)
+    }
+
+    /// Make a thing ready to be written out: a copy of its own, read from
+    /// the store and held against its digest. This is the long part, and
+    /// `beat` is called as it goes; `leave` does it itself if it was not done.
+    pub fn ready(&self, digest: &str, beat: &mut dyn FnMut()) -> Result<(), String> {
+        let gone = || format!("{digest}: not in the store, or not what its name says");
+        if !is_digest(digest) {
+            return Err(gone());
+        }
+        let making = self.ready_at(digest);
+        release(&making).map_err(|error| failed(&making, error))?;
+        let mut file = open_file(&self.path(digest), false)?.ok_or_else(gone)?;
+        match copy_hashed(&mut file, &making, u64::MAX, beat) {
+            Ok(Some((found, _))) if found == digest => Ok(()),
+            other => {
+                let _ = release(&making);
+                Err(match other {
+                    Err(Some(why)) => why,
+                    _ => gone(),
+                })
+            }
+        }
+    }
+
+    /// Give up a thing made ready that is not going to leave.
+    pub fn unready(&self, digest: &str) {
+        if is_digest(digest) {
+            let _ = release(&self.ready_at(digest));
+        }
+    }
+
+    /// Say under which name a thing will be written out: this one, or one
+    /// beside it if a file of that name is there. Nothing is to be seen
+    /// under the name yet; the thing is made ready if it is not.
+    pub fn leave(&self, digest: &str, name: &str) -> Result<String, String> {
+        if !is_digest(digest) || !is_out_name(name) {
+            return Err(format!("{name:?}: not a name to write {digest} out under"));
+        }
+        if fs::symlink_metadata(self.ready_at(digest)).is_err() {
+            self.ready(digest, &mut || {})?;
+        }
+        let out = &self.files.1;
+        let written = (1..=10_000)
+            .map(|n| beside(name, n))
+            .find(|free| fs::symlink_metadata(out.join(free)).is_err())
+            .ok_or_else(|| failed(out, "no name is free"))?;
+        *lock(&self.leaving.1) = Some((written.clone(), digest.to_string()));
+        Ok(written)
+    }
+
+    /// Let the thing made ready be seen under the name it was given. A file
+    /// that has come to stand there meanwhile is not written over.
+    pub fn left(&self, written: &str) -> Result<(), String> {
+        let to = self.files.1.join(written);
+        let Some((_, digest)) = lock(&self.leaving.1)
+            .take()
+            .filter(|ready| ready.0 == written)
+        else {
+            return Err(failed(&to, "nothing was made ready under this name"));
         };
+        let making = self.ready_at(&digest);
+        // A second name and then the first removed: unlike a renaming, that does not replace.
+        let seen = fs::hard_link(&making, &to).or_else(|error| {
+            // Where a file has no second names it is moved, if nothing stands there:
+            // nothing here takes long, so nothing here is silence.
+            match fs::symlink_metadata(&to) {
+                Err(_) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                    fs::rename(&making, &to)
+                }
+                _ => Err(std::io::ErrorKind::AlreadyExists.into()),
+            }
+        });
+        let _ = release(&making);
+        // Removing the first name of a file may take from it that it is read-only.
+        if seen.is_ok() {
+            read_only(&to);
+        }
+        sync_dir(&self.files.1);
+        seen.map_err(|error| failed(&to, error))
+    }
+
+    /// Read what stands under a name in a directory into the store.
+    fn take_at(
+        &self,
+        dir: &Path,
+        own: bool,
+        name: &str,
+        limit: u64,
+        beat: &mut dyn FnMut(),
+    ) -> Result<Taken, String> {
         if !is_file_name(name) {
             return Ok(Taken::BadName);
         }
-        let Some(mut file) = open_file(&outbox.join(name), true)? else {
+        let Some(mut file) = open_file(&dir.join(name), own)? else {
             return Ok(Taken::NotAFile);
         };
         // Said to be too large already: not read at all.
