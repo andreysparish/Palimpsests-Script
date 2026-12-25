@@ -28,7 +28,10 @@
 //! "type": "image/png"}` names a file the actor wrote into its `out`
 //! directory and says what it is. The answer's value is the thing's digest
 //! and its size, and the actor holds it. `drop` gives a thing up by its
-//! digest. The bytes never come through here: see `store`.
+//! digest. `file_out` has a thing the actor holds written out of the run as
+//! a file: `{"op": "file_out", "name": "report.md", "digest": "..."}`, and
+//! the answer says the name it was written under. The bytes never come
+//! through here: see `store`.
 //!
 //! `step` is how an actor whose work comes in small steps (a language
 //! model's tokens) asks before each one whether it may go on. It is
@@ -118,6 +121,7 @@ fn keys(call: &str) -> Option<(&'static [&'static str], &'static [&'static str])
         "step" => (&[], &[]),
         "put" => (&["name", "type"], &[]),
         "drop" => (&["digest"], &[]),
+        "file_out" => (&["name", "digest"], &[]),
         _ => return None,
     })
 }
@@ -211,6 +215,24 @@ fn call<J: Journal>(
         "put" => {
             let (things, beat) = things?;
             put(kernel, things, beat, actor, r.text("name")?, r.text("type")?)
+        }
+        // The bytes are written out by whoever keeps the run's things: the kernel asks it to.
+        "file_out" => {
+            let (name, digest) = (r.text("name")?, r.text("digest")?);
+            // The long part first, while the kernel can say that it is alive: a copy of
+            // the thing is made ready, if as things stand it may leave. Whether it does
+            // is the kernel's to say, and what was made ready for nothing is given up.
+            let store = things.map(|(things, beat)| {
+                if kernel.may_emit(actor, name, digest) {
+                    let _ = things.ready(digest, beat);
+                }
+                things
+            });
+            let written = kernel.emit(actor, name, digest);
+            if let (Err(_), Some(things)) = (&written, store) {
+                things.unready(digest);
+            }
+            written.map(|written| json!({"as": written}))
         }
         "drop" => {
             let (things, _) = things?;
