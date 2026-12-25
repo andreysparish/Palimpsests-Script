@@ -15,14 +15,14 @@ use serde_json::{json, Map, Value};
 use crate::canon;
 use crate::error::Error;
 use crate::model::{
-    is_field_type, is_type_pattern, type_matches, ActorClass, ActorManifest, OnStop, Schema,
-    MAX_THING_BYTES,
+    is_field_type, is_type_pattern, thing_pattern, type_matches, ActorClass, ActorManifest, OnStop,
+    Schema, MAX_THING_BYTES,
 };
 
 pub const ALL: &str = "@all";
 
 /// What a budget can count. An unknown name would be a rule that never fires.
-pub const COUNTERS: [&str; 9] = [
+pub const COUNTERS: [&str; 10] = [
     "messages",
     "steps",
     "tool_calls",
@@ -32,6 +32,7 @@ pub const COUNTERS: [&str; 9] = [
     "stop_requests",
     "denials",
     "things",
+    "files_out",
 ];
 
 // A budget that could never fire would bound nothing, so its numbers are kept sane.
@@ -108,6 +109,16 @@ pub struct ThingRule {
     pub max_bytes: i64,
 }
 
+/// What may come in as a file from the run's directory for them, and to
+/// whom: as a message of this schema, which has a `name` and a `file`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileInRule {
+    pub to: String,
+    pub schema: String,
+    pub types: Names,
+    pub max_bytes: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalRule {
     pub senders: Names,
@@ -149,6 +160,9 @@ pub struct Policy {
     pub boards: Vec<BoardRule>,
     pub tools: Vec<ToolRule>,
     pub things: Vec<ThingRule>,
+    pub files_in: Vec<FileInRule>,
+    /// Who may have a thing it holds written out as a file: of which kinds, and how large.
+    pub files_out: Vec<ThingRule>,
     pub signals: Vec<SignalRule>,
     pub stop_requests: Vec<StopRequestRule>,
     pub stops: Vec<StopRule>,
@@ -187,6 +201,14 @@ impl Policy {
                 .collect();
             rules["things"] = json!(things);
         }
+        if !self.files_in.is_empty() {
+            let rule = |r: &FileInRule| json!([r.to, r.schema, r.types, r.max_bytes]);
+            rules["files_in"] = json!(self.files_in.iter().map(rule).collect::<Vec<_>>());
+        }
+        if !self.files_out.is_empty() {
+            let rule = |r: &ThingRule| json!([r.actors, r.types, r.max_bytes]);
+            rules["files_out"] = json!(self.files_out.iter().map(rule).collect::<Vec<_>>());
+        }
         canon::digest(&rules)
     }
 
@@ -213,6 +235,29 @@ impl Policy {
     pub fn thing_rule(&self, actor: &str, kind: &str) -> Option<usize> {
         self.things.iter().position(|r| {
             r.actors.contains(actor) && r.types.iter().any(|pattern| type_matches(pattern, kind))
+        })
+    }
+
+    /// The rule that lets a file of this kind and size in, with the field
+    /// of its schema that takes the file taking this kind.
+    pub fn file_in_rule(&self, kind: &str, size: i64) -> Option<usize> {
+        self.files_in.iter().position(|r| {
+            let takes = self
+                .schemas
+                .get(&r.schema)
+                .and_then(|schema| schema.fields.get("file"))
+                .and_then(|field| thing_pattern(field))
+                .is_some_and(|pattern| type_matches(pattern, kind));
+            takes && size <= r.max_bytes && r.types.iter().any(|p| type_matches(p, kind))
+        })
+    }
+
+    /// The first rule that lets this actor have a thing of this kind and size written out.
+    pub fn file_out_rule(&self, actor: &str, kind: &str, size: i64) -> Option<usize> {
+        self.files_out.iter().position(|r| {
+            r.actors.contains(actor)
+                && size <= r.max_bytes
+                && r.types.iter().any(|pattern| type_matches(pattern, kind))
         })
     }
 
@@ -368,6 +413,8 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
             "board",
             "tool",
             "thing",
+            "file_in",
+            "file_out",
             "signal",
             "stop_request",
         ],
@@ -452,6 +499,57 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
                 ))
             })?;
         things.push(ThingRule {
+            actors: names(rule.get("actor"), &place)?,
+            types,
+            max_bytes,
+        });
+    }
+
+    // What a rule about files says of kinds and sizes, read as a rule about things reads it.
+    let kinds = |rule: &Map<String, Value>, place: &str| -> Result<(Names, i64), Error> {
+        let types = names(rule.get("types"), place)
+            .ok()
+            .filter(|types| types.iter().all(|kind| is_type_pattern(kind)))
+            .ok_or_else(|| {
+                bad(format!(
+                    "{place}: `types` is a media type or a list of them"
+                ))
+            })?;
+        let max_bytes = rule
+            .get("max_bytes")
+            .and_then(integer)
+            .filter(|bytes| (1..=MAX_THING_BYTES).contains(bytes))
+            .ok_or_else(|| {
+                bad(format!(
+                    "{place}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}"
+                ))
+            })?;
+        Ok((types, max_bytes))
+    };
+    let mut files_in = Vec::new();
+    for (i, rule) in tables(allow.get("file_in"), "allow.file_in")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.file_in[{i}]");
+        only(rule, &["to", "schema", "types", "max_bytes"], &place)?;
+        let (types, max_bytes) = kinds(rule, &place)?;
+        files_in.push(FileInRule {
+            to: text(rule, "to", &place)?.to_string(),
+            schema: text(rule, "schema", &place)?.to_string(),
+            types,
+            max_bytes,
+        });
+    }
+    let mut files_out = Vec::new();
+    for (i, rule) in tables(allow.get("file_out"), "allow.file_out")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.file_out[{i}]");
+        only(rule, &["actor", "types", "max_bytes"], &place)?;
+        let (types, max_bytes) = kinds(rule, &place)?;
+        files_out.push(ThingRule {
             actors: names(rule.get("actor"), &place)?,
             types,
             max_bytes,
@@ -571,6 +669,8 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         boards,
         tools,
         things,
+        files_in,
+        files_out,
         signals,
         stop_requests,
         stops,
@@ -738,6 +838,83 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
             || !rule.types.iter().all(|kind| is_type_pattern(kind))
             || !(1..=MAX_THING_BYTES).contains(&rule.max_bytes)
         {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its types or its size are not ones a rule can have"),
+            });
+        }
+    }
+
+    let sound = |types: &Names, max_bytes: i64| {
+        !types.is_empty()
+            && types.iter().all(|kind| is_type_pattern(kind))
+            && (1..=MAX_THING_BYTES).contains(&max_bytes)
+    };
+    for (i, rule) in policy.files_in.iter().enumerate() {
+        let place = format!("allow.file_in[{i}]");
+        let to = Names::from([rule.to.clone()]);
+        known(&mut found, &actors, &to, &place, false);
+        if !sound(&rule.types, rule.max_bytes) {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its types or its size are not ones a rule can have"),
+            });
+        }
+        // A file comes as a message with its name and the file, and nothing else.
+        let shaped = policy.schemas.get(&rule.schema).is_some_and(|schema| {
+            schema.fields.len() == 2
+                && schema.fields.get("name").is_some_and(|kind| kind == "str")
+                && schema
+                    .fields
+                    .get("file")
+                    .is_some_and(|kind| thing_pattern(kind).is_some())
+        });
+        // A rule none of whose kinds its schema's `file` takes lets nothing in.
+        let meets = policy
+            .schemas
+            .get(&rule.schema)
+            .and_then(|schema| schema.fields.get("file"))
+            .and_then(|kind| thing_pattern(kind))
+            .is_none_or(|takes| {
+                rule.types
+                    .iter()
+                    .any(|kind| type_matches(takes, kind) || type_matches(kind, takes))
+            });
+        if shaped && !meets {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!(
+                    "{place}: schema {:?} takes no file of a kind the rule names",
+                    rule.schema
+                ),
+            });
+        }
+        if !shaped {
+            found.push(Finding {
+                code: "unknown-schema",
+                text: format!(
+                    "{place}: schema {:?} is not one of a `name` that is `str` and a `file` that is a thing",
+                    rule.schema
+                ),
+            });
+        }
+        if actors
+            .get(rule.to.as_str())
+            .is_some_and(|m| !m.accepts(&rule.schema))
+        {
+            found.push(Finding {
+                code: "no-port",
+                text: format!(
+                    "{place}: {:?} has no input port for {:?}",
+                    rule.to, rule.schema
+                ),
+            });
+        }
+    }
+    for (i, rule) in policy.files_out.iter().enumerate() {
+        let place = format!("allow.file_out[{i}]");
+        known(&mut found, &actors, &rule.actors, &place, false);
+        if !sound(&rule.types, rule.max_bytes) {
             found.push(Finding {
                 code: "bad-rule",
                 text: format!("{place}: its types or its size are not ones a rule can have"),
