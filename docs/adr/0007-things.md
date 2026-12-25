@@ -68,7 +68,8 @@ opened to it in the middle of a run.
   with no other name. That last is only as good as the moment it is looked
   at: an actor that can make a second name for a file it cannot read could,
   with luck, have that file read. It is confinement that keeps an actor
-  from making one, and that is tried from inside a confined actor.
+  from making one, and that is tried from inside a confined actor on each
+  of the three systems.
 - A thing an actor is handed is a copy made for it, in its `in` directory
   under the digest. The store's file is read whole and held against the
   digest as it is copied. Nothing an actor does to its copy reaches the
