@@ -777,7 +777,9 @@ impl Store for Disk {
         let Ok(held) = head.held() else {
             return;
         };
-        if held.mark.count < not_noted.count && head.clear(&held.mark).is_ok() {
+        // Only the mark before the one that failed says that nothing else is amiss.
+        if held.mark.count.checked_add(1) == Some(not_noted.count) && head.clear(&held.mark).is_ok()
+        {
             self.cut(to);
         }
     }
@@ -954,7 +956,9 @@ impl PalaJournal {
 
     /// As `create_with_head`, with the key the head file's marks are made
     /// with, if the journal is to be kept with one. It is kept with a key
-    /// from here on or not at all.
+    /// from here on or not at all. With a key the head file is made once
+    /// the first record is written; a loss of power between the two leaves
+    /// a journal of one record with no head file, which is given one.
     pub fn create_with_keyed_head(
         path: impl AsRef<Path>,
         head: impl AsRef<Path>,
@@ -964,6 +968,27 @@ impl PalaJournal {
         let (path, head) = (path.as_ref(), head.as_ref());
         // The journal is taken first: whoever holds it is the one writer of both.
         let journal = Self::begin_file(path, boot_id)?;
+        if let Some(key) = key {
+            // With a key the head file is begun after the first record: a
+            // mark for no records would be the same for every journal.
+            if head::is_there(head) {
+                return Err(format!(
+                    "{}: is there, and {} is empty: the journal was removed or replaced",
+                    head.display(),
+                    path.display()
+                ));
+            }
+            let mut journal = Self::begun(journal, None)?;
+            let chain = &journal.chain;
+            let mark = Mark {
+                count: chain.count,
+                whole_len: chain.whole_len,
+                head: chain.head,
+                first: chain.first,
+            };
+            journal.disk.head = Some(HeadFile::create(head, &mark, Some(key))?);
+            return Ok(journal);
+        }
         let head = if head::is_there(head) {
             let (file, held) = HeadFile::open(head, key)?;
             if held.mark != Mark::default() || held.other_spoilt {
