@@ -55,7 +55,7 @@
     "denied": {
       "says": "Something an actor or an operator asked for was refused: what it was, why, and what it was about.",
       "fields": {"actor": "text?", "reason": "text", "what": "text"},
-      "may": {"area": "text", "call": "count?", "digest": "text", "hold": "count", "labels": "texts", "schema": "text", "signal": "text", "to": "text", "tool": "text", "type": "text"}
+      "may": {"area": "text", "call": "count?", "digest": "text", "hold": "count", "labels": "texts", "name": "text", "schema": "text", "signal": "text", "to": "text", "tool": "text", "type": "text"}
     },
     "board_patch": {
       "says": "An actor wrote to an area of the board; \"digest\" names what it wrote.",
@@ -125,6 +125,14 @@
     "thing_dropped": {
       "says": "An actor holds a thing no longer.",
       "fields": {"actor": "text", "digest": "digest"}
+    },
+    "thing_entered": {
+      "says": "A file came into the run from outside it and is for an actor: its name, the SHA-256 of its bytes, what it was taken for, its size, the rule that let it in, and \"message\", the digest of the body of the message from \"@in\" that hands it over.",
+      "fields": {"digest": "digest", "message": "digest", "name": "text", "rule": "count", "size": "count", "to": "text", "type": "text"}
+    },
+    "thing_left": {
+      "says": "A thing an actor holds was written out of the run as a file: the name asked for, the name it was written under (\"as\"), what the actor was marked with at the time, and the rule that allowed it.",
+      "fields": {"actor": "text", "as": "text", "digest": "digest", "labels": "texts", "name": "text", "rule": "count", "size": "count", "type": "text"}
     }
   }
 }
