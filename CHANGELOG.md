@@ -224,3 +224,15 @@
   being closed is a full stop; the mark in a head file's other place
   counts only if it is the mark before the newest, and with a key a head
   file is begun once the journal's first record is written.
+- Things: bytes the kernel knows by their SHA-256, a media type and a size
+  (`docs/adr/0007-things.md`). A rule of the policy says who may have what
+  kept (`[[allow.thing]]`); a field of a schema can take a thing (`thing`,
+  `thing:image/*`); a message names only things its sender holds, and the
+  one it is delivered to then holds them too. A run that keeps things has
+  a directory for them (`things`), with a store no actor is given and a
+  pair of directories for each actor; an actor has a file kept with `put`
+  and gives a thing up with `drop`. Three events more in the profile
+  (`thing_kept`, `thing_given`, `thing_dropped`) and a budget on `things`.
+  A policy without things has the digest it had.
+- The vectors' file of checks is two files: `kernel-checks.json` and
+  `kernel-refused.json`.
