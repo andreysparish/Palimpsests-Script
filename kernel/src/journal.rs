@@ -32,6 +32,9 @@ pub const FULL_STOP_RESET: &str = "full_stop_reset";
 pub const JOURNAL_RECOVERED: &str = "journal_recovered";
 pub const ACTOR_EXIT: &str = "actor_exit";
 pub const RUN_ENDED: &str = "run_ended";
+pub const THING_KEPT: &str = "thing_kept";
+pub const THING_GIVEN: &str = "thing_given";
+pub const THING_DROPPED: &str = "thing_dropped";
 
 pub type Fields = Map<String, Value>;
 
@@ -68,6 +71,14 @@ pub trait Journal {
     fn keep(&mut self, _digest: &str, _body: &Value) -> Result<(), String> {
         Ok(())
     }
+
+    /// Put a thing where the actor it is handed to can read it, or say why
+    /// it could not be. The kernel asks before it records that the actor
+    /// holds the thing, and takes a failure here as it takes a failure to
+    /// record. A journal that keeps no things says nothing.
+    fn give(&mut self, _actor: &str, _digest: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Keeps events in a list, and can be told to refuse writes. For tests.
@@ -82,6 +93,10 @@ pub struct MemoryJournal {
     pub kept: std::collections::BTreeMap<String, Value>,
     /// Break when next given something to keep, and stay broken.
     pub fail_keep: bool,
+    /// The things handed over: to whom, and which.
+    pub given: Vec<(String, String)>,
+    /// Break when next asked to hand a thing over, and stay broken.
+    pub fail_give: bool,
 }
 
 impl MemoryJournal {
@@ -122,6 +137,17 @@ impl Journal for MemoryJournal {
             return Err("not the digest of what was given to keep".into());
         }
         self.kept.insert(digest.to_string(), body.clone());
+        Ok(())
+    }
+
+    fn give(&mut self, actor: &str, digest: &str) -> Result<(), String> {
+        if self.fail_give {
+            self.broken = true;
+        }
+        if self.broken {
+            return Err("journal refused to hand over".into());
+        }
+        self.given.push((actor.to_string(), digest.to_string()));
         Ok(())
     }
 }
