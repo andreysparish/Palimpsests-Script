@@ -41,6 +41,8 @@ class _Journal:
         self.fail_kind: str | None = None
         self.kept: dict[str, object] = {}
         self.fail_keep = False
+        self.given: list[tuple[str, str]] = []
+        self.fail_give = False
 
     def append(self, ts_ns: int, kind: str, fields: Mapping[str, object]) -> Event:
         if self.fail_kind is not None and kind == self.fail_kind:
@@ -61,6 +63,13 @@ class _Journal:
             raise OSError("not the digest of what was given to keep")
         self.kept[digest] = body
 
+    def give(self, actor: str, digest: str) -> None:
+        if self.fail_give:
+            self.broken = True
+        if self.broken:
+            raise OSError("journal refused to hand over")
+        self.given.append((actor, digest))
+
 
 _INT_MAX = 2**63 - 1
 MAX_FILE_DEPTH = 100
@@ -74,6 +83,11 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "recv": ({"actor": "s"}, {}),
     "bad_request": ({"actor": "s"}, {}),
     "step": ({"actor": "s"}, {}),
+    "put": ({"actor": "s", "digest": "s", "type": "s", "size": "i"}, {}),
+    "ask_put": ({"actor": "s", "type": "s"}, {}),
+    "kept": ({"actor": "s", "digest": "s", "type": "s", "size": "i"}, {}),
+    "drop": ({"actor": "s", "digest": "s"}, {}),
+    "refuse_thing": ({"actor": "s", "reason": "s"}, {}),
     "approve": ({"hold": "i", "operator": "s"}, {}),
     "reject": ({"hold": "i", "operator": "s"}, {}),
     "replace": ({"hold": "i", "operator": "s", "body": "t"}, {}),
@@ -90,7 +104,7 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "full_stop": ({"operator": "s"}, {"via": "s"}),
     "reset_full_stop": ({"operator": "s"}, {}),
     "recover_journal": ({"operator": "s"}, {}),
-    "journal": ({}, {"broken": "b", "fail_kind": "s", "fail_keep": "b"}),
+    "journal": ({}, {"broken": "b", "fail_kind": "s", "fail_keep": "b", "fail_give": "b"}),
     "watchdog_stop": ({"operator": "s"}, {"via": "s"}),
     "watchdog_reset": ({}, {}),
 }
@@ -172,6 +186,16 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.end_run(op["how"])
     if name == "step":
         return kernel.step(op["actor"])
+    if name == "put":
+        return kernel.put(op["actor"], op["digest"], op["type"], op["size"])
+    if name == "ask_put":
+        return kernel.ask_put(op["actor"], op["type"])
+    if name == "kept":
+        return kernel.kept(op["actor"], op["digest"], op["type"], op["size"])
+    if name == "drop":
+        return kernel.drop_thing(op["actor"], op["digest"])
+    if name == "refuse_thing":
+        return kernel.refuse_thing(op["actor"], op["reason"])
     if name == "signal":
         return kernel.signal(op["actor"], op["signal"], op.get("detail", ""))
     if name == "full_stop":
@@ -185,6 +209,7 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         journal.broken = bool(op.get("broken", False))
         journal.fail_kind = op.get("fail_kind")
         journal.fail_keep = bool(op.get("fail_keep", False))
+        journal.fail_give = bool(op.get("fail_give", False))
         return None
     if name == "watchdog_stop":
         # The stop arriving from outside the kernel, as it does when the
