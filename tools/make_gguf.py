@@ -51,7 +51,14 @@ def main() -> int:
     if args.dim % args.heads or args.heads % kv_heads or (args.dim // args.heads) % 2:
         print("--dim is a multiple of --heads, --heads of --kv-heads, and a head's width is even")
         return 2
-    if args.out.resolve() == args.tokenizer.resolve():
+    if not args.tokenizer.is_file():
+        print(f"{args.tokenizer}: no such file: the tokenizer is taken from a GGUF file")
+        return 2
+    if args.seed < 0:
+        print("--seed is not below zero")
+        return 2
+    # By the file itself, not its name: another name for it is the same file.
+    if args.out.exists() and args.out.samefile(args.tokenizer):
         print("the file to make is the file the tokenizer is taken from")
         return 2
 
