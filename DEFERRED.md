@@ -129,13 +129,14 @@ after the fact.
   is tested only where a shell can limit a file's size; that a wish to
   end waits for a full stop that is on its way, and that such a stop is
   then what the run ends by, is not reached by any test.
-- On macOS a journal that had just been closed is sometimes found "in use
-  by another journal" by the next opening, in a test of the head file:
-  twice in three runs of CI. A likely cause, not shown: the tests of one
-  file run side by side, a process one of them starts holds every open
-  file of the test program for a moment, and with it the lock on a
-  journal that has meanwhile been closed. If so, a program that opens a
-  journal again while it starts processes meets the same.
+- A journal that had just been closed was sometimes found "in use by
+  another journal" by the next opening, in tests that run beside tests
+  that start processes: on macOS, and once on Linux. A process being
+  started holds every open file of the program that starts it for a
+  moment, and with it the lock on a journal that has meanwhile been
+  closed. A journal or head file is now tried for half a second before
+  it is said to be in use. That this was the cause is concluded from
+  where it happened, not shown.
 - Left open by review 0022: a test of a run whose journal fails on its
   last record; `--kept` over a journal with a held or a replaced message,
   which no run by `pscript-run` writes yet; that what is kept reaches the
