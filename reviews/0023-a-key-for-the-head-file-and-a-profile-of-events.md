@@ -23,7 +23,7 @@ written other ways. Wrong versions of the new lines were tried against
 the tests.
 
 Result of the first pass: 11 findings — 1 high, 4 medium. Of the second:
-9 — 2 medium.
+9 — 2 medium. Of the third: 4 — 1 high, 1 medium.
 
 | # | Finding | Outcome |
 |---|---|---|
@@ -45,6 +45,10 @@ Result of the first pass: 11 findings — 1 high, 4 medium. Of the second:
 | 16 | Second pass, low. The opening that follows a failed write cut the unmarked record before emptying a place the failed mark had spoilt: power lost between the two left a journal that nothing takes up | Fixed. The place is emptied first, by the journal that knows no mark was lost there |
 | 17 | Second pass, low. The count after the last there can be was taken as that last | Fixed. Nothing is void after it |
 | 18 | Second pass, low. Texts that no longer said what is done with a key | Fixed |
+| 19 | Third pass, high. After the fixes of 12 and 14 the last record could still be cut off: any whole mark of the key in the other place was taken for the mark before, whatever its count and its journal. A mark of another journal of the same key, or one of this journal's first two, put where the newest mark was, with the last record cut, passed with the key and was continued. With the record left, it was set aside without the words that say it may have been the journal's own | Fixed. The mark in the other place counts only if it is the mark before the newest: one less in count, no longer, and of the same first record. Anything else there is a spoilt place, with a key and without |
+| 20 | Third pass, medium. The key's mark for no records is the same for every journal of that key, and beside the mark for one record it is what a journal of one record has: a journal of two could be cut to one with it | Fixed. With a key a head file is begun once the journal's first record is written, so there is no mark for no records; one found is refused. A loss of power between the first record and the head file leaves a journal that is given a head file by hand |
+| 21 | Third pass, low. A write of a mark that failed emptied the place and cut the record even when the head file was two marks behind, which hid a newest mark that had been spoilt | Fixed: only when the head file holds the mark before. Not reached by a test |
+| 22 | Third pass, low. The opening that follows a failed write does not empty a spoilt place when a mark reached the file and its write said it had not: the journal is then refused for good | Not changed: two faults at once, nothing lost. In `DEFERRED.md` |
 
 Checked and found sound, first pass: HMAC against RFC 4231 and at the
 edge of a block; a key's id; marks refused for another key, a changed bit,
@@ -60,6 +64,11 @@ with no record lost that was said to be written; voids for another count,
 in both places, made without the key, in a head file kept without a key;
 a journal kept without a key behaving as before throughout.
 
-Not done: the fixes that followed the second pass (12 to 18) have been
-seen by their author alone. What a loss of power really leaves was not
+A third pass, by a reviewer that had seen neither of the first two, went
+over the fixes of 12 to 18 and the change that tries a lock for half a
+second: 4,505 states of a journal and its head file, made by hand, were
+put to the reader, the opening and the setting aside, with and without a
+key. It found 19 to 22, and found the rest to hold.
+
+Not done: the fixes of 19 to 21 have been seen by their author alone. What a loss of power really leaves was not
 tried, only built by hand. Nothing was run on Windows or macOS.
