@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -172,6 +173,12 @@ def main() -> int:
     if pscript(packed) != 0:
         return 2
 
+    # Asked to end, this ends as when it is interrupted: the run is stopped and nothing is left behind.
+    def ended(number: int, _frame: object) -> None:
+        raise KeyboardInterrupt(f"signal {number}")
+
+    for number in (signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])):
+        signal.signal(number, ended)
     began = time.monotonic()
     shown = (where / "shown.txt").open("w", encoding="utf-8")
     run = subprocess.Popen([str(program), str(where / "run.json")], stdout=shown, stderr=subprocess.STDOUT)
@@ -227,6 +234,12 @@ def main() -> int:
             wrong.append("the run had ended before the stop was to be made: nothing was measured")
         elif code != 3:
             wrong.append(f"after a full stop the run ends with 3, and it ended with {code}")
+        # A stop of a run in which no model was at work measures nothing.
+        if "message" not in kinds:
+            wrong.append("no message was sent before the stop: the models were not at work yet, or never were")
+        failed = sorted(who for who, report in reports.items() if report and report.get("ended") not in (0, 3, None))
+        if failed:
+            wrong.append(f"an actor had failed before the stop: {', '.join(failed)}")
     elif args.pause_at is not None:
         if not any('"actor":"worker"' in line and '"state":"paused"' in line for line in paused):
             wrong.append("the worker was not paused: it did not take that many steps")
