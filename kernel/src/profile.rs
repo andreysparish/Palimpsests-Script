@@ -13,8 +13,9 @@
 //! name another version are counted and not judged: this program does not
 //! know what they should say.
 //!
-//! Until the first release the version is 0 and the file may change; from
-//! then on it is 1, and a change to it is a new version.
+//! Version 1 is what the first release, 0.1.0, writes, and is fixed: a
+//! change to what an event says is a new version. Version 0 was what was
+//! written before that release and was not fixed.
 
 use std::sync::OnceLock;
 
@@ -162,7 +163,7 @@ mod tests {
     #[test]
     fn the_profile_is_whole_and_names_itself() {
         let profile = profile();
-        assert_eq!(name(), "pscript-events/0");
+        assert_eq!(name(), "pscript-events/1");
         let sets = profile["sets"].as_object().unwrap();
         let events = profile["events"].as_object().unwrap();
         assert!(!events.is_empty());

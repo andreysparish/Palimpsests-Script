@@ -1,8 +1,8 @@
 {
   "profile": "pscript-events",
-  "version": 0,
-  "status": "Not fixed yet: version 0 may change with any change to this file. It is fixed as version 1 at the first release, and what a later version changes is a new version.",
-  "body": "The body of an EVENT record is one JSON table: \"kind\", one of the events below; \"fields\", what that event says; \"profile\", this profile's name and version as \"pscript-events/0\"; and \"clock_ns\" only when the kernel's clock read something other than the time in the record's header. A record's place in the run is its header's: its number and its time are not repeated in the body.",
+  "version": 1,
+  "status": "Fixed at release 0.1.0: what this version says does not change. A change to what an event says is a new version, and a journal is held against the version its events name.",
+  "body": "The body of an EVENT record is one JSON table: \"kind\", one of the events below; \"fields\", what that event says; \"profile\", this profile's name and version as \"pscript-events/1\"; and \"clock_ns\" only when the kernel's clock read something other than the time in the record's header. A record's place in the run is its header's: its number and its time are not repeated in the body.",
   "types": {
     "text": "a JSON string",
     "int": "a JSON whole number",

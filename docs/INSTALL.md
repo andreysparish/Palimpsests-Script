@@ -1,7 +1,10 @@
 # Installing and running
 
-How to build and run what is in the repository. Nothing has been released
-yet: there are no published builds, and what is here is built from source.
+How to build and run what is in the repository. Release 0.1.0 has no
+published builds: it is built from source. The workflow `build` builds
+the programs for Linux, Windows and, when it has a machine for it, macOS,
+and keeps them for a time as its artifacts, for whoever is signed in;
+they are not signed.
 
 ## What is needed
 
@@ -20,6 +23,7 @@ its description says `confine = "none"`.
 ```
 git clone https://github.com/andreysparish/Palimpsests-Script
 cd Palimpsests-Script
+git checkout v0.1.0           # the release; without it, what is being worked on
 cargo build --release --locked --manifest-path kernel/Cargo.toml
 python -m venv .venv
 . .venv/bin/activate          # on Windows: .venv\Scripts\activate
@@ -32,8 +36,8 @@ The build leaves three programs in `kernel/target/release`: `pscript-run`
 together. `pip install .` gives the `pscript` command, which checks a
 policy and packs a run.
 
-The workflow `build` in this repository builds the same for the three
-systems and keeps them as its artifacts, with their digests.
+The workflow `build` in this repository builds the same and keeps them
+for a time as its artifacts, with their digests.
 
 ## A first run
 
@@ -62,6 +66,21 @@ whether it holds. With a model in a GGUF file:
 pip install ".[native]"
 python tools/model_run.py /path/to/model.gguf
 ```
+
+On Windows, building the model's library (llama.cpp) has been seen to
+fail for reasons that are not this project's, on a system whose language
+is not English or whose user's name is not in Latin letters:
+
+- Clone into a directory whose path is Latin letters only, as
+  `C:\pscript-src`, and set `TEMP` and `TMP` to such a directory, as
+  `C:\tmp`: a path with other letters in it is written into a build file
+  in one encoding and read in another.
+- If the build ends with `MSB8084`, set
+  `CMAKE_ARGS=-DCMAKE_VS_GLOBALS=UseStructuredOutput=false`.
+- With Smart App Control on, `rustc.exe` was not let start and the built
+  `llama.dll` was not let load (`os error 4551`): nothing here could be
+  built there, nor a model run. On such a machine a run can be made
+  under WSL2, whose kernel has Landlock.
 
 ## Stopping a run
 
@@ -145,11 +164,12 @@ and macOS a key that others than its owner can read is not taken (`chmod
 ## What the events say
 
 Every event in a journal names the profile it was written under,
-`pscript-events/0`: `profile/pscript-events.json` in this repository says
+`pscript-events/1`: `profile/pscript-events.json` in this repository says
 which events there are and what each one's fields hold. `--verify` holds
 every event against it and says how many follow it; a journal with an
-event that does not, or that names no profile, is not passed. Version 0 may still change; the first
-release fixes it as version 1.
+event that does not, or that names no profile, is not passed. Version 1 is fixed with release 0.1.0. A journal written before it, since
+events name a profile, names version 0, which was not fixed: its events
+are counted and not judged.
 
 ## What holds a run off
 

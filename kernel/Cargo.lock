@@ -90,11 +90,11 @@ dependencies = [
 
 [[package]]
 name = "pscript-confine"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "pscript-kernel"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "pscript-confine",
  "pscript-kernel",

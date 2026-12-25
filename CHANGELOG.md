@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.1.0 (26 December 2026)
+
+The first release. The profile of events is fixed as version 1
+(`pscript-events/1`); journals written since events name a profile and
+before this release name version 0. Run by hand with a model that has
+learned weights on Linux
+(`docs/measured/0002-a-run-with-a-learned-model.md`); on Windows run by
+CI alone, and on macOS by CI when it has a machine for it, which is not
+one of its gates.
+
 - Kernel against stub actors: typed messages, shared board, tool-call
   authorisation, stop requests, operator actions over held messages.
 - Policy as data, with a pre-run check.
@@ -208,10 +218,10 @@
   with it; one made before is not read.
 - A profile of events with a version, `profile/pscript-events.json`: which
   events there are and what each one's fields hold. Every event a run
-  writes names it (`"profile": "pscript-events/0"`), and `--verify` holds
+  writes names it (`"profile": "pscript-events/1"`), and `--verify` holds
   every event against it, and does not pass a journal with an event that
   names no profile: a journal written before this is not passed. Version
-  0 until the first release.
+  1, fixed with this release.
 - `pscript task` writes out a task for the Windows Task Scheduler that
   begins a run as the machine starts and has nothing that begins it again,
   and with `--ending` the task that asks the run to end when the machine

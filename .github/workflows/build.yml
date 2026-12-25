@@ -2,7 +2,7 @@ name: build
 
 # The programs and the Python package, built for the three systems a run can
 # be carried out on. They are kept as artifacts of the workflow. Nothing is
-# published: there has been no release yet.
+# published: a release has no builds attached.
 on:
   workflow_dispatch:
   push:

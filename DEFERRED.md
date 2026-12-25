@@ -9,7 +9,7 @@ Nothing here blocks work on the code.
 |---|---|---|
 | 1 | Licence | Decided: Apache-2.0 (`LICENSE`, `NOTICE`) |
 | 2 | Terms for outside contributions | Decided: the project's licence and the Developer Certificate of Origin (`CONTRIBUTING.md`) |
-| 3 | Journal events: a profile of their own, or a revision of an existing one | Decided and built: a versioned profile kept in this repository (`profile/pscript-events.json`), named by every event and built into the kernel. At version 0 until the release, which fixes it as version 1 |
+| 3 | Journal events: a profile of their own, or a revision of an existing one | Decided and built: a versioned profile kept in this repository (`profile/pscript-events.json`), named by every event and built into the kernel. Version 1, fixed with release 0.1.0 |
 | 4 | Whether message bodies are always stored | Decided and built: digests in the journal; what they are digests of in a directory beside it, kept by default and removable |
 | 5 | What the full stop's safe state is for a software-only run | Decided and built: every actor's process ended, nothing going out, a last record in the journal, the `stop` file left for the operator |
 | 6 | What follows when a fallback actor's process ends during a run | Decided and built: a full stop, if an actor a stop reaches is still there |
@@ -51,8 +51,13 @@ after the fact.
   goes on, and is not wiped from it; a key cannot be changed for another
   in a journal that goes on.
 - For the profile of events: it is read by the kernel in Rust and, for
-  the reference, by a tool; the Python package does not carry it. Its
-  version 0 is not fixed.
+  the reference, by a tool; the Python package does not carry it. Fixed
+  as version 1 with these never shown in a vector or a test: an actor of
+  class `tool` or `perception` in an event, and a refusal whose `call` is
+  null; fourteen of the twenty-three kinds of event are held against the
+  profile through the vectors alone, not through a journal a run wrote.
+  A journal with no key whose events are relabelled as version 0 is
+  counted and not judged, where the chain was rewritten to agree.
 - For the process boundary: taking off again what a confined run on
   Windows leaves (entries in access lists, the AppContainer's
   registration); on macOS, the system's settings narrowed to what a
@@ -61,8 +66,9 @@ after the fact.
   there to be reached at all instead of each way to them being refused;
   how a run was confined, on its journal; seeing that a process has ended,
   while its pipes are held open, on systems other than Linux.
-- For a language actor: a run with a model that has learned weights, and
-  whether what it writes under the grammar is worth reading; times on
+- For a language actor: a run with a model that has learned weights
+  longer than four short messages, with another model, on a task with a
+  use; a run by hand on Windows and on macOS; times on
   other machines, with a graphics processor, and with several models at
   work at once; a run with a model in a file in CI; the chat format a model expects; choosing
   tokens other than by the highest score, with the seed recorded; lists
