@@ -36,7 +36,9 @@ Running a script gives:
 or `{"script": "invalid"}`, `{"policy": "invalid"}`, `{"actors": "invalid"}`.
 
 Calls that are not kernel calls: `journal` sets whether the journal refuses
-writes (`broken`) or breaks on the first event of a kind (`fail_kind`);
+writes (`broken`), breaks on the first event of a kind (`fail_kind`), or
+breaks when next asked to keep what a record names (`fail_keep`) or to hand
+a thing over (`fail_give`);
 `actor_exit` tells the kernel that an actor's process has ended by itself.
 `watchdog_stop` and `watchdog_reset` act on the watchdog from outside the
 kernel.
@@ -45,9 +47,15 @@ kernel.
 
 - `kernel-scripts-NN.json`: scripts with `expect`, the whole result. They are
   spread over several files, in order, only to keep each file small.
-- `kernel-checks.json`:
-  - `checks`: policies and actors with the expected digest and findings
-  - `malformed`, `malformed_actors`, `malformed_scripts`: what must be refused
+- `kernel-checks.json`: `checks`, policies and actors with the expected
+  digest and findings
+- `kernel-refused.json`: `malformed`, `malformed_actors`,
+  `malformed_scripts` and `unreadable`, what must be refused, and
+  `readable`, what must not be
+
+In a script the bytes of a thing are nowhere: `put` gives the kernel a
+digest, a type and a size, as whoever read the bytes would, and
+`refuse_thing` is what that one says when there was nothing to read.
 
 Each item is on one line, so a change shows as changed lines.
 
