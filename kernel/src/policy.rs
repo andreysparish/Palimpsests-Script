@@ -474,14 +474,9 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         });
     }
 
-    let mut things = Vec::new();
-    for (i, rule) in tables(allow.get("thing"), "allow.thing")?
-        .into_iter()
-        .enumerate()
-    {
-        let place = format!("allow.thing[{i}]");
-        only(rule, &["actor", "types", "max_bytes"], &place)?;
-        let types = names(rule.get("types"), &place)
+    // What a rule about things or about files says of kinds and sizes.
+    let kinds = |rule: &Map<String, Value>, place: &str| -> Result<(Names, i64), Error> {
+        let types = names(rule.get("types"), place)
             .ok()
             .filter(|types| types.iter().all(|kind| is_type_pattern(kind)))
             .ok_or_else(|| {
@@ -498,6 +493,16 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
                     "{place}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}"
                 ))
             })?;
+        Ok((types, max_bytes))
+    };
+    let mut things = Vec::new();
+    for (i, rule) in tables(allow.get("thing"), "allow.thing")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.thing[{i}]");
+        only(rule, &["actor", "types", "max_bytes"], &place)?;
+        let (types, max_bytes) = kinds(rule, &place)?;
         things.push(ThingRule {
             actors: names(rule.get("actor"), &place)?,
             types,
@@ -505,27 +510,6 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         });
     }
 
-    // What a rule about files says of kinds and sizes, read as a rule about things reads it.
-    let kinds = |rule: &Map<String, Value>, place: &str| -> Result<(Names, i64), Error> {
-        let types = names(rule.get("types"), place)
-            .ok()
-            .filter(|types| types.iter().all(|kind| is_type_pattern(kind)))
-            .ok_or_else(|| {
-                bad(format!(
-                    "{place}: `types` is a media type or a list of them"
-                ))
-            })?;
-        let max_bytes = rule
-            .get("max_bytes")
-            .and_then(integer)
-            .filter(|bytes| (1..=MAX_THING_BYTES).contains(bytes))
-            .ok_or_else(|| {
-                bad(format!(
-                    "{place}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}"
-                ))
-            })?;
-        Ok((types, max_bytes))
-    };
     let mut files_in = Vec::new();
     for (i, rule) in tables(allow.get("file_in"), "allow.file_in")?
         .into_iter()
