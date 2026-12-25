@@ -634,6 +634,25 @@ impl<J: Journal> Broker<J> {
         self.kernel.operator_resume(operator, target)
     }
 
+    /// A file has come in for the run: see `Kernel::arrive`.
+    pub fn arrive(
+        &mut self,
+        name: &str,
+        digest: &str,
+        kind: &str,
+        size: i64,
+    ) -> Result<String, Error> {
+        self.pulse();
+        self.kernel.arrive(name, digest, kind, size)
+    }
+
+    /// Say that the kernel is alive, while something long is done for it.
+    pub fn beat(&mut self) {
+        if let Some(link) = self.link.as_mut() {
+            link.beat();
+        }
+    }
+
     pub fn approve(&mut self, hold: i64, operator: &str) -> Result<(), Error> {
         self.pulse();
         self.kernel.approve(hold, operator)
