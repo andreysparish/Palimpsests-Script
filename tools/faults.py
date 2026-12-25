@@ -498,7 +498,11 @@ FAULTS = [
     ("pala", "        1 => Ok(Agreement::OneAhead),", "        1 | 2 => Ok(Agreement::OneAhead),"),
     ("pala", "        0 if held.other_spoilt => Err(", "        0 if false => Err("),
     ("pala", "            store.take_back(self.whole_len, &mark);\n", ""),
-    ("pala", " && head.clear(&held.mark).is_ok()\n        {", " && true\n        {"),
+    (
+        "pala",
+        "        if held.mark.count.checked_add(1) == Some(not_noted.count) && head.clear(&held.mark).is_ok()",
+        "        if head.clear(&held.mark).is_ok()",
+    ),
     ("pala", "        if chain.count == held.mark.count {", "        if true {"),
     (
         "pala",
@@ -887,16 +891,6 @@ FAULTS = [
     ),
     ("head", "    newest(&bytes, key, false).map_err(", "    newest(&bytes, None, false).map_err("),
     ("pala", "    if held.keyed == Keyed::Unchecked {", "    if false {"),
-    (
-        "pala",
-        "            HeadFile::create(head, &Mark::default(), key)?",
-        "            HeadFile::create(head, &Mark::default(), None)?",
-    ),
-    (
-        "pala",
-        "            let (file, held) = HeadFile::open(head, key)?;",
-        "            let (file, held) = HeadFile::open(head, None)?;",
-    ),
     (
         "pala",
         "            .map(|(head, key)| HeadFile::open(head, key))",
