@@ -23,7 +23,7 @@ EVENTS = [event for script in gen_vectors.build()["scripts"] for event in script
 
 
 def test_the_profile_names_itself_and_is_whole() -> None:
-    assert check_profile.name(PROFILE) == "pscript-events/0"
+    assert check_profile.name(PROFILE) == "pscript-events/1"
     assert check_profile.whole(PROFILE) == []
     assert set(PROFILE) == {"profile", "version", "status", "body", "types", "sets", "events"}
     assert check_profile.name(PROFILE) in PROFILE["body"]
@@ -102,7 +102,7 @@ def test_the_command_reads_the_vectors_and_says_what_it_found(
 ) -> None:
     monkeypatch.setattr(gen_vectors, "read_vectors", gen_vectors.build)
     assert check_profile.main() == 0
-    assert f"pscript-events/0: {len(EVENTS)} event(s) of the vectors read, 0 thing(s) wrong" in capsys.readouterr().out
+    assert f"pscript-events/1: {len(EVENTS)} event(s) of the vectors read, 0 thing(s) wrong" in capsys.readouterr().out
     monkeypatch.setattr(check_profile, "read_profile", lambda: {**PROFILE, "events": {}})
     assert check_profile.main() == 1
     assert "the profile has no event 'policy_loaded'" in capsys.readouterr().out
