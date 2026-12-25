@@ -129,12 +129,15 @@ fn an_event_that_does_not_follow_the_profile_it_names_is_told() {
     journal
         .append(0, "full_stop_reset", fields(json!({"operator": "op"})))
         .unwrap();
+    // Read back once it is let go of: where a lock keeps others out, a journal in use is not read.
+    drop(journal);
     let (code, said) = verify();
     assert_eq!(code, 0, "{said}");
     assert!(
         said.contains("events: 2 follow the profile pscript-events/0\n"),
         "{said}"
     );
+    let mut journal = PalaJournal::open(&path, [2; 16]).unwrap().under_profile();
     // An event of no kind the profile has, one with a field too many, one with a field that is something else.
     journal
         .append(2, "note", fields(json!({"text": "x"})))
@@ -150,12 +153,12 @@ fn an_event_that_does_not_follow_the_profile_it_names_is_told() {
     assert!(report.chain_ok() && report.whole() && report.bad_bodies.is_empty());
     assert_eq!((report.events.follow, report.events.off), (2, 3));
     let (seq, why) = report.events.first_off.clone().unwrap();
-    assert_eq!(seq, 3);
+    assert_eq!(seq, 4);
     assert!(why.contains("no event \"note\""), "{why}");
     let (code, said) = verify();
     assert_eq!(code, 1, "{said}");
     assert!(
-        said.contains("events: 3 do NOT follow the profile they name; the first is record 3: the profile has no event \"note\""),
+        said.contains("events: 3 do NOT follow the profile they name; the first is record 4: the profile has no event \"note\""),
         "{said}"
     );
     // Events that name no profile are not a run's, and are told.
