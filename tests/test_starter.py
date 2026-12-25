@@ -188,11 +188,23 @@ def test_what_cannot_be_made_is_refused_and_nothing_is_left(tmp_path: Path, monk
     assert not any((tmp_path / "empty").iterdir())
     monkeypatch.undo()
     # An empty directory that is there is taken, and so is one left from a try that was cut short.
-    (tmp_path / f".empty.making-{os.getpid()}").mkdir()
-    (tmp_path / f".empty.making-{os.getpid()}" / "left").write_text("", encoding="utf-8")
+    (tmp_path / f".pscript-making-{os.getpid()}").mkdir()
+    (tmp_path / f".pscript-making-{os.getpid()}" / "left").write_text("", encoding="utf-8")
+    if os.name == "posix":
+        (tmp_path / "empty").chmod(0o700)
     assert starter.make(tmp_path / "empty", "pair").is_file()
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([*before, "empty"])
     assert not (tmp_path / "empty" / "left").exists()
+    # It is filled as it is, not put aside for another: it is whose it was.
+    if os.name == "posix":
+        assert (tmp_path / "empty").stat().st_mode & 0o777 == 0o700
+    # Where a run cannot be made, that is said in words: under a file, and under a name too long to be one.
+    for where in (file / "under", tmp_path / ("n" * 300)):
+        with pytest.raises(ScriptError, match="cannot be made there"):
+            starter.make(where, "pair")
+    # A name as long as a name may be is taken: what it is made in has a name of its own length.
+    if os.name == "posix":
+        assert starter.make(tmp_path / ("n" * 250), "pair").is_file()
 
 
 def test_whoever_is_there_is_asked_which_profile_and_which_model() -> None:
