@@ -39,6 +39,7 @@ use crate::model::{ActorClass, ActorManifest, Message, OnStop, UNTRUSTED_PREFIX}
 use crate::policy::{check, Policy, StopLevel, ALL};
 use crate::watchdog::{StopTarget, Watchdog};
 
+pub mod files;
 mod things;
 
 pub type Result<T> = std::result::Result<T, Error>;
