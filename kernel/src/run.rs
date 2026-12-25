@@ -570,6 +570,26 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     {
         return Err("\"journal_key\" lies in the watchdog's directory".into());
     }
+    // A place is named as it is. A name that goes up again (`..`) through
+    // something that is not there yet cannot be followed to where it leads,
+    // and would be held against the others as another place than it is.
+    let up = |path: &Path| {
+        path.components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    };
+    let mut named = vec![
+        (&journal, "the journal"),
+        (&head, "the journal's head file"),
+        (&watch.dir, "the watchdog's directory"),
+    ];
+    named.extend(bodies.as_ref().map(|dir| (dir, "\"bodies\"")));
+    named.extend(key.as_ref().map(|key| (key, "the journal's key")));
+    if let Some((path, what)) = named.into_iter().find(|(path, _)| up(path)) {
+        return Err(format!(
+            "{what} is named with \"..\" in it ({}): a place is named as it is",
+            path.display()
+        ));
+    }
     // What the run itself is kept in is given to no actor, whole or in part.
     let mut programs = vec![watch.program.clone(), watch.launcher.clone()];
     programs.extend(std::env::current_exe());
@@ -687,9 +707,10 @@ fn journal(path: &Path, head: &Path, key: Option<&Key>) -> Result<PalaJournal, S
     }
     if !head::is_there(head) {
         return Err(format!(
-            "{}: the journal's head file {} is not there. If it was removed, the journal cannot be told from one cut short. A journal begun without a head file is given one with --give-head",
+            "{}: the journal's head file {} is not there. If it was removed, the journal cannot be told from one cut short. A journal begun without a head file, or one whose making was cut off after its first record, is given one with --give-head{}",
             path.display(),
-            head.display()
+            head.display(),
+            if key.is_some() { ", with the key" } else { "" }
         ));
     }
     PalaJournal::open_with_keyed_head(path, head, key, boot_id()).map_err(|why| {
@@ -938,6 +959,15 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         break;
     }
     broker.close();
+    // A full stop made while a run asked to end was being closed is the
+    // stop all the same: the run did not end as it was asked to.
+    if ended == Ended::Asked && stopped() {
+        say(format!(
+            "{} appeared while the run was ending: a full stop",
+            stop_file.display()
+        ));
+        ended = Ended::FullStop;
+    }
     // What closing did to the journal counts too.
     if broker.kernel().system() == SystemState::JournalDown {
         ended = Ended::JournalDown;
@@ -982,8 +1012,11 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         Ended::FullStop => Some("full-stop"),
         _ => None,
     };
+    // A run whose end is not in its journal did not end in order, whatever else ended it.
+    let mut unrecorded = false;
     if let Some(Err(error)) = how.map(|how| broker.end_run(how)) {
         say(format!("the end of the run could not be recorded: {error}"));
+        unrecorded = true;
         if broker.kernel().system() == SystemState::JournalDown {
             ended = Ended::JournalDown;
         }
@@ -991,11 +1024,12 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
     // The run has come to an end it can tell of. After a full stop the
     // `stop` file holds the next run off; after a journal that failed, the
     // mark of this run is left to.
-    let in_order = match ended {
-        Ended::FullStop => stopped(),
-        Ended::JournalDown => false,
-        _ => true,
-    };
+    let in_order = !unrecorded
+        && match ended {
+            Ended::FullStop => stopped(),
+            Ended::JournalDown => false,
+            _ => true,
+        };
     if in_order {
         if let Err(error) = fs::remove_file(&running) {
             say(format!(
@@ -1060,6 +1094,11 @@ const NAMED: [(&str, &[&str]); 7] = [
 /// has been changed, and that is what this does not pass.
 pub fn kept(journal: &Path, dir: Option<&Path>, mut out: impl Write) -> Ended {
     let dir = dir.map_or_else(|| bodies_beside(journal), Path::to_path_buf);
+    // Looked at before it is opened: a pipe that nothing writes to is waited on for ever.
+    if fs::metadata(journal).is_ok_and(|found| !found.is_file()) {
+        let _ = writeln!(out, "{}: not a file", journal.display());
+        return Ended::Refused;
+    }
     let bytes = match fs::read(journal) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -1082,9 +1121,9 @@ pub fn kept(journal: &Path, dir: Option<&Path>, mut out: impl Write) -> Ended {
             return Ended::Refused;
         }
     };
-    // What a journal that does not hold names is not gone by.
+    // What a journal that does not hold names is not gone by; nor is one with nothing in it.
     let (report, records) = verify_chain(&bytes);
-    if !(report.chain_ok() && report.whole() && report.bad_bodies.is_empty()) {
+    if !(report.chain_ok() && report.whole() && report.bad_bodies.is_empty()) || report.count == 0 {
         let _ = writeln!(
             out,
             "{}: the journal does not hold, and what it names is not looked for: see --verify",
