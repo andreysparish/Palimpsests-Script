@@ -150,6 +150,54 @@ second, and is given nothing else of the directory.
 What is in the store stays there when the run ends. `--kept` does not look
 at things yet.
 
+### Files in and out
+
+The same directory has `in` and `out`, for the person who uses the run.
+The policy says what may come in, to whom, and who may write out:
+
+```
+[schema."file/1"]
+name = "str"
+file = "thing:text/*"
+
+[[allow.file_in]]
+to = "reader"
+schema = "file/1"
+types = "text/*"
+max_bytes = 1000000
+
+[[allow.file_out]]
+actor = "reader"
+types = ["text/*", "application/pdf"]
+max_bytes = 20000000
+```
+
+- Put a file into `things/in`. Once it has stood unchanged for about a
+  second it is taken in, moved to `things/in/taken`, and the actor of its
+  rule gets a message from `@in` with its name and its digest; the bytes
+  are in the actor's `in` directory like any thing handed to it. What the
+  file is taken for goes by the end of its name: `.txt`, `.md`, `.csv`,
+  `.json`, `.pdf`, `.docx`, `.xlsx`, `.png`, `.jpg` and some more; anything
+  else is `application/octet-stream`.
+- A file no rule takes stays where it is, and the run says
+  `not taken in: <name>: <why>`. It is asked about again when it changes.
+  The same holds for a file whose actor was stopped when it came, and for
+  what is not a file to take in: a link, a directory, an empty file (it
+  waits until something is in it), a name with `:` in it.
+- Write a large file somewhere else and move it into `things/in`, so that
+  it is not taken in half written.
+- A file that was taken in and could not be moved to `taken` (a program
+  holds it open, on Windows) is taken in again by the next run.
+- The actor that takes a file is marked as having read what came from
+  outside (`untrusted:@in`).
+- An actor has a thing it holds written out with `file_out`, a name and
+  the digest. The file appears in `things/out`. A file that is there is
+  not written over: a second `report.md` is `report.2.md`, and the answer
+  says which name it was. The name does not begin with a dot, a space,
+  `-` or `~`. The file is a copy, read-only.
+
+The actor's manifest needs an input port for the schema of the rule.
+
 ## The key of a journal
 
 A run made by `pscript init` has a key in `keys/journal.key`, named in
