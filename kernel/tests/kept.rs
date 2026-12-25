@@ -254,6 +254,41 @@ fn what_is_kept_is_given_to_no_actor_and_is_kept_apart() {
         assert_eq!(code, 1, "{bodies}: {said}");
         assert!(said.contains(why), "{bodies}: {said}");
     }
+    // A place named through something that is not there, and up again, is
+    // not held against the others as another place: it is not taken at all.
+    fs::create_dir_all(dir.join("b")).unwrap();
+    for change in [
+        json!({"bodies": "nowhere/../b"}),
+        json!({"watchdog": {"dir": "nowhere/../watch", "silence_ms": 5000}}),
+        json!({"journal": "nowhere/../journal.pala"}),
+        json!({"journal_head": "nowhere/../head"}),
+    ] {
+        let file = described(&dir, json!([send("go")]), |run| {
+            for (key, value) in change.as_object().unwrap() {
+                run[key] = value.clone();
+            }
+            run["actors"][1]["writes"] = json!(["b", "watch"]);
+        });
+        let (code, said) = pscript_run(&[file.to_str().unwrap()]);
+        assert_eq!(code, 1, "{change}: {said}");
+        assert!(
+            said.contains("is named with \"..\" in it"),
+            "{change}: {said}"
+        );
+        assert!(
+            !dir.join("nowhere").exists() && !said.contains("actor_started"),
+            "{change}: {said}"
+        );
+    }
+    // A journal with nothing in it names nothing, and is not passed as one that holds.
+    fs::write(dir.join("empty.pala"), b"").unwrap();
+    let (code, said) = pscript_run(&[
+        "--kept",
+        dir.join("empty.pala").to_str().unwrap(),
+        dir.join("b").to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("the journal does not hold"), "{said}");
     // A name for the watchdog's directory that leads there is that directory.
     #[cfg(unix)]
     {
@@ -396,4 +431,37 @@ fn a_run_that_cannot_keep_what_it_records_is_ended_as_one_whose_journal_failed()
     assert!(mark.exists(), "{said}");
     let (code, said) = pscript_run(&["--verify", dir.join("journal.pala").to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
+}
+
+/// What is not a file is told before it is opened, and not waited on.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_journals_place_is_not_waited_on() {
+    let dir = dir("pipe");
+    let pipe = dir.join("journal.pala");
+    assert!(Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap()
+        .success());
+    fs::create_dir_all(dir.join("journal.pala.bodies")).unwrap();
+    let mut reading = Command::new(RUN)
+        .args(["--kept", pipe.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let ended = loop {
+        match reading.try_wait().unwrap() {
+            Some(status) => break Some(status),
+            None if started.elapsed() > Duration::from_secs(20) => break None,
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    // One that waits is ended here, so that nothing is left waiting.
+    let _ = reading.kill();
+    let said = reading.wait_with_output().unwrap().stdout;
+    let said = String::from_utf8_lossy(&said);
+    assert_eq!(ended.and_then(|status| status.code()), Some(1), "{said}");
+    assert!(said.contains("not a file"), "{said}");
 }
