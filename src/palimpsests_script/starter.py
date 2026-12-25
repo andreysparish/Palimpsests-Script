@@ -66,6 +66,18 @@ def make(
     n_ctx: int = 4096,
 ) -> Path:
     """Make the run in `where`, which is not there yet or is empty. Gives the packed run's file."""
+    try:
+        return _make(where, profile, model, n_ctx)
+    except OSError as error:
+        raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
+
+
+def _make(
+    where: Path,
+    profile: str,
+    model: Path | None = None,
+    n_ctx: int = 4096,
+) -> Path:
     known = profiles()
     if profile not in known:
         raise ScriptError(f"no profile named {profile!r}: there are {sorted(known)}")
@@ -80,18 +92,27 @@ def make(
             raise ScriptError(f"{model}: no such file: a model is named by its file")
     # Made beside where it is to be, and put there whole: what cannot be
     # made leaves nothing behind.
-    where.parent.mkdir(parents=True, exist_ok=True)
-    making = where.parent / f".{where.name}.making-{os.getpid()}"
-    if making.exists():
-        shutil.rmtree(making)
-    making.mkdir()
+    # Under a name of its own length, whatever the run's directory is called.
+    making = where.parent / f".pscript-making-{os.getpid()}"
+    try:
+        where.parent.mkdir(parents=True, exist_ok=True)
+        if making.exists():
+            shutil.rmtree(making)
+        making.mkdir()
+    except OSError as error:
+        raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
     try:
         _fill(making, profile, known[profile], model, n_ctx)
         if where.exists():
-            where.rmdir()
-        making.rename(where)
+            # An empty directory that is there is filled as it is: whoever stands in it stays in it.
+            for made in sorted(making.iterdir()):
+                made.rename(where / made.name)
+        else:
+            making.rename(where)
     except UnicodeError as error:
         raise ScriptError(f"a name that is not text cannot be written into the run's files: {error}") from error
+    except OSError as error:
+        raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
     finally:
         if making.exists():
             shutil.rmtree(making)
