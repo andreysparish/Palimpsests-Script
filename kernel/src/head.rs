@@ -414,8 +414,9 @@ impl HeadFile {
             .write(true)
             .open(&path)
             .map_err(|error| format!("{}: cannot open: {error}", path.display()))?;
-        file.try_lock()
-            .map_err(|_| format!("{}: in use by another journal", path.display()))?;
+        if !taken(&file) {
+            return Err(format!("{}: in use by another journal", path.display()));
+        }
         let key = key.cloned();
         let mut head = HeadFile { path, file, key };
         let held = head.held()?;
@@ -468,6 +469,23 @@ pub fn read(path: impl AsRef<Path>, key: Option<&Key>) -> Result<Held, String> {
         File::open(path).map_err(|error| format!("{}: cannot open: {error}", path.display()))?;
     let bytes = bytes_of(path, &mut file)?;
     newest(&bytes, key, false).map_err(|why| format!("{}: {why}", path.display()))
+}
+
+/// Take a file for one holder alone, if nobody else has it.
+///
+/// A file that was only just let go of may still be held for a moment: a
+/// process being started carries every open file of the program that
+/// starts it, and its lock with it, until its own program begins. So this
+/// is tried for half a second before it is given up. Someone who holds
+/// the file holds it for longer than that.
+pub(crate) fn taken(file: &File) -> bool {
+    for _ in 0..50 {
+        if file.try_lock().is_ok() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    file.try_lock().is_ok()
 }
 
 /// Whether anything is at this path.
