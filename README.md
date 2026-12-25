@@ -98,14 +98,19 @@ Both have the same parts:
 
 ## What it does not do yet
 
-- No model with learned weights has been run under it. The language actor
-  has been run through the Palimpsests library and llama.cpp on model
-  files with a real tokenizer and weights drawn at random, in the shapes
-  of real small models, which is enough to try the path and to time it:
-  on two processors a stop waited at most 0.64 s to be heard by an actor
-  on a network of 1.1 billion weights, and 0.25 s with less read at once
-  (`docs/measured/0001-a-pause-and-a-model.md`). Whether what a real
-  model writes under the grammar is worth reading is not shown.
+- One model with learned weights has been run under it, on one machine,
+  on Linux: 1.5 billion weights, four short messages, confined and not,
+  stopped and paused (`docs/measured/0002-a-run-with-a-learned-model.md`).
+  What it wrote was to the point and was cut at the length allowed; a
+  number it was asked to give about its own work was wrong. Nothing
+  longer, no other model and no task with a use have been tried. Before
+  that the language actor was run on model files with weights drawn at
+  random, to time it: on two processors a stop waited at most 0.64 s to
+  be heard by an actor on a network of 1.1 billion weights
+  (`docs/measured/0001-a-pause-and-a-model.md`).
+- On Windows nothing has been run by hand: what is known of it is what CI
+  runs. A machine with Smart App Control on does not let the compiler or
+  the model's library start.
 - A language actor that asks before every pass is paused between two. A
   paused one waits for a set time and then ends: nothing in `pscript-run`
   lifts a pause yet. One
@@ -179,9 +184,10 @@ Both have the same parts:
   that is lost leaves a journal that cannot be continued; two journals
   kept with one key can be put in each other's place. Writing the head file costs a second write to disk
   for every record.
-- The profile of events is at version 0 and may change until the first
-  release. A journal is held against the version its events name, and
-  events of another version are counted and not judged.
+- The profile of events is at version 1, fixed with release 0.1.0. A
+  journal is held against the version its events name, and events of
+  another version, those written before the release among them, are
+  counted and not judged.
 - While a run goes on, an operator can stop everything (the `stop` file)
   or ask the run to end in order (the `end` file), and nothing else: no
   approving of a held message, no stopping or resuming of one actor, no
