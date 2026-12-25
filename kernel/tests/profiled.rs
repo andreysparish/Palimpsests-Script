@@ -58,7 +58,7 @@ fn a_runs_events_name_the_profile_and_follow_it() {
         },
         "actors": [
             actor(&dir, "planner", json!({"out": {"tasks": "task/1"}}), steps),
-            actor(&dir, "worker", json!({"in": {"tasks": "task/1"}}), json!([{"stub": "sleep", "ms": 300}])),
+            actor(&dir, "worker", json!({"in": {"tasks": "task/1"}}), json!([{"stub": "sleep", "ms": 4000}])),
         ],
         "journal": "journal.pala",
         "watchdog": {"dir": "watch", "silence_ms": 5000},
