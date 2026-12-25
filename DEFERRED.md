@@ -120,8 +120,18 @@ after the fact.
   has and not their words or order, and the two kernels write a name in
   some older findings with different quotes; a loop whose messages are
   held for an operator is refused like any other.
-- Beginning a run as the machine starts on Windows and macOS; the systemd
-  unit run under systemd itself.
+- Beginning a run as the machine starts on macOS; the systemd unit run
+  under systemd itself; the Windows tasks carried out by the Task
+  Scheduler, at a start and at a shutdown, with the actors confined:
+  they have only been taken by it as written. On Windows a run is asked
+  to end by a second task that follows the record of a shutdown being
+  asked for, and whether a run has the time to end in order before
+  Windows ends it is not known; the wish is made once, so one made as a
+  run begins is lost; a sign-out, and a console that is closed, end a run
+  without asking; `pscript-run` does not hear Windows say that it is
+  shutting down. Looked at once by an AI reviewer, with nothing run on
+  Windows: what it found is in the text for Windows in
+  `docs/INSTALL.md`.
 - Left open by review 0020: a journal that cannot be written when a run
   is to begin is refused with nothing held off; a run asked to end gives
   its actors no time to finish what they are at; an actor's process that
