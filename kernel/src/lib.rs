@@ -11,6 +11,7 @@ pub mod broker;
 pub mod canon;
 pub mod error;
 pub mod head;
+pub mod intake;
 pub mod journal;
 pub mod kernel;
 pub mod key;
