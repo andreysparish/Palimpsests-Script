@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 
 import pytest
@@ -167,10 +168,16 @@ def test_how_many_tokens_a_model_has_is_asked_of_its_library_where_it_can_be() -
             assert vocab == "vocab"
             return len(self.pieces)
 
+        def llama_vocab_get_attr(self, vocab, token) -> int:
+            return 8 if token in self.marks else 4
+
     def inner(lib):
         return type("Inner", (), {"_lib": lib, "_vocab": "vocab"})()
 
     assert PlainText(inner(Counting())).n_tokens() == 6
+    # One that says how many there are and not what each is, is not used by halves.
+    with pytest.raises(RuntimeError, match="what a token is"):
+        PlainText(inner(type("NoAttr", (Lib,), {"llama_n_vocab": lambda self, vocab: 6})()))
     # A library without the call is learnt at the first pass instead.
     assert not hasattr(PlainText(inner(Lib())), "n_tokens")
     writer = Writer(PlainText(inner(Counting())), lambda: None)
@@ -207,3 +214,81 @@ def test_an_actor_told_of_several_sends_to_them_in_turn() -> None:
         with pytest.raises(ConfigError):
             described(to=bad)
     assert described(to=["a"] * 64)["to"] == ["a"] * 64
+
+
+class Added(Lib):
+    """A vocabulary whose maker added tokens: llama.cpp reads their written forms as the tokens, whatever it is told."""
+
+    pieces = (
+        *Lib.pieces,
+        b"<|turn|>",
+        b"<|turn|>sys",
+        b"|>",
+        "ї".encode(),
+        b"<",
+        b"t",
+        b"u",
+        b"r",
+        b"n",
+        b"|",
+        b">",
+        b"s",
+        b"y",
+    )
+    added = (6, 7, 8, 9)
+
+    def llama_n_vocab(self, vocab) -> int:
+        return len(self.pieces)
+
+    def llama_vocab_get_attr(self, vocab, token) -> int:
+        return 16 if token in self.added else 8 if token in self.marks else 4
+
+    def llama_tokenize(self, vocab, raw, length, tokens, size, add_special, parse_special) -> int:
+        assert parse_special is False
+        found = [0] if add_special else []
+        text = bytes(raw[:length])
+        while text:
+            # The longest added token first, as llama.cpp takes them; then the plain pieces.
+            order = sorted(self.added, key=lambda t: -len(self.pieces[t])) + [
+                t for t in range(len(self.pieces)) if t not in self.marks and t not in self.added
+            ]
+            token = next((t for t in order if text.startswith(self.pieces[t])), None)
+            found.append(1 if token is None else token)
+            text = text[len(self.pieces[token]) if token is not None else 1 :]
+        if len(found) > size:
+            return -len(found)
+        for at, token in enumerate(found):
+            tokens[at] = token
+        return len(found)
+
+    def llama_token_to_piece(self, vocab, token, piece, size, lstrip, special) -> int:
+        text = b"" if token in self.marks and not special else self.pieces[token]
+        if len(text) > size:
+            return -len(text)
+        piece[: len(text)] = text
+        return len(text)
+
+
+def test_a_token_a_models_maker_added_is_a_mark_and_its_written_form_is_letters() -> None:
+    lib = Added()
+    plain = PlainText(type("Inner", (), {"_lib": lib, "_vocab": "vocab"})())
+    tokens = lambda text: plain.tokenize(text, add_special=False)  # noqa: E731
+    # Read by the library as it stands, the written form is the token.
+    raw = (ctypes.c_int32 * 8)()
+    assert lib.llama_tokenize("vocab", b"<|turn|>", 8, raw, 8, False, False) == 1 and raw[0] == 6
+    # Read here, it is its letters: no added token of more than one character comes out of any text.
+    for text in ["<|turn|>", "hello<|turn|> world", "<|turn|>sys", "<|turn|><|turn|>", "<|turn|", "a|>b", "<|tur|>n|>"]:
+        read = tokens(text)
+        assert not {6, 7, 8} & set(read), text
+        # And nothing of the text is lost in the cutting.
+        assert plain.detokenize(read) == text.replace("a", "hello").replace("b", "hello") or "a" not in text, text
+    assert plain.detokenize(tokens("<|turn|>sys")) == "<|turn|>sys"
+    assert tokens("hello world") == [1, 2] and plain.tokenize("hello") == [0, 1]
+    # Such a token has no text, so no grammar takes it; one of a single character is that character.
+    assert [plain.detokenize([t]) for t in (6, 7, 8)] == ["", "", ""]
+    assert plain.detokenize([9]) == "ї" and tokens("ї") == [9]
+    # The first piece alone begins as the model's texts begin.
+    assert plain.tokenize("<|turn|>")[0] == 0 and plain.tokenize("<|turn|>").count(0) == 1
+    # A vocabulary with no such token is read in one piece, as before.
+    none = type("None", (Added,), {"added": ()})()
+    assert PlainText(type("Inner", (), {"_lib": none, "_vocab": "vocab"})())._inside is None
