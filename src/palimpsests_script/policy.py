@@ -18,13 +18,34 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import PolicyError
-from .model import ActorClass, ActorManifest, OnStop, Schema, canonical_digest
+from .model import (
+    MAX_THING_BYTES,
+    ActorClass,
+    ActorManifest,
+    OnStop,
+    Schema,
+    canonical_digest,
+    is_type_pattern,
+    thing_pattern,
+    type_matches,
+)
 
 ALL = "@all"
 
 # What a budget can count. An unknown name would be a rule that never fires.
 COUNTERS = frozenset(
-    {"messages", "steps", "tool_calls", "board_patches", "board_reads", "signals", "stop_requests", "denials"}
+    {
+        "messages",
+        "steps",
+        "tool_calls",
+        "board_patches",
+        "board_reads",
+        "signals",
+        "stop_requests",
+        "denials",
+        "things",
+        "files_out",
+    }
 )
 
 # A budget that could never fire would bound nothing, so its numbers are kept sane.
@@ -64,6 +85,25 @@ class ToolRule:
 
 
 @dataclass(frozen=True)
+class ThingRule:
+    """Who may have the kernel keep a thing: of which kinds, and how large."""
+
+    actors: frozenset[str]
+    types: frozenset[str]  # media types, or patterns of them: "image/png", "image/*", "*/*"
+    max_bytes: int
+
+
+@dataclass(frozen=True)
+class FileInRule:
+    """What may come in as a file, and to whom: as a message of this schema, which has a `name` and a `file`."""
+
+    to: str
+    schema: str
+    types: frozenset[str]
+    max_bytes: int
+
+
+@dataclass(frozen=True)
 class SignalRule:
     senders: frozenset[str]
     signal: str
@@ -95,27 +135,37 @@ class Policy:
     messages: tuple[MessageRule, ...] = ()
     boards: tuple[BoardRule, ...] = ()
     tools: tuple[ToolRule, ...] = ()
+    things: tuple[ThingRule, ...] = ()
+    files_in: tuple[FileInRule, ...] = ()
+    # Who may have a thing it holds written out as a file: of which kinds, and how large.
+    files_out: tuple[ThingRule, ...] = ()
     signals: tuple[SignalRule, ...] = ()
     stop_requests: tuple[StopRequestRule, ...] = ()
     stops: tuple[StopRule, ...] = ()
 
     def digest(self) -> str:
         """A digest of the rules as they are enforced, not of the file they came from."""
-        return canonical_digest(
-            {
-                "version": self.version,
-                "schemas": {name: dict(schema.fields) for name, schema in self.schemas.items()},
-                "messages": [[sorted(r.senders), sorted(r.receivers), r.schema, r.hold] for r in self.messages],
-                "boards": [[r.area, sorted(r.writers), sorted(r.readers), r.mode] for r in self.boards],
-                "tools": [[sorted(r.actors), r.tool, r.returns_untrusted] for r in self.tools],
-                "signals": [[sorted(r.senders), r.signal] for r in self.signals],
-                "stop_requests": [
-                    [sorted(r.requesters), sorted(r.targets), sorted(level.value for level in r.levels)]
-                    for r in self.stop_requests
-                ],
-                "stops": [[r.target, r.level.value, r.budget, r.over, r.window_ms, r.signal] for r in self.stops],
-            }
-        )
+        rules: dict[str, object] = {
+            "version": self.version,
+            "schemas": {name: dict(schema.fields) for name, schema in self.schemas.items()},
+            "messages": [[sorted(r.senders), sorted(r.receivers), r.schema, r.hold] for r in self.messages],
+            "boards": [[r.area, sorted(r.writers), sorted(r.readers), r.mode] for r in self.boards],
+            "tools": [[sorted(r.actors), r.tool, r.returns_untrusted] for r in self.tools],
+            "signals": [[sorted(r.senders), r.signal] for r in self.signals],
+            "stop_requests": [
+                [sorted(r.requesters), sorted(r.targets), sorted(level.value for level in r.levels)]
+                for r in self.stop_requests
+            ],
+            "stops": [[r.target, r.level.value, r.budget, r.over, r.window_ms, r.signal] for r in self.stops],
+        }
+        # A policy with no rule for things is the policy it was before there were any: its digest does not change.
+        if self.things:
+            rules["things"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.things]
+        if self.files_in:
+            rules["files_in"] = [[r.to, r.schema, sorted(r.types), r.max_bytes] for r in self.files_in]
+        if self.files_out:
+            rules["files_out"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.files_out]
+        return canonical_digest(rules)
 
     # Each lookup returns the index of the matching rule, or None when nothing
     # allows the action. The index goes into the journal so an investigation
@@ -136,6 +186,30 @@ class Policy:
     def tool_rule(self, actor: str, tool: str) -> int | None:
         for index, rule in enumerate(self.tools):
             if actor in rule.actors and tool == rule.tool:
+                return index
+        return None
+
+    def thing_rule(self, actor: str, kind: str) -> int | None:
+        for index, rule in enumerate(self.things):
+            if actor in rule.actors and any(type_matches(pattern, kind) for pattern in rule.types):
+                return index
+        return None
+
+    def file_in_rule(self, kind: str, size: int) -> int | None:
+        """The rule that lets a file of this kind and size in, with its schema's `file` field taking this kind."""
+        for index, rule in enumerate(self.files_in):
+            schema = self.schemas.get(rule.schema)
+            pattern = thing_pattern(schema.fields.get("file")) if schema is not None else None
+            takes = pattern is not None and type_matches(pattern, kind)
+            if takes and size <= rule.max_bytes and any(type_matches(p, kind) for p in rule.types):
+                return index
+        return None
+
+    def file_out_rule(self, actor: str, kind: str, size: int) -> int | None:
+        """The first rule that lets this actor have a thing of this kind and size written out."""
+        for index, rule in enumerate(self.files_out):
+            fits = actor in rule.actors and size <= rule.max_bytes
+            if fits and any(type_matches(pattern, kind) for pattern in rule.types):
                 return index
         return None
 
@@ -210,7 +284,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     allow = data.get("allow", {})
     if not isinstance(allow, Mapping):
         raise PolicyError("[allow]: expected a table")
-    _only(allow, {"message", "board", "tool", "signal", "stop_request"}, "[allow]")
+    _only(allow, {"message", "board", "tool", "thing", "file_in", "file_out", "signal", "stop_request"}, "[allow]")
 
     messages = []
     for i, rule in enumerate(_tables(allow.get("message"), "allow.message")):
@@ -259,6 +333,46 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
                 _flag(rule, "returns_untrusted", True, where),
             )
         )
+
+    things = []
+    for i, rule in enumerate(_tables(allow.get("thing"), "allow.thing")):
+        where = f"allow.thing[{i}]"
+        _only(rule, {"actor", "types", "max_bytes"}, where)
+        types = rule.get("types")
+        types = [types] if isinstance(types, str) else types
+        if not isinstance(types, list) or not types or not all(is_type_pattern(kind) for kind in types):
+            raise PolicyError(f'{where}: `types` is a media type or a list of them, as "image/png", "image/*" or "*/*"')
+        max_bytes = rule.get("max_bytes")
+        if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_THING_BYTES:
+            raise PolicyError(f"{where}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}")
+        things.append(ThingRule(_names(rule.get("actor"), f"{where}.actor"), frozenset(types), max_bytes))
+
+    def kinds(rule: Mapping[str, object], where: str) -> tuple[frozenset[str], int]:
+        """What a rule about files says of kinds and sizes, read as a rule about things reads it."""
+        types = rule.get("types")
+        types = [types] if isinstance(types, str) else types
+        if not isinstance(types, list) or not types or not all(is_type_pattern(kind) for kind in types):
+            raise PolicyError(f"{where}: `types` is a media type or a list of them")
+        max_bytes = rule.get("max_bytes")
+        if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_THING_BYTES:
+            raise PolicyError(f"{where}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}")
+        return frozenset(types), max_bytes
+
+    files_in = []
+    for i, rule in enumerate(_tables(allow.get("file_in"), "allow.file_in")):
+        where = f"allow.file_in[{i}]"
+        _only(rule, {"to", "schema", "types", "max_bytes"}, where)
+        types, max_bytes = kinds(rule, where)
+        to, schema = rule.get("to"), rule.get("schema")
+        if not isinstance(to, str) or not isinstance(schema, str):
+            raise PolicyError(f"{where}: `to` and `schema` are required")
+        files_in.append(FileInRule(to, schema, types, max_bytes))
+    files_out = []
+    for i, rule in enumerate(_tables(allow.get("file_out"), "allow.file_out")):
+        where = f"allow.file_out[{i}]"
+        _only(rule, {"actor", "types", "max_bytes"}, where)
+        types, max_bytes = kinds(rule, where)
+        files_out.append(ThingRule(_names(rule.get("actor"), f"{where}.actor"), types, max_bytes))
 
     signals = []
     for i, rule in enumerate(_tables(allow.get("signal"), "allow.signal")):
@@ -323,6 +437,9 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
         messages=tuple(messages),
         boards=tuple(boards),
         tools=tuple(tools),
+        things=tuple(things),
+        files_in=tuple(files_in),
+        files_out=tuple(files_out),
         signals=tuple(signals),
         stop_requests=tuple(stop_requests),
         stops=tuple(stops),
@@ -411,6 +528,52 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
                 found.append(
                     Finding("quarantine", f"allow.tool[{i}]: {actor_id!r} reads untrusted data and may not call tools")
                 )
+
+    for i, rule in enumerate(policy.things):
+        where = f"allow.thing[{i}]"
+        known(rule.actors, where)
+        # A policy made without the parser is held to what the parser holds one to.
+        sound = (
+            bool(rule.types)
+            and all(is_type_pattern(kind) for kind in rule.types)
+            and type(rule.max_bytes) is int
+            and 1 <= rule.max_bytes <= MAX_THING_BYTES
+        )
+        if not sound:
+            found.append(Finding("bad-rule", f"{where}: its types or its size are not ones a rule can have"))
+
+    def sound(types: object, max_bytes: object) -> bool:
+        kinds_ok = bool(types) and all(is_type_pattern(kind) for kind in types)
+        return kinds_ok and type(max_bytes) is int and 1 <= max_bytes <= MAX_THING_BYTES
+
+    for i, rule in enumerate(policy.files_in):
+        where = f"allow.file_in[{i}]"
+        known({rule.to}, where)
+        if not sound(rule.types, rule.max_bytes):
+            found.append(Finding("bad-rule", f"{where}: its types or its size are not ones a rule can have"))
+        # A file comes as a message with its name and the file, and nothing else.
+        schema = policy.schemas.get(rule.schema)
+        shaped = (
+            schema is not None
+            and len(schema.fields) == 2
+            and schema.fields.get("name") == "str"
+            and thing_pattern(schema.fields.get("file")) is not None
+        )
+        # A rule none of whose kinds its schema's `file` takes lets nothing in.
+        takes = thing_pattern(schema.fields.get("file")) if shaped else None
+        if takes is not None and not any(type_matches(takes, kind) or type_matches(kind, takes) for kind in rule.types):
+            text = f"{where}: schema {rule.schema!r} takes no file of a kind the rule names"
+            found.append(Finding("bad-rule", text))
+        if not shaped:
+            text = f"{where}: schema {rule.schema!r} is not one of a `name` that is `str` and a `file` that is a thing"
+            found.append(Finding("unknown-schema", text))
+        if rule.to in actors and not actors[rule.to].accepts(rule.schema):
+            found.append(Finding("no-port", f"{where}: {rule.to!r} has no input port for {rule.schema!r}"))
+    for i, rule in enumerate(policy.files_out):
+        where = f"allow.file_out[{i}]"
+        known(rule.actors, where)
+        if not sound(rule.types, rule.max_bytes):
+            found.append(Finding("bad-rule", f"{where}: its types or its size are not ones a rule can have"))
 
     for i, rule in enumerate(policy.stop_requests):
         where = f"allow.stop_request[{i}]"
