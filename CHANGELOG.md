@@ -234,5 +234,15 @@
   and gives a thing up with `drop`. Three events more in the profile
   (`thing_kept`, `thing_given`, `thing_dropped`) and a budget on `things`.
   A policy without things has the digest it had.
+- Files that come in and go out (`docs/adr/0008-files-in-and-out.md`). A
+  rule says what may come in as a file and to which actor
+  (`[[allow.file_in]]`), and who may have a thing written out as one
+  (`[[allow.file_out]]`). A run's directory of things has `in`, where a
+  person puts files, and `out`, where the run writes them; a file that
+  comes in reaches its actor as a message from `@in`, marked as from
+  outside; an actor has a thing written out with `file_out`, and a file
+  that is there is not written over. Two events more in the profile
+  (`thing_entered`, `thing_left`) and a budget on `files_out`. A policy
+  without rules for files has the digest it had.
 - The vectors' file of checks is two files: `kernel-checks.json` and
   `kernel-refused.json`.
