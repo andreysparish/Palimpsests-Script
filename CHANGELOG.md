@@ -216,3 +216,11 @@
   begins a run as the machine starts and has nothing that begins it again,
   and with `--ending` the task that asks the run to end when the machine
   is shut down.
+- A second look at the fixes of reviews 0016 to 0023 (review 0024). What
+  it changed: the places a run keeps its own things in are named without
+  `..`; a token a model's maker added is a mark, with no text, and its
+  written form in a text is read as letters; a run whose end could not be
+  recorded leaves its mark; a `stop` file that appears while a run is
+  being closed is a full stop; the mark in a head file's other place
+  counts only if it is the mark before the newest, and with a key a head
+  file is begun once the journal's first record is written.
