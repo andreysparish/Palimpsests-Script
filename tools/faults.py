@@ -24,6 +24,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from faults_things import THINGS
+
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
 
 ROOT = KERNEL.parent
@@ -1008,6 +1010,8 @@ FAULTS = [
     ),
     ("run", "            .any(|part| matches!(part, std::path::Component::ParentDir))", "            .any(|_| false)"),
     ("run", " || report.count == 0 {", " {"),
+    # Things: who may have one kept, who holds one, and where the bytes are.
+    *THINGS,
 ]
 
 
@@ -1017,11 +1021,13 @@ NEAREST = {
     "head": ["--lib", "--test", "head", "--test", "keyed"],
     "key": ["--lib", "--test", "keyed"],
     "profile": ["--lib", "--test", "profiled", "--test", "vectors"],
-    "wire": ["--lib", "--test", "wire"],
+    "wire": ["--lib", "--test", "wire", "--test", "things"],
     "broker": ["--test", "broker", "--test", "fallback"],
     "watch": ["--test", "watch"],
-    "run": ["--test", "run", "--test", "kept", "--test", "keyed", "--test", "profiled"],
+    "run": ["--test", "run", "--test", "kept", "--test", "keyed", "--test", "profiled", "--test", "things"],
     "bodies": ["--lib", "--test", "kept"],
+    "store": ["--lib", "--test", "things"],
+    "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
     "bin/pscript-launch": ["--test", "run"],
 }
 # Everything else is the kernel's own rules.
