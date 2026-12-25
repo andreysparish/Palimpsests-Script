@@ -194,9 +194,11 @@ Both have the same parts:
 - The profiles are three, and their actors do what a language actor can
   do today: send messages, to one actor or to several in turn. None uses
   the board, tools or requests to stop, and none has a human in it.
-- A run can be begun as the machine starts only where systemd is
-  (`pscript unit`, `docs/INSTALL.md`), and the unit has not been run under
-  systemd itself.
+- A run can be begun as the machine starts where systemd is (`pscript
+  unit`) and on Windows (`pscript task`; see `docs/INSTALL.md`). The unit
+  has not been run under systemd itself, and the Windows tasks have only
+  been taken by the Task Scheduler as written, not carried out by it.
+  There is nothing for macOS.
 
 ## Try it
 
