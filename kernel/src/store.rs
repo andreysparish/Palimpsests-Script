@@ -174,19 +174,22 @@ const UNFOLLOWED: Option<i32> = Some(0o400000 | 0o4000);
 const UNFOLLOWED: Option<i32> = Some(0o100000 | 0o4000);
 #[cfg(target_os = "macos")]
 const UNFOLLOWED: Option<i32> = Some(0x0100 | 0x0004);
-#[cfg(not(any(
-    target_os = "macos",
-    all(
-        target_os = "linux",
-        any(
-            target_arch = "x86_64",
-            target_arch = "x86",
-            target_arch = "riscv64",
-            target_arch = "aarch64",
-            target_arch = "arm"
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "arm"
+            )
         )
-    )
-)))]
+    ))
+))]
 const UNFOLLOWED: Option<i32> = None;
 
 /// Open what stands under a path if it is a file: never through a link, and
