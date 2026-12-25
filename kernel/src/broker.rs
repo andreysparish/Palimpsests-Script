@@ -166,6 +166,9 @@ impl Channel {
             return;
         }
         self.open = false;
+        // Gone already, by a signal from elsewhere, though its pipe's closing
+        // has not been dealt with yet: that is not the kernel's doing.
+        self.by_itself = self.by_itself || self.exited();
         self.answers = None; // the writing thread ends, and with it the actor's input
                              // Where ending a process gives it an exit code like any other, it is
                              // asked first whether it had ended by itself.
