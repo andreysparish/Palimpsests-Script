@@ -328,6 +328,8 @@ pub struct Broker<J: Journal> {
     looked: Instant,
     /// `close` was called: this broker starts nothing more.
     closed: bool,
+    /// Where things are kept, in a run that keeps them.
+    things: Option<std::sync::Arc<crate::store::Things>>,
 }
 
 impl<J: Journal> Broker<J> {
@@ -371,6 +373,7 @@ impl<J: Journal> Broker<J> {
             latch_tried: false,
             looked: Instant::now(),
             closed: false,
+            things: None,
         };
         broker.link = broker.watchdog()?;
         for index in 0..broker.spawns.len() {
@@ -551,6 +554,11 @@ impl<J: Journal> Broker<J> {
         Ok(())
     }
 
+    /// Have the actors' `put` and `drop` served: with where things are kept.
+    pub fn keep_things(&mut self, things: std::sync::Arc<crate::store::Things>) {
+        self.things = Some(things);
+    }
+
     /// The kernel, to look at.
     pub fn kernel(&self) -> &Kernel<J> {
         &self.kernel
@@ -624,6 +632,25 @@ impl<J: Journal> Broker<J> {
     pub fn operator_resume(&mut self, operator: &str, target: &str) -> Result<(), Error> {
         self.pulse();
         self.kernel.operator_resume(operator, target)
+    }
+
+    /// A file has come in for the run: see `Kernel::arrive`.
+    pub fn arrive(
+        &mut self,
+        name: &str,
+        digest: &str,
+        kind: &str,
+        size: i64,
+    ) -> Result<String, Error> {
+        self.pulse();
+        self.kernel.arrive(name, digest, kind, size)
+    }
+
+    /// Say that the kernel is alive, while something long is done for it.
+    pub fn beat(&mut self) {
+        if let Some(link) = self.link.as_mut() {
+            link.beat();
+        }
     }
 
     pub fn approve(&mut self, hold: i64, operator: &str) -> Result<(), Error> {
@@ -918,7 +945,17 @@ impl<J: Journal> Broker<J> {
         if !channel.open {
             return Step::Ended; // it was waiting when its actor was ended; nobody is there to answer
         }
-        let answer = wire::serve(&mut self.kernel, &channel.actor, &frame);
+        let link = &mut self.link;
+        let mut beat = || {
+            if let Some(link) = link.as_mut() {
+                link.beat();
+            }
+        };
+        let things = self
+            .things
+            .as_deref()
+            .map(|things| (things, &mut beat as &mut dyn FnMut()));
+        let answer = wire::serve_with(&mut self.kernel, things, &channel.actor, &frame);
         let sent = channel
             .answers
             .as_ref()

@@ -266,6 +266,146 @@ pub struct Schema {
 
 pub const FIELD_TYPES: [&str; 5] = ["str", "int", "bool", "list", "dict"];
 
+/// The largest a thing may be said to be: a rule's `max_bytes` goes no higher.
+pub const MAX_THING_BYTES: i64 = 1 << 40;
+
+/// Whether a text is a digest as the kernel writes one.
+pub fn is_digest(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Names that are a device, not a file, on Windows, whatever follows a dot.
+const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+
+/// Whether a text can be the name of one file in a directory, on any system
+/// a run is carried out on.
+pub fn is_file_name(name: &str) -> bool {
+    // Windows takes a device's name with spaces after it, and with what follows a dot, for the device.
+    let stem = name.split('.').next().unwrap_or("");
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    let numbered = |port: &str| {
+        stem.strip_prefix(port).is_some_and(|n| {
+            matches!(
+                n,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    };
+    !name.is_empty()
+        && name.len() <= 255
+        // A name that ends in a dot or a space loses it on Windows; `.` and `..` are among them.
+        && !name.ends_with(['.', ' '])
+        && !DEVICES.contains(&stem.as_str())
+        && !numbered("COM")
+        && !numbered("LPT")
+        && !name.chars().any(|c| {
+            c.is_control()
+                || is_unseen(c)
+                || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+        })
+}
+
+/// Characters that are not seen in a name, or change the order it is read
+/// in: a name with one can look like another name. The list is fixed here,
+/// so that it is the same whatever the system knows of characters.
+fn is_unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61c}'
+            | '\u{6dd}'
+            | '\u{70f}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+    )
+}
+
+/// Whether an actor may ask for a file to be written out under this name:
+/// a file's name, short enough that a number can be put into it, and not
+/// one that begins as a hidden file, an option or a lock file does.
+pub fn is_out_name(name: &str) -> bool {
+    is_file_name(name) && name.len() <= MAX_OUT_NAME && !name.starts_with(['.', ' ', '-', '~'])
+}
+
+/// The longest name an actor may ask a file to be written out under: short
+/// enough that a number can be put into it.
+pub const MAX_OUT_NAME: usize = 200;
+
+/// The name of the `n`th file written out under a name: the name itself for
+/// the first, and after that with the number before what follows its last
+/// dot, so that `report.md` is followed by `report.2.md`.
+pub fn beside(name: &str, n: u64) -> String {
+    if n <= 1 {
+        return name.to_string();
+    }
+    match name.rfind('.').filter(|at| *at > 0) {
+        Some(at) => format!("{}.{n}{}", &name[..at], &name[at..]),
+        None => format!("{name}.{n}"),
+    }
+}
+
+/// One half of a media type: lowercase letters and digits, and `.`, `+`, `-` after the first.
+fn is_type_part(part: &str) -> bool {
+    let mut bytes = part.bytes();
+    (1..=63).contains(&part.len())
+        && bytes
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && bytes.all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'+' | b'-')
+        })
+}
+
+/// Whether a text names what a thing is, the way it is written here: `image/png`.
+pub fn is_media_type(text: &str) -> bool {
+    text.split_once('/')
+        .is_some_and(|(kind, sub)| is_type_part(kind) && is_type_part(sub))
+}
+
+/// Whether a text says which things are meant: a media type, all of one kind
+/// (`image/*`), or all there are (`*/*`).
+pub fn is_type_pattern(text: &str) -> bool {
+    text == "*/*"
+        || is_media_type(text)
+        || text
+            .strip_suffix("/*")
+            .is_some_and(|kind| !kind.contains('/') && is_type_part(kind))
+}
+
+/// Whether a media type is among those a pattern means.
+pub fn type_matches(pattern: &str, kind: &str) -> bool {
+    pattern == "*/*"
+        || pattern == kind
+        || pattern
+            .strip_suffix("/*")
+            .is_some_and(|all| kind.split_once('/').is_some_and(|(first, _)| first == all))
+}
+
+/// Which things a field of a schema takes, if it takes a thing: `thing`
+/// takes any, `thing:image/*` those the pattern means.
+pub fn thing_pattern(kind: &str) -> Option<&str> {
+    match kind.strip_prefix("thing") {
+        Some("") => Some("*/*"),
+        Some(rest) => rest
+            .strip_prefix(':')
+            .filter(|pattern| is_type_pattern(pattern)),
+        None => None,
+    }
+}
+
+/// Whether a text is a type a field of a schema can have.
+pub fn is_field_type(kind: &str) -> bool {
+    FIELD_TYPES.contains(&kind) || thing_pattern(kind).is_some()
+}
+
 impl Schema {
     /// Whether a body has exactly the declared fields, each of its declared type.
     pub fn matches(&self, body: &Map<String, Value>) -> bool {
@@ -277,9 +417,22 @@ impl Schema {
                     "bool" => value.is_boolean(),
                     "list" => value.is_array(),
                     "dict" => value.is_object(),
+                    // A thing is named by its digest. Whether the sender holds it is the kernel's to say.
+                    thing if thing_pattern(thing).is_some() => {
+                        value.as_str().is_some_and(is_digest)
+                    }
                     _ => false,
                 })
             })
+    }
+
+    /// The things a body names: for each field that takes one, in the order
+    /// of the fields' names, which things the field takes and the digest given.
+    pub fn things<'a>(&'a self, body: &'a Map<String, Value>) -> Vec<(&'a str, &'a str)> {
+        self.fields
+            .iter()
+            .filter_map(|(key, kind)| Some((thing_pattern(kind)?, body.get(key)?.as_str()?)))
+            .collect()
     }
 }
 

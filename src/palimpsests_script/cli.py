@@ -70,7 +70,8 @@ def _pack(args: argparse.Namespace) -> int:
     if args.output and Path(args.output).resolve().parent != base.resolve():
         raise ScriptError(f"{args.output}: the JSON is written beside {source}: its paths are taken from there")
     run = read(source)
-    unknown = set(run) - {"policy", "journal", "journal_head", "journal_key", "bodies", "watchdog", "actor", "confine"}
+    known = {"policy", "journal", "journal_head", "journal_key", "bodies", "things", "watchdog", "actor", "confine"}
+    unknown = set(run) - known
     if unknown:
         raise ScriptError(f"{source}: keys that are not known: {sorted(unknown)}")
     for key in ("policy", "journal", "watchdog", "actor"):
@@ -81,6 +82,8 @@ def _pack(args: argparse.Namespace) -> int:
     paths = ("journal", "journal_head", "journal_key")
     if not all(isinstance(run.get(key, "-"), str) and run.get(key, "-") for key in paths):
         raise ScriptError(f"{source}: 'journal', 'journal_head' and 'journal_key' are paths")
+    if not isinstance(run.get("things", "-"), str) or not run.get("things", "-"):
+        raise ScriptError(f"{source}: 'things' is a directory: where things are kept")
     if run.get("journal_head") == run["journal"]:
         raise ScriptError(f"{source}: 'journal_head' is the journal itself")
     if run.get("journal_key") in (run["journal"], run.get("journal_head", run["journal"] + ".head")):
@@ -145,7 +148,9 @@ def _pack(args: argparse.Namespace) -> int:
         raise ScriptError(
             f"{source}: 'bodies' is where what the journal names is kept: a directory, or false for nothing kept"
         )
-    for key in ("journal_head", "journal_key", "confine", "bodies"):
+    if raw_policy.get("allow", {}).get("thing") and "things" not in run:
+        raise ScriptError(f"{source}: the policy lets actors have things kept: the run needs 'things', a directory")
+    for key in ("journal_head", "journal_key", "confine", "bodies", "things"):
         if key in run:
             packed_run[key] = run[key]
     try:

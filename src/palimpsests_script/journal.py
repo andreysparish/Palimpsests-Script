@@ -45,6 +45,11 @@ FULL_STOP_RESET = "full_stop_reset"
 JOURNAL_RECOVERED = "journal_recovered"
 ACTOR_EXIT = "actor_exit"
 RUN_ENDED = "run_ended"
+THING_KEPT = "thing_kept"
+THING_GIVEN = "thing_given"
+THING_DROPPED = "thing_dropped"
+THING_ENTERED = "thing_entered"
+THING_LEFT = "thing_left"
 
 
 @dataclass(frozen=True)
