@@ -437,3 +437,23 @@ def test_a_fallback_does_not_bound_a_loop_through_the_board():
     assert through_the_board(policy, actors) == [LOOP.replace("planner, worker", "a, b")]
     policy["stop"][0]["target"] = "b"
     assert through_the_board(policy, actors) == []
+
+
+def test_two_loops_of_messages_are_named_in_order():
+    actors = [actor(name, ins={"t": "task/1"}, outs={"t": "task/1"}) for name in "abcde"]
+    policy = {
+        "version": 1,
+        "schema": {"task/1": {"text": "str"}},
+        "allow": {
+            "message": [
+                {"from": ["d", "e"], "to": ["d", "e"], "schema": "task/1"},
+                {"from": "c", "to": "c", "schema": "task/1"},
+                {"from": ["a", "b"], "to": ["a", "b"], "schema": "task/1"},
+            ]
+        },
+    }
+    found = check(parse_policy(policy), [parse_manifest(a) for a in actors])
+    # By the first name of each, whatever order the rules stand in.
+    assert [f.text for f in found if f.code == "unbounded-cycle"] == [
+        f'actors {names} can message each other in a loop with no "messages" budget' for names in ("a, b", "c", "d, e")
+    ]
