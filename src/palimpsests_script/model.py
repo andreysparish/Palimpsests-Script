@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,6 +56,71 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _TYPE_PART = r"[a-z0-9][a-z0-9.+-]{0,62}"
 _MEDIA_TYPE = re.compile(rf"{_TYPE_PART}/{_TYPE_PART}")
 _TYPE_PATTERN = re.compile(rf"\*/\*|{_TYPE_PART}/(?:{_TYPE_PART}|\*)")
+
+
+# The longest name an actor may ask a file to be written out under: short enough that a number can be put into it.
+MAX_OUT_NAME = 200
+
+# Names that are a device, not a file, on Windows, whatever follows a dot.
+_DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"})
+_NOT_IN_A_NAME = frozenset('/\\:<>"|?*')
+
+
+def is_file_name(name: object) -> bool:
+    """Whether a text can be the name of one file in a directory, on any system a run is carried out on."""
+    if not isinstance(name, str) or not name:
+        return False
+    try:
+        if len(name.encode("utf-8")) > 255:
+            return False
+    except UnicodeEncodeError:
+        return False
+    # A name that ends in a dot or a space loses it on Windows; `.` and `..` are among them.
+    if name.endswith((".", " ")):
+        return False
+    # Windows takes a device's name with spaces after it, and with what follows a dot, for the device.
+    stem = "".join(c.upper() if "a" <= c <= "z" else c for c in name.split(".", 1)[0].rstrip(" "))
+    if stem in _DEVICES:
+        return False
+    if len(stem) == 4 and stem[:3] in ("COM", "LPT") and stem[3] in "0123456789¹²³":
+        return False
+    return not any(unicodedata.category(c) == "Cc" or c in _NOT_IN_A_NAME or _is_unseen(c) for c in name)
+
+
+# Characters that are not seen in a name, or change the order it is read in: a name with one can look
+# like another name. The list is fixed here, so that it is the same whatever the system knows of characters.
+_UNSEEN = (
+    (0xAD, 0xAD),
+    (0x600, 0x605),
+    (0x61C, 0x61C),
+    (0x6DD, 0x6DD),
+    (0x70F, 0x70F),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x2028, 0x202E),
+    (0x2060, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+)
+
+
+def _is_unseen(c: str) -> bool:
+    return any(first <= ord(c) <= last for first, last in _UNSEEN)
+
+
+def is_out_name(name: object) -> bool:
+    """Whether an actor may ask for a file to be written out under this name."""
+    if not is_file_name(name):
+        return False
+    return len(name.encode("utf-8")) <= MAX_OUT_NAME and not name.startswith((".", " ", "-", "~"))
+
+
+def beside(name: str, n: int) -> str:
+    """The name of the nth file written out under a name: `report.md` is followed by `report.2.md`."""
+    if n <= 1:
+        return name
+    at = name.rfind(".")
+    return f"{name[:at]}.{n}{name[at:]}" if at > 0 else f"{name}.{n}"
 
 
 def is_digest(text: object) -> bool:
