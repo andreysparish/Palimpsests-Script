@@ -4,6 +4,7 @@ src/palimpsests_script/policy.py
 src/palimpsests_script/watchdog.py
 src/palimpsests_script/journal.py
 kernel/src/kernel.rs
+kernel/src/kernel/things.rs
 kernel/src/policy.rs
 kernel/src/watchdog.rs
 kernel/src/journal.rs
@@ -12,6 +13,7 @@ kernel/src/head.rs
 kernel/src/key.rs
 kernel/src/profile.rs
 kernel/src/bodies.rs
+kernel/src/store.rs
 kernel/src/canon.rs
 kernel/src/wire.rs
 kernel/src/broker.rs
