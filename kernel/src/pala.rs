@@ -811,8 +811,11 @@ impl Disk {
 
 /// Take the file for this journal alone, or say that someone else has it.
 fn lock(file: &File, path: &Path) -> Result<(), String> {
-    file.try_lock()
-        .map_err(|_| format!("{}: in use by another journal", path.display()))
+    if head::taken(file) {
+        Ok(())
+    } else {
+        Err(format!("{}: in use by another journal", path.display()))
+    }
 }
 
 /// The state of a chain being written.
