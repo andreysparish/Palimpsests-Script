@@ -29,8 +29,15 @@
 //! nothing is not taken for one that was emptied: where a place is to hold
 //! no mark, the key's holder writes there that it is void: for which
 //! mark, and after which one, by that one's hashes, so that what was
-//! written into one journal's head file says nothing in another's. Only a
-//! head file for no records has a place never written.
+//! written into one journal's head file says nothing in another's.
+//! With a key a head file is begun once the journal's first record
+//! is there, so there is no mark for no records, which would be the same
+//! in every journal's head file. The mark in the other place counts as
+//! the one before only if it is: any other whole mark there, the key's
+//! own or not, was put there.
+//!
+//! A file is taken for one holder by a lock, tried for half a second
+//! before it is said to be in use (see `taken`).
 //!
 //! What it cannot tell either way: both files put back together to an
 //! earlier state of theirs agree, and nothing outside the machine witnesses
@@ -66,8 +73,9 @@
 //! With a key that record is set aside first, and the head file is never
 //! behind at all when a journal goes on.
 //!
-//! A place that holds neither a mark nor zeros was spoilt while it was
-//! written, or afterwards. The mark in the other place is then the newest
+//! A place that holds neither the mark before the newest one nor zeros was
+//! spoilt while it was written, or afterwards; with a key, zeros count as
+//! that too, and a place its holder says is void does not. The mark in the other place is then the newest
 //! there is, and it is one record old. That is as it should be when the
 //! journal is one record ahead of it. When the journal ends exactly where
 //! that older mark says, the spoilt place may have held the mark of a last
@@ -302,17 +310,31 @@ fn newest(bytes: &[u8], key: Option<&Key>, to_write: bool) -> Result<Held, Strin
     let voids = [0, 1].map(|index| is_void(places[index]));
     let whole = [0, 1].map(|index| marks[index].is_some() || voids[index]);
     let keyed = sealed(places, whole, key, to_write)?;
+    // With a key there is no mark for no records: it would be the same in
+    // every journal's head file, and a head file is begun once its
+    // journal's first record is there.
+    if keyed != Keyed::No && mark.count == 0 {
+        return Err("holds a key's mark for no records, which no journal's head file has".into());
+    }
     let emptied = if voids[other] {
         // By the key's holder, for the mark that would have followed this one.
         voided_after(places[other], &mark)
     } else {
-        // Never written, or emptied where no key says who empties: with a
-        // key, nothing but a head file for no records leaves that.
-        places[other].iter().all(|&byte| byte == 0) && (keyed == Keyed::No || mark.count == 0)
+        // Never written, or emptied where no key says who empties.
+        places[other].iter().all(|&byte| byte == 0) && keyed == Keyed::No
     };
+    // The mark in the other place is the one a writer left there only if it
+    // is the mark before this one, of the same journal. Any other whole
+    // mark was put there, whoever made it: a writer's marks follow one
+    // another.
+    let before = marks[other].is_some_and(|older| {
+        older.count.checked_add(1) == Some(mark.count)
+            && older.whole_len <= mark.whole_len
+            && (older.count == 0 || older.first == mark.first)
+    });
     Ok(Held {
         mark,
-        other_spoilt: marks[other].is_none() && !emptied,
+        other_spoilt: !before && !emptied,
         keyed,
     })
 }
@@ -374,15 +396,18 @@ impl HeadFile {
         being_made.push(".being-made");
         let being_made = PathBuf::from(being_made);
         let fail = |what: &str, error: io::Error| format!("{}: {what}: {error}", path.display());
+        if key.is_some() && mark.count == 0 {
+            return Err(format!(
+                "{}: cannot create: with a key a head file is begun once its journal's first record is there",
+                path.display()
+            ));
+        }
         let mut bytes = vec![0; LEN];
         let at = place_of(mark.count);
         bytes[at..at + PLACE].copy_from_slice(&mark.encode(key));
         // With a key, the other place of a head file begun with records
         // there says that it is void: nothing was ever there.
-        if let Some(place) = key
-            .filter(|_| mark.count > 0)
-            .and_then(|key| void(mark, key))
-        {
+        if let Some(place) = key.and_then(|key| void(mark, key)) {
             let at = place_of(mark.count + 1);
             bytes[at..at + PLACE].copy_from_slice(&place);
         }
@@ -760,8 +785,50 @@ mod tests {
         };
         assert_eq!(void(&last, &ours), None);
         assert!(head.clear(&last).is_err());
-        // A head file begun with records there says its other place is void; one begun for none has nothing to say.
-        for (count, void_there) in [(0, false), (1, true), (2, true), (5, true)] {
+        // A whole mark of the key that is not the one before the newest was put there.
+        let mut far = mark(2);
+        far.first = mark(5).first;
+        let mut begun_otherwise = mark(4);
+        begun_otherwise.first = [9; 32];
+        let mut longer = mark(4);
+        longer.whole_len = mark(5).whole_len + 1;
+        for (older, spoilt) in [
+            (mark(4), false),
+            (far, true),
+            (begun_otherwise, true),
+            (longer, true),
+        ] {
+            let mut bytes = good.clone();
+            bytes[..PLACE].copy_from_slice(&older.encode(Some(&ours)));
+            let held = super::newest(&bytes, Some(&ours), true).unwrap();
+            assert_eq!(
+                (held.mark, held.other_spoilt),
+                (mark(5), spoilt),
+                "{older:?}"
+            );
+            // And so it is without a key.
+            bytes[..PLACE].copy_from_slice(&older.encode(None));
+            bytes[SECOND..].copy_from_slice(&mark(5).encode(None));
+            let held = super::newest(&bytes, None, true).unwrap();
+            assert_eq!(
+                (held.mark, held.other_spoilt),
+                (mark(5), spoilt),
+                "{older:?}"
+            );
+        }
+        // The key's mark for no records is in no head file.
+        let mut none = good.clone();
+        none[..PLACE].copy_from_slice(&mark(0).encode(Some(&ours)));
+        none[SECOND..].fill(0);
+        let error = super::newest(&none, Some(&ours), false).unwrap_err();
+        assert!(error.contains("mark for no records"), "{error}");
+        // A head file begun with records there says its other place is void.
+        let error = HeadFile::create(fresh("keyed-none"), &mark(0), Some(&ours)).unwrap_err();
+        assert!(
+            error.contains("once its journal's first record is there"),
+            "{error}"
+        );
+        for (count, void_there) in [(1, true), (2, true), (5, true)] {
             let begun = fresh("keyed-begun");
             let mut head = HeadFile::create(&begun, &mark(count), Some(&ours)).unwrap();
             let bytes = bytes_of(&begun, &mut head.file).unwrap();
