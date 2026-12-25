@@ -105,6 +105,51 @@ refused. `--kept` also counts the files there that the journal does not
 name, which a run that was cut off between keeping and recording leaves,
 and looks for nothing in a journal that does not hold.
 
+## Things
+
+A message is a small table. What is larger, or is not text (a page, an
+image, sound), goes as a thing: bytes the kernel knows by their SHA-256,
+by what they are said to be and by their size.
+
+A run that keeps things names a directory in its file:
+
+```
+things = "things"
+```
+
+and its policy says who may have what kept, and which messages name a
+thing:
+
+```
+[schema."page/1"]
+note = "str"
+image = "thing:image/*"
+
+[[allow.thing]]
+actor = "reader"
+types = ["image/*", "application/pdf"]
+max_bytes = 20000000
+```
+
+One run uses the directory at a time. In it the run makes `store`, where every thing kept is one
+file named by its digest, and for each actor `box/<actor>/in` and
+`box/<actor>/out`. An actor's process is told where its two are
+(`PSCRIPT_INBOX`, `PSCRIPT_OUTBOX`), may read the first and write the
+second, and is given nothing else of the directory.
+
+- To have a thing kept, an actor writes a file into its `out` directory
+  and calls `put` with the file's name and its type. The answer is the
+  digest and the size; the file is then gone from `out`.
+- To hand a thing on, an actor names its digest in a message, in a field
+  of a `thing` type. It can name only what it holds.
+- A thing an actor is handed is in its `in` directory, under its digest,
+  when the message that names it arrives: a copy of its own.
+- `drop` gives a thing up; it leaves the actor's `in` directory and stays
+  in the store.
+
+What is in the store stays there when the run ends. `--kept` does not look
+at things yet.
+
 ## The key of a journal
 
 A run made by `pscript init` has a key in `keys/journal.key`, named in
