@@ -23,7 +23,7 @@ from palimpsests_script.script import load_scripts, run_script
 from vectors_exit import exit_scripts
 from vectors_keep import keep_scripts
 from vectors_loops import loop_checks
-from vectors_things import thing_checks, thing_malformed, thing_scripts
+from vectors_things import file_checks, file_malformed, file_scripts, thing_checks, thing_malformed, thing_scripts
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
 
@@ -1208,7 +1208,7 @@ SCRIPTS += [
 
 SCRIPTS += exit_scripts(START, TASK, REPORT, POLICY, changed)
 SCRIPTS += keep_scripts(START, TASK, REPORT, POLICY, changed)
-SCRIPTS += thing_scripts(START, POLICY, actor)
+SCRIPTS += thing_scripts(START, POLICY, actor) + file_scripts(START, POLICY, actor)
 
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
@@ -1259,7 +1259,7 @@ READABLE = [
 ]
 
 CHECKS += loop_checks(POLICY, changed)
-CHECKS += thing_checks(actor)
+CHECKS += thing_checks(actor) + file_checks(actor)
 
 CHECKS += [
     {
@@ -1375,7 +1375,7 @@ MALFORMED += [
 ]
 
 # Scripts that are not scripts.
-MALFORMED += thing_malformed()
+MALFORMED += thing_malformed() + file_malformed()
 
 MALFORMED_SCRIPTS: list = [
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start"}]},
