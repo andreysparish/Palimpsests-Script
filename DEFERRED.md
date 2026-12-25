@@ -59,10 +59,48 @@ after the fact.
   actor's `out` directory is not emptied between runs; the store's
   failing while a file is read into it is told to the actor as an error
   and recorded as a refusal, where a journal's failing ends the run.
-  Not there at all: programs that turn one kind of thing into another, a
-  directory a person puts files into and takes them from, labels on
-  things, things that come as a stream, limits on the memory and
-  processor time of a process.
+  Not there at all: programs that turn one kind of thing into another,
+  labels on things, things that come as a stream, limits on the memory
+  and processor time of a process.
+- For files in and out: what a file is taken for goes by the end of its
+  name alone; `in` is looked at twice a second, not watched; a file that
+  is still being written is told from one that is done only by its
+  standing still between two looks (its length, its time of change, and
+  on Unix which file it is), so a writer that stalls for a second has its
+  file taken half written; a file refused because its actor was stopped
+  is not tried again until it changes; nothing bounds how many files wait
+  for an actor; a file recorded as come in whose actor is stopped before
+  it takes the message is not delivered, and nothing records that;
+  `in/taken` and `out` are never emptied; a file taken in and not moved
+  out of the way is not taken again in that run, and is in the next; a
+  file replaced in `in` between its reading and its moving is moved
+  unread; while a large file is read in or made ready to go out the
+  kernel answers nobody (it tells the watchdog that it is alive); a thing
+  is made ready before the kernel says whether it may leave, if as things
+  stand it may, so the one asking that takes an actor over its budget has
+  a copy made for nothing; the name an actor asks for is the actor's to choose within
+  what may be asked, so it can end in `.exe` or be `desktop.ini`, and is
+  not held to the thing's kind; nothing but a budget on `files_out` and
+  the rules' sizes bounds how much an actor has written out, and a disk
+  that is full ends the run as a journal that cannot be written does; a
+  run cut off between the record of a thing's leaving and the file's
+  being seen has the record and not the file; the check before a run has
+  no finding for a rule for writing out that an earlier one hides, nor
+  for a file that is for a fallback or an operator; all empty files are
+  one thing, and are not taken in; on Windows a path in `out` can pass
+  260 characters, and a file kept by a cloud service as a placeholder
+  may not be read; a kernel used as a library with a journal that does
+  not write files out records a thing as left with no file; characters
+  that show as nothing or as a space and are not in the list of those a
+  name may not have (fillers, the spaces other than the space itself,
+  marks that choose how a sign looks) make names that look alike; ten
+  thousand files under one name in `out` and the next of that name ends
+  the run; on Windows a file taken in that is read-only may stay in `in`
+  beside its copy in `taken`; where a file has no second names (FAT) a
+  file is let be seen by moving it, which a file made there in that
+  instant could be replaced by; the language
+  actor in this repository does not use files yet; `pscript init` has no
+  profile with rules for files.
 
 - For the PALA-1 journal: a head that is witnessed outside the machine,
   or counted by something that cannot be turned back, so that both files
