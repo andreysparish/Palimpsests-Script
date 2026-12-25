@@ -334,7 +334,7 @@ FAULTS = [
         "    if let Some(seq) = report.bad_bodies.get(usize::MAX) {",
     ),
     ("pala", "    if !report.chain_ok() {", "    if false {"),
-    ("pala", "    file.try_lock()", "    Ok::<(), ()>(()).inspect(|()| drop(file))"),
+    ("pala", "    if head::taken(file) {", "    if true {"),
     (
         "pala",
         '    if let Some(at) = report.damaged_at {\n        return Err(format!(\n            "{}: damaged at byte {at}: what is there',
@@ -492,7 +492,8 @@ FAULTS = [
     ("head", "other_spoilt: marks[other].is_none() && !emptied,", "other_spoilt: false,"),
     ("head", "        Ok(found) if found.is_file() => Ok(()),", "        Ok(_) => Ok(()),"),
     ("head", "if bytes.len() != LEN || bytes[PLACE..SECOND].iter().any(|&byte| byte != 0) {", "if bytes.len() < LEN {"),
-    ("head", "        file.try_lock()\n", "        Ok::<(), std::io::Error>(())\n"),
+    ("head", "        if !taken(&file) {", "        if false {"),
+    ("head", "    file.try_lock().is_ok()\n}", "    true\n}"),
     ("pala", "if count != mark.count || head != mark.head {", "if count != mark.count {"),
     ("pala", "if mark.count > 0 && report.first != Some(mark.first) {", "if false {"),
     ("pala", "        1 => Ok(Agreement::OneAhead),", "        1 | 2 => Ok(Agreement::OneAhead),"),
