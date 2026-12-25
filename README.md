@@ -45,6 +45,8 @@ Both have the same parts:
 | `watch` (Rust only) | The watchdog as a process of its own: the full stop made without the kernel, by a `stop` file, when the kernel goes silent or is gone |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
 | `bodies` (Rust only) | What the journal names by its digest, kept beside it one file each, named by the digest |
+| `kernel/things` | Things: bytes the kernel knows by their digest. Who may have one kept, who holds it, and that a message names only things its sender holds |
+| `store` (Rust only) | Where things are: a store no actor is given, and for each actor a directory it reads and one it writes |
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
 | `key` (Rust only) | The key a head file's marks are made with, so that a head file written without it is refused |
 | `profile` (Rust only) | The profile of events, with its version: what each event says, built in from `profile/pscript-events.json`, and a journal read back held against it |
@@ -97,6 +99,13 @@ Both have the same parts:
    digest is the same in every language.
 
 ## What it does not do yet
+
+- Things are kept and handed over, and nothing reads them: there is no
+  program here that turns a document or an image into text, no directory a
+  person puts files into, no labels on things, and nothing for what comes
+  as a stream. No actor in this repository that is a model uses things yet.
+  `--kept` does not look at the store. On Windows and macOS a run with
+  things has only been carried out by CI.
 
 - No model with learned weights has been run under it. The language actor
   has been run through the Palimpsests library and llama.cpp on model
