@@ -37,8 +37,11 @@ year on would have to know which version of the program wrote it.
   for one that was emptied on purpose, since anyone can empty a place.
   Where a place is to hold no mark, the key's holder writes there that it
   is void, after which mark and with that mark's hashes, so that it says
-  nothing in another journal's head file. Only a head file for no records
-  has a place never written.
+  nothing in another journal's head file.
+- The mark in the other place counts only if it is the mark before the
+  newest one, of the same journal. With a key a head file is begun once
+  the journal's first record is written: a mark for no records would be
+  the same for every journal of that key.
 - Reading a journal back without the key is refused when its marks say a
   key made them, unless that is asked for in so many words; it is then said
   that the marks were not checked.
@@ -89,6 +92,9 @@ year on would have to know which version of the program wrote it.
   a key it begins.
 - With both files removed, a run begins a new journal with the key, and
   nothing says that there was one before.
+- A loss of power between a journal's first record and the making of its
+  head file leaves a journal that is given a head file by hand, with the
+  key.
 - A key is for one journal. Another journal kept with the same key, put
   in this one's place with its head file, is the key's own as well.
 - The key is one secret for writing and for checking: whoever is given it
