@@ -137,14 +137,45 @@ fn a_journal_is_kept_with_a_key_from_its_first_record_or_not_at_all() {
         );
     }
     assert_eq!((fs::read(&path).unwrap(), fs::read(&head).unwrap()), before);
-    // One left while it was being made, for no records, is of one kind too.
-    for (made_with, taken_with) in [(None, Some(&ours)), (Some(&ours), None)] {
-        let dir = dir("from-first-made");
-        let (path, head) = (dir.join("journal.pala"), dir.join("journal.pala.head"));
-        drop(head::HeadFile::create(&head, &head::Mark::default(), made_with).unwrap());
-        assert!(PalaJournal::create_with_keyed_head(&path, &head, taken_with, [1; 16]).is_err());
-        drop(PalaJournal::create_with_keyed_head(&path, &head, made_with, [1; 16]).unwrap());
-    }
+    // With a key there is no head file for no records: it is begun once
+    // the first record is there, and says that nothing was in its other place.
+    let made = dir("from-first-made");
+    let (path, head) = (made.join("journal.pala"), made.join("journal.pala.head"));
+    let error = head::HeadFile::create(&head, &head::Mark::default(), Some(&ours)).unwrap_err();
+    assert!(
+        error.contains("once its journal's first record is there"),
+        "{error}"
+    );
+    assert!(!head.exists());
+    drop(PalaJournal::create_with_keyed_head(&path, &head, Some(&ours), [1; 16]).unwrap());
+    let held = head::read(&head, Some(&ours)).unwrap();
+    assert_eq!(
+        (held.mark.count, held.other_spoilt, held.keyed),
+        (1, false, Keyed::Checked)
+    );
+    assert_eq!(&fs::read(&head).unwrap()[..8], b"PSVOID\x00\x02");
+    assert_eq!(checked(&path, &head, Some(&ours)), Ok(Keyed::Checked));
+    // A head file there beside an empty journal is a journal that was removed.
+    fs::write(&path, b"").unwrap();
+    let error =
+        PalaJournal::create_with_keyed_head(&path, &head, Some(&ours), [2; 16]).unwrap_err();
+    assert!(
+        error.contains("the journal was removed or replaced"),
+        "{error}"
+    );
+    // Power lost after the first record and before the head file: the journal is given one.
+    fs::remove_file(&head).unwrap();
+    fs::remove_file(&path).unwrap();
+    drop(PalaJournal::create(&path, [1; 16]).unwrap());
+    assert!(PalaJournal::create_with_keyed_head(&path, &head, Some(&ours), [2; 16]).is_err());
+    assert_eq!(give_keyed_head(&path, &head, Some(&ours)).unwrap().count, 1);
+    drop(opened(&path, &head, Some(&ours), 2).unwrap());
+    // A head file made without a key for no records is as it was, and is not a key's.
+    let plain = dir("from-first-plain");
+    let (path, head) = (plain.join("journal.pala"), plain.join("journal.pala.head"));
+    drop(head::HeadFile::create(&head, &head::Mark::default(), None).unwrap());
+    assert!(PalaJournal::create_with_keyed_head(&path, &head, Some(&ours), [1; 16]).is_err());
+    drop(PalaJournal::create_with_keyed_head(&path, &head, None, [1; 16]).unwrap());
     // A journal begun without a head file can be given one that is kept with a key.
     let dir = dir("from-first-given");
     let (path, head) = (dir.join("journal.pala"), dir.join("journal.pala.head"));
@@ -524,22 +555,45 @@ fn a_record_the_key_never_marked_is_not_the_journals() {
     emptied(&head, PLACES[0]);
     assert_eq!(checked(&path, &head, None), Ok(Keyed::No));
 
-    // A head file for no records is the same for every journal of one key:
-    // the one record beside it is not the journal's until its mark is made.
-    let dir = dir("unmarked-first");
-    let (path, head) = (dir.join("journal.pala"), dir.join("journal.pala.head"));
-    drop(head::HeadFile::create(&head, &head::Mark::default(), Some(&ours)).unwrap());
-    drop(PalaJournal::create(&path, [7; 16]).unwrap());
-    unmarked(&path, &head);
-    assert!(PalaJournal::create_with_keyed_head(&path, &head, Some(&ours), [1; 16]).is_err());
-    assert!(
-        set_aside_torn_tail_with_keyed_head(&path, &head, Some(&ours))
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(fs::read(&path).unwrap(), b"");
-    drop(PalaJournal::create_with_keyed_head(&path, &head, Some(&ours), [1; 16]).unwrap());
-    assert_eq!(checked(&path, &head, Some(&ours)), Ok(Keyed::Checked));
+    // A whole mark of the key that is not the one before the newest is not
+    // one a writer left: of another journal, or of this one long ago.
+    let long: Vec<String> = (0..6).map(|n| format!("event {n}")).collect();
+    // (The mark before the one before is this journal's head file as it once was: both put back.)
+    for (records, taken_from) in [(7, 3), (7, 1), (6, 2), (5, 1)] {
+        // A journal of `records` records, and a mark for `taken_from` of another journal or of this one.
+        for own in [false, true] {
+            let (path, head) = written_of("unmarked-old", &long[..records - 1], Some(&ours));
+            let other: Vec<String> = (0..taken_from - 1).map(|n| format!("other {n}")).collect();
+            let from = if own {
+                &long[..taken_from - 1]
+            } else {
+                &other[..]
+            };
+            let (_, old_head) = written_of("unmarked-old-from", from, Some(&ours));
+            let at = PLACES[records % 2]; // where the newest mark is, and where a mark of that kind goes
+            assert_eq!(taken_from % 2, records % 2);
+            let old = fs::read(&old_head).unwrap()[at..at + PLACE].to_vec();
+            assert_eq!(&old[..8], b"PSHEAD\x00\x02");
+            let mut bytes = fs::read(&head).unwrap();
+            bytes[at..at + PLACE].copy_from_slice(&old);
+            fs::write(&head, &bytes).unwrap();
+            // With the last record there, it is one no mark stands for, beside a place that was spoilt.
+            assert!(
+                head::read(&head, Some(&ours)).unwrap().other_spoilt,
+                "{records} {taken_from} {own}"
+            );
+            unmarked(&path, &head);
+            // With the last record cut off, that cannot be told from a journal that never had it.
+            let shorter = written_of("unmarked-old-twin", &long[..records - 2], None).0;
+            fs::write(&path, fs::read(shorter).unwrap()).unwrap();
+            let error = checked(&path, &head, Some(&ours)).unwrap_err();
+            assert!(
+                error.contains("a last record may have been cut off"),
+                "{records} {taken_from} {own}: {error}"
+            );
+            assert!(opened(&path, &head, Some(&ours), 2).is_err());
+        }
+    }
 }
 
 // The run's program.
