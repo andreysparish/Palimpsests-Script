@@ -198,10 +198,66 @@ is begun with that user's session, and as the machine starts only where
 the user is set to linger (`loginctl enable-linger`).
 
 Paths with spaces or other characters a unit file gives a meaning to are
-refused. There is nothing yet for Windows or macOS to begin a run as the
-machine starts. The unit has been checked by `systemd-analyze verify` and
+refused. There is nothing yet for macOS to begin a run as the machine
+starts. The unit has been checked by `systemd-analyze verify` and
 its stop command carried out by hand against a run; it has not been run
 under systemd itself.
+
+## Beginning a run as the machine starts (Windows, Task Scheduler)
+
+In a prompt opened as an administrator:
+
+```
+pscript task C:\runs\site\run.json --program C:\pscript\pscript-run.exe -o run.xml
+pscript task C:\runs\site\run.json --ending -o end.xml
+schtasks /Create /TN "Palimpsests Script\site" /XML run.xml
+schtasks /Create /TN "Palimpsests Script\site end" /XML end.xml
+```
+
+Write the tasks with `-o`: the Task Scheduler reads a task's file in the
+form `-o` writes, and a shell's `>` may write another.
+
+The first task begins the run as the machine starts, whether or not
+anyone is signed in, as the user who made it (`--user` names another, and
+the task says who: look). It has nothing that begins a run again: no
+restart after a failure, no making up for a start that was missed, no
+second run beside one that goes on, no repeating, and no limit of time.
+While `stop` or `running` is there, `pscript-run` begins nothing and ends
+with 1.
+
+The Task Scheduler carries nothing out as the machine shuts down, so the
+second task does what a unit's stop command does: when a shutdown or a
+restart is asked for, it makes the `end` file, and the run ends in order
+and is begun again at the next start.
+
+What to know before relying on it:
+
+- The user needs the right "Log on as a batch job" (Local Security
+  Policy, User Rights Assignment). Administrators have it; an ordinary
+  user does not, and then the tasks are taken and never carried out.
+  Try once with `schtasks /Run /TN "Palimpsests Script\site"` and look at
+  `schtasks /Query /V /TN ...` for the last result.
+- With Fast Startup on, which is how Windows comes set, "Shut down" does
+  not end the system and the next power-on is not a start: the run was
+  asked to end, and is not begun again until a restart. Turn it off
+  (`powercfg /h off`) on a machine that is to begin a run by itself.
+- A shutdown that is asked for and then called off has already asked the
+  run to end. It ends, and nothing begins it again.
+- Windows gives a run little time. One that Windows ended before it had
+  ended in order leaves `running`, and is not begun until someone has
+  looked and removed it. So does "End" in the Task Scheduler: to end a
+  run in order, make the `end` file.
+- `--own` begins the run when its user signs in instead. Signing out then
+  ends the run without asking it to, and `running` is left.
+- The task is carried out with no network sign-in: a run kept on a
+  network drive is not reached. The run's programs are looked for as the
+  system looks for them at a start, not as in the prompt the task was
+  made in: name them whole in the run's file.
+
+The Task Scheduler takes both tasks as written; that is tried on every
+change. Neither has been carried out by it: not at a start of a machine,
+and not at a shutdown. Whether an actor's process is confined as it
+should be when the run is begun this way has not been tried.
 
 ## What a run ends with
 
