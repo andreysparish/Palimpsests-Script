@@ -14,12 +14,15 @@ use serde_json::{json, Map, Value};
 
 use crate::canon;
 use crate::error::Error;
-use crate::model::{ActorClass, ActorManifest, OnStop, Schema, FIELD_TYPES};
+use crate::model::{
+    is_field_type, is_type_pattern, type_matches, ActorClass, ActorManifest, OnStop, Schema,
+    MAX_THING_BYTES,
+};
 
 pub const ALL: &str = "@all";
 
 /// What a budget can count. An unknown name would be a rule that never fires.
-pub const COUNTERS: [&str; 8] = [
+pub const COUNTERS: [&str; 9] = [
     "messages",
     "steps",
     "tool_calls",
@@ -28,6 +31,7 @@ pub const COUNTERS: [&str; 8] = [
     "signals",
     "stop_requests",
     "denials",
+    "things",
 ];
 
 // A budget that could never fire would bound nothing, so its numbers are kept sane.
@@ -95,6 +99,15 @@ pub struct ToolRule {
     pub returns_untrusted: bool,
 }
 
+/// Who may have the kernel keep a thing: of which kinds, and how large.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThingRule {
+    pub actors: Names,
+    /// Media types, or patterns of them: `image/png`, `image/*`, `*/*`.
+    pub types: Names,
+    pub max_bytes: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalRule {
     pub senders: Names,
@@ -135,6 +148,7 @@ pub struct Policy {
     pub messages: Vec<MessageRule>,
     pub boards: Vec<BoardRule>,
     pub tools: Vec<ToolRule>,
+    pub things: Vec<ThingRule>,
     pub signals: Vec<SignalRule>,
     pub stop_requests: Vec<StopRequestRule>,
     pub stops: Vec<StopRule>,
@@ -148,7 +162,7 @@ impl Policy {
             .iter()
             .map(|(name, schema)| (name, &schema.fields))
             .collect();
-        canon::digest(&json!({
+        let mut rules = json!({
             "version": self.version,
             "schemas": schemas,
             "messages": self.messages.iter().map(|r| json!([r.senders, r.receivers, r.schema, r.hold])).collect::<Vec<_>>(),
@@ -162,7 +176,18 @@ impl Policy {
             "stops": self.stops.iter().map(|r| {
                 json!([r.target, r.level.name(), r.budget, r.over, r.window_ms, r.signal])
             }).collect::<Vec<_>>(),
-        }))
+        });
+        // A policy with no rule for things is the policy it was before there
+        // were any: its digest does not change.
+        if !self.things.is_empty() {
+            let things: Vec<Value> = self
+                .things
+                .iter()
+                .map(|r| json!([r.actors, r.types, r.max_bytes]))
+                .collect();
+            rules["things"] = json!(things);
+        }
+        canon::digest(&rules)
     }
 
     // Each lookup returns the index of the matching rule, or None when
@@ -183,6 +208,12 @@ impl Policy {
         self.tools
             .iter()
             .position(|r| r.actors.contains(actor) && r.tool == tool)
+    }
+
+    pub fn thing_rule(&self, actor: &str, kind: &str) -> Option<usize> {
+        self.things.iter().position(|r| {
+            r.actors.contains(actor) && r.types.iter().any(|pattern| type_matches(pattern, kind))
+        })
     }
 
     pub fn signal_rule(&self, actor: &str, signal: &str) -> Option<usize> {
@@ -302,7 +333,7 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
                 let mut out = BTreeMap::new();
                 for (field, kind) in fields {
                     match kind.as_str() {
-                        Some(kind) if FIELD_TYPES.contains(&kind) => {
+                        Some(kind) if is_field_type(kind) => {
                             out.insert(field.clone(), kind.to_string())
                         }
                         _ => {
@@ -332,7 +363,14 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
     };
     only(
         allow,
-        &["message", "board", "tool", "signal", "stop_request"],
+        &[
+            "message",
+            "board",
+            "tool",
+            "thing",
+            "signal",
+            "stop_request",
+        ],
         "[allow]",
     )?;
 
@@ -386,6 +424,37 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
             actors: names(rule.get("actor"), &place)?,
             tool,
             returns_untrusted: flag(rule, "returns_untrusted", true, &place)?,
+        });
+    }
+
+    let mut things = Vec::new();
+    for (i, rule) in tables(allow.get("thing"), "allow.thing")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.thing[{i}]");
+        only(rule, &["actor", "types", "max_bytes"], &place)?;
+        let types = names(rule.get("types"), &place)
+            .ok()
+            .filter(|types| types.iter().all(|kind| is_type_pattern(kind)))
+            .ok_or_else(|| {
+                bad(format!(
+                    "{place}: `types` is a media type or a list of them, as \"image/png\", \"image/*\" or \"*/*\""
+                ))
+            })?;
+        let max_bytes = rule
+            .get("max_bytes")
+            .and_then(integer)
+            .filter(|bytes| (1..=MAX_THING_BYTES).contains(bytes))
+            .ok_or_else(|| {
+                bad(format!(
+                    "{place}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}"
+                ))
+            })?;
+        things.push(ThingRule {
+            actors: names(rule.get("actor"), &place)?,
+            types,
+            max_bytes,
         });
     }
 
@@ -501,6 +570,7 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         messages,
         boards,
         tools,
+        things,
         signals,
         stop_requests,
         stops,
@@ -656,6 +726,21 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
             found.push(Finding {
                 code: "quarantine",
                 text: format!("{place}: {id:?} reads untrusted data and may not call tools"),
+            });
+        }
+    }
+
+    for (i, rule) in policy.things.iter().enumerate() {
+        let place = format!("allow.thing[{i}]");
+        known(&mut found, &actors, &rule.actors, &place, false);
+        // A policy made without the parser is held to what the parser holds one to.
+        if rule.types.is_empty()
+            || !rule.types.iter().all(|kind| is_type_pattern(kind))
+            || !(1..=MAX_THING_BYTES).contains(&rule.max_bytes)
+        {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its types or its size are not ones a rule can have"),
             });
         }
     }
