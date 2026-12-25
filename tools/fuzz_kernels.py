@@ -17,8 +17,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from gen_vectors import ACTORS, HELD, POLICY, changed
+from gen_vectors import ACTORS, HELD, POLICY, actor, changed
 from palimpsests_script.script import run_script  # found through gen_vectors, with or without an install
+from vectors_things import d, thing_parts
 
 ROOT = Path(__file__).resolve().parent.parent
 REPLAY = ROOT / "kernel" / "target" / "release" / "pscript-replay"
@@ -186,7 +187,86 @@ def budgeted(rng: random.Random) -> dict:
     return changed(stop=stops)
 
 
+THING_POLICY, THING_ACTORS = thing_parts(POLICY, actor)
+THING_TYPES = ["image/png", "image/png", "image/jpeg", "text/plain", "application/pdf", "image/*", "x"]
+THING_SCHEMAS = [("planner", "worker", "pic/1"), ("planner", "worker", "any/1"), ("planner", "worker", "two/1")]
+
+
+def a_thing(rng: random.Random) -> object:
+    """A digest out of a few, so that the same thing comes up again; now and then something that is not one."""
+    if rng.random() < 0.06:
+        return rng.choice(["", "no", d(1).upper(), d(1)[:63], 7, None, [d(1)]])
+    return d(rng.randrange(5))
+
+
+def thing_op(rng: random.Random) -> dict:
+    pick = rng.choice
+    who = pick(["planner", "planner", "worker", "worker", "holder", pick(NAMES)])
+    roll = rng.random()
+    if roll < 0.30:
+        digest = a_thing(rng)
+        size = pick([0, 10, 10, 10, 11, 1000, 1001, (1 << 40) + 1])
+        return {
+            "op": "put",
+            "actor": who,
+            "digest": digest if isinstance(digest, str) else "x",
+            "type": pick(THING_TYPES),
+            "size": size,
+        }
+    if roll < 0.40:
+        digest = a_thing(rng)
+        return {"op": "drop", "actor": who, "digest": digest if isinstance(digest, str) else "x"}
+    if roll < 0.70:
+        sender, to, schema = pick([*THING_SCHEMAS, ("worker", "planner", "any/1"), ("worker", "planner", "any/1")])
+        if rng.random() < 0.1:
+            sender, to = who, pick(NAMES)
+        fields = {"pic/1": {"note": "n", "image": a_thing(rng)}, "any/1": {"it": a_thing(rng)}}
+        fields["two/1"] = {"a": a_thing(rng), "b": a_thing(rng)}
+        return {"op": "send", "from": sender, "to": to, "schema": schema, "body": fields[schema]}
+    if roll < 0.88:
+        return {"op": "recv", "actor": pick(["worker", "planner", who])}
+    if roll < 0.89:
+        return {"op": "journal", "fail_give": True}
+    if roll < 0.90:
+        return {"op": "refuse_thing", "actor": who, "reason": pick(["too large", "", "no file"])}
+    if roll < 0.91:
+        return {"op": "ask_put", "actor": who, "type": pick(THING_TYPES)}
+    if roll < 0.92:
+        digest = a_thing(rng)
+        kept = {"op": "kept", "actor": who, "digest": digest if isinstance(digest, str) else "x"}
+        return {**kept, "type": pick(THING_TYPES), "size": pick([0, 10, 11, 1001])}
+    if roll < 0.94:
+        which = pick(["approve", "reject", "replace", "replace"])
+        return {"op": which, "hold": rng.randrange(6), "operator": "op", "body": {"note": "r", "image": a_thing(rng)}}
+    return one_op(rng)
+
+
+def thing_script(rng: random.Random, number: int) -> dict:
+    """A script that is mostly things: kept, dropped, named in messages, handed over."""
+    policy = json.loads(json.dumps(THING_POLICY))
+    if rng.random() < 0.5:
+        policy["allow"]["message"] = [
+            {**rule, "hold": rule["schema"] == "pic/1"} for rule in policy["allow"]["message"]
+        ]
+    if rng.random() < 0.5:
+        level = rng.choice(["pause", "stop", "emergency"])
+        target = rng.choice(["planner", "worker", "@all"])
+        when = {"budget": "things", "over": rng.choice([1, 2, 5]), "window_ms": rng.choice([1, 1000])}
+        policy["stop"].append({"when": when, "target": target, "level": level})
+    ops, now = [{"op": "start", "t": 0}], 0
+    for _ in range(rng.randrange(5, 80)):
+        now += rng.choice([0, 1, 1_000, 1_000_000, 1_000_000, 700_000_000])
+        if rng.random() < 0.04:
+            ops.extend({**op, "t": now} for op in REPAIR[rng.randrange(3) :])
+        else:
+            ops.append({**thing_op(rng), "t": now})
+    return {"name": f"random {number} (things)", "policy": policy, "actors": THING_ACTORS, "ops": ops}
+
+
 def one_script(rng: random.Random, number: int) -> dict:
+    # One script in four is mostly things.
+    if rng.random() < 0.25:
+        return thing_script(rng, number)
     ops, now = [{"op": "start", "t": 0}], 0
     # One script in three is mostly steps, under budgets made for it.
     stepping = rng.random() < 0.34
