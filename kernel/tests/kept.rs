@@ -90,7 +90,8 @@ fn what_a_run_records_by_its_digest_is_kept_and_can_be_looked_at_again() {
     let call = json!({"op": "tool_call", "tool": "search", "args": {"q": "що"}});
     let result = json!({"op": "tool_result", "call": 0, "result": ["знайдено", 2]});
     let steps = json!([send("go"), send("go"), send("ще раз"), patch, call, result]);
-    let file = described(&dir, steps, |_| ());
+    // The worker is there for long enough to be sent to, however slow the disk is.
+    let file = described_for(&dir, steps, 4000, |_| ());
     let (code, said) = pscript_run(&[file.to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
     let kept = dir.join("journal.pala.bodies");
