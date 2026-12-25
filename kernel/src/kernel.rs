@@ -39,6 +39,8 @@ use crate::model::{ActorClass, ActorManifest, Message, OnStop, UNTRUSTED_PREFIX}
 use crate::policy::{check, Policy, StopLevel, ALL};
 use crate::watchdog::{StopTarget, Watchdog};
 
+mod things;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 const NOT_TEXT: &str = "(not text)";
@@ -146,6 +148,8 @@ struct Run {
     gone: BTreeSet<usize>,
     /// Actors whose call was refused, and recorded, since they were last stopped.
     refused: BTreeSet<usize>,
+    /// The things each actor holds or held: as what kind, how large, and whether it still does.
+    holds: BTreeMap<usize, BTreeMap<String, (String, i64, bool)>>,
 }
 
 impl Run {
@@ -849,7 +853,10 @@ impl<J: Journal> Kernel<J> {
             let extra = json!({"to": message.to, "schema": message.schema});
             return Err(self.deny(sender, "message", "no rule allows it", extra));
         };
-        if let Some(fault) = self.body_fault(&message.schema, &message.body) {
+        let fault = self
+            .body_fault(&message.schema, &message.body)
+            .or_else(|| self.things_fault(sender, &message.schema, &message.body));
+        if let Some(fault) = fault {
             return Err(self.deny(
                 sender,
                 "message",
@@ -890,7 +897,11 @@ impl<J: Journal> Kernel<J> {
             return Ok(None);
         };
         let delivered = json!({"to": actor, "from": message.sender, "digest": message.digest(), "labels": message.labels});
+        let (things, labels) = (self.things_of(message), message.labels.clone());
+        // The things first, the message last: it is delivered once, with all it names.
+        self.give_all(i, &labels, &things)?;
         self.record(j::DELIVERED, delivered)?;
+        self.hold_given(i, things);
         let Some(message) = self.run.queues[i].pop_front() else {
             return Ok(None);
         };
@@ -952,11 +963,19 @@ impl<J: Journal> Kernel<J> {
     /// Deliver the operator's version instead. Both digests are recorded; labels are kept.
     pub fn replace(&mut self, hold: i64, operator: &str, body: Map<String, Value>) -> Result<()> {
         let to = self.held_for(hold, operator)?;
-        let (schema, was) = match self.run.held.get(&hold) {
-            Some(held) => (held.message.schema.clone(), held.message.digest()),
+        let (schema, was, from) = match self.run.held.get(&hold) {
+            Some(held) => (
+                held.message.schema.clone(),
+                held.message.digest(),
+                held.message.sender.clone(),
+            ),
             None => return Err(Error::Script(format!("no held message {hold}"))),
         };
-        if let Some(fault) = self.body_fault(&schema, &body) {
+        // An operator's version names no thing the sender could not have named.
+        let fault = self
+            .body_fault(&schema, &body)
+            .or_else(|| self.things_fault(&from, &schema, &body));
+        if let Some(fault) = fault {
             let by = format!("operator:{operator}");
             return Err(self.deny(
                 &by,
