@@ -219,10 +219,12 @@ impl<J: Journal> Kernel<J> {
         let Some(schema) = self.policy.schemas.get(&message.schema) else {
             return Vec::new();
         };
-        let held = self
-            .index
-            .get(&message.sender)
-            .and_then(|i| self.run.holds.get(i));
+        // A file that came in is held by nobody in the run until it is delivered.
+        let from = match message.sender.as_str() {
+            super::files::INTAKE => Some(&super::files::INTAKE_AT),
+            sender => self.index.get(sender),
+        };
+        let held = from.and_then(|i| self.run.holds.get(i));
         let about = message.digest();
         let mut given: Vec<(String, (String, i64), Value)> = Vec::new();
         for (_, digest) in schema.things(&message.body) {
