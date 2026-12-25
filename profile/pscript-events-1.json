@@ -1,0 +1,118 @@
+{
+  "profile": "pscript-events",
+  "version": 1,
+  "status": "Fixed at release 0.1.0: what this version says does not change. A change to what an event says is a new version, and a journal is held against the version its events name.",
+  "body": "The body of an EVENT record is one JSON table: \"kind\", one of the events below; \"fields\", what that event says; \"profile\", this profile's name and version as \"pscript-events/1\"; and \"clock_ns\" only when the kernel's clock read something other than the time in the record's header. A record's place in the run is its header's: its number and its time are not repeated in the body.",
+  "types": {
+    "text": "a JSON string",
+    "int": "a JSON whole number",
+    "count": "a JSON whole number that is not below zero",
+    "bool": "true or false",
+    "digest": "64 lowercase hexadecimal digits: the SHA-256 of the canonical JSON of what is named",
+    "texts": "a JSON list of strings",
+    "set:NAME": "a string that is one of the set of that name below",
+    "?": "after any of these: or null"
+  },
+  "sets": {
+    "class": ["deliberative", "reactive", "perception", "tool", "fallback", "operator"],
+    "on_stop": ["halt", "hold", "switch"],
+    "level": ["pause", "stop", "switch", "emergency"],
+    "state": ["running", "paused", "holding", "switched", "stopped", "killed"]
+  },
+  "events": {
+    "policy_loaded": {
+      "says": "A run begins under this policy. \"run\" counts the runs of this kernel from 1.",
+      "fields": {"digest": "digest", "run": "count", "version": "count"}
+    },
+    "actor_started": {
+      "says": "An actor is taken into the run, with the digest of its manifest and what a stop does to it.",
+      "fields": {"actor": "text", "class": "set:class", "fallback": "text?", "manifest": "digest", "on_stop": "set:on_stop", "reads_untrusted": "bool"}
+    },
+    "message": {
+      "says": "A message was allowed by the rule of that number and is on its way; \"digest\" names its body.",
+      "fields": {"digest": "digest", "from": "text", "labels": "texts", "rule": "count", "schema": "text", "to": "text"}
+    },
+    "message_held": {
+      "says": "A message was allowed and is held for an operator under that hold's number.",
+      "fields": {"digest": "digest", "from": "text", "hold": "count", "labels": "texts", "rule": "count", "schema": "text", "to": "text"}
+    },
+    "message_released": {
+      "says": "An operator let a held message go on.",
+      "fields": {"hold": "count", "operator": "text"}
+    },
+    "message_rejected": {
+      "says": "A held message was not let go on, by an operator or because it could no longer be.",
+      "fields": {"hold": "count", "operator": "text", "reason": "text"}
+    },
+    "message_replaced": {
+      "says": "An operator put another body in a held message's place: the digest it had and the one it has.",
+      "fields": {"hold": "count", "now": "digest", "operator": "text", "was": "digest"}
+    },
+    "delivered": {
+      "says": "A message was handed to the actor it was for.",
+      "fields": {"digest": "digest", "from": "text", "labels": "texts", "to": "text"}
+    },
+    "denied": {
+      "says": "Something an actor or an operator asked for was refused: what it was, why, and what it was about.",
+      "fields": {"actor": "text?", "reason": "text", "what": "text"},
+      "may": {"area": "text", "call": "count?", "hold": "count", "labels": "texts", "schema": "text", "signal": "text", "to": "text", "tool": "text"}
+    },
+    "board_patch": {
+      "says": "An actor wrote to an area of the board; \"digest\" names what it wrote.",
+      "fields": {"actor": "text", "area": "text", "digest": "digest", "labels": "texts"}
+    },
+    "board_read": {
+      "says": "An actor read a key of an area of the board: whether it was there, and how old it was.",
+      "fields": {"actor": "text", "age_ns": "int?", "area": "text", "key": "text", "labels": "texts", "present": "bool"}
+    },
+    "tool_call": {
+      "says": "An actor's call of a tool was allowed by the rule of that number; \"digest\" names its arguments.",
+      "fields": {"actor": "text", "call": "count", "digest": "digest", "labels": "texts", "rule": "count", "tool": "text"}
+    },
+    "tool_result": {
+      "says": "The result of an open call was recorded; \"digest\" names it.",
+      "fields": {"actor": "text", "call": "count", "digest": "digest", "labels": "texts"}
+    },
+    "signal": {
+      "says": "An actor raised a signal the policy lets it raise.",
+      "fields": {"actor": "text", "detail": "text", "signal": "text"}
+    },
+    "stop_request": {
+      "says": "A stop of an actor was asked for, by an actor or an operator.",
+      "fields": {"by": "text", "level": "set:level", "target": "text", "why": "text"}
+    },
+    "stop_refused": {
+      "says": "A stop that was asked for did not take effect, and why.",
+      "fields": {"by": "text", "level": "set:level", "reason": "text", "target": "text"}
+    },
+    "stop_effect": {
+      "says": "The kernel changed an actor's state: what caused it, under which rule if any, and whom control went to if it was handed over.",
+      "fields": {"actor": "text", "cause": "text", "rule": "count?", "state": "set:state", "was": "set:state"},
+      "may": {"to": "text?"}
+    },
+    "resumed": {
+      "says": "An operator set an actor going again from the state it was in.",
+      "fields": {"actor": "text", "operator": "text", "was": "set:state"}
+    },
+    "full_stop": {
+      "says": "The full stop: who or what caused it and by which way, who was brought to a safe state, who was killed, and who it spares.",
+      "fields": {"killed": "texts", "left_running": "texts", "operator": "text", "safe": "texts", "stopped_at_ns": "int", "via": "text"}
+    },
+    "full_stop_reset": {
+      "says": "An operator lifted the full stop.",
+      "fields": {"operator": "text"}
+    },
+    "journal_recovered": {
+      "says": "An operator took the journal up again after it could not be written.",
+      "fields": {"operator": "text"}
+    },
+    "actor_exit": {
+      "says": "An actor is no longer part of the run, and why.",
+      "fields": {"actor": "text", "reason": "text"}
+    },
+    "run_ended": {
+      "says": "The last record of a run: how it ended, and who was still there and was ended with it. A run without it was cut off.",
+      "fields": {"ended_with_it": "texts", "how": "text", "run": "count"}
+    }
+  }
+}
