@@ -157,6 +157,16 @@ after the fact.
   together, which the telling of earlier exits must not turn in a circle;
   the profiles run with a model that has learned weights, and whether the
   time their actors wait is enough for one.
+- Left open by the second look at the language actor, its tools and the
+  profiles (review 0024): a description of an actor with a name that is
+  not text still ends its program with a trace, not with words; an actor
+  that opens an exchange is told to "reply to" someone who has not
+  written; a run that could not be made leaves the directories above it
+  that were made for it; every actor of a made run may write all of
+  `out`, another's report included; `tools/model_run.py` and
+  `tools/make_gguf.py` have no tests; a model whose maker added a token
+  for a common word reads that word as its letters; an added token of one
+  character is still read as itself.
 - Left open by review 0023: the mark for no records is the same for
   every journal of one key, and beside an emptied journal it passes; with
   both files removed a run begins a new journal and nothing says there
@@ -164,11 +174,22 @@ after the fact.
   and not judged; `via`, `how`, `cause`, `what` and `reason` are any
   text; what a loss of power really leaves in a head file kept with a
   key was built by hand and not tried; that the opening after a failed
-  write empties a spoilt place before it cuts is not reached by any test.
-- An independent pass over the fixes of reviews 0016 to 0020 and 0022, the
-  fixes that followed the second pass of review 0023, and
-  over what followed the second pass of review 0021: the option taken out,
-  and each profile kept whole in one file.
+  write empties a spoilt place before it cuts is not reached by any test,
+  nor that a failed mark is taken back only when the head file holds the
+  mark before; that opening is refused for good when a mark reached the
+  head file, its write said it had not, and the other place is spoilt.
+- Left open by the second look at the fixes (review 0024): what a run
+  owed its journal when the journal failed before a full stop is written
+  after the run's last record, in both kernels; after a full stop made
+  because the kernel went silent, the last record names an actor the
+  watchdog had ended already; `--kept` goes by the journal alone, and
+  does not say so; the numbers of the refused system calls are held
+  against their own table; a path is looked at and then opened by name;
+  no test reaches a journal that fails together with a full stop, a stop
+  that appears while a run is being closed, a mark left after an end
+  that could not be recorded.
+- A look, by someone other than their author, at the fixes of review
+  0024 and of rows 19 to 21 of review 0023.
 
 ## Not started on purpose
 
