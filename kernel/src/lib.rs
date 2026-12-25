@@ -21,6 +21,7 @@ pub mod profile;
 pub mod run;
 #[cfg(feature = "harness")]
 pub mod script;
+pub mod store;
 pub mod watch;
 pub mod watchdog;
 pub mod wire;
