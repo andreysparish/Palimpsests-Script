@@ -55,6 +55,37 @@ fn shape(name: &str) -> Option<Shape> {
             &[("labels", Texts)],
         ),
         "recv" | "bad_request" | "step" => (&[("actor", Text)], &[]),
+        "put" => (
+            &[
+                ("actor", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+            ],
+            &[],
+        ),
+        "ask_put" => (&[("actor", Text), ("type", Text)], &[]),
+        "kept" => (
+            &[
+                ("actor", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+            ],
+            &[],
+        ),
+        "drop" => (&[("actor", Text), ("digest", Text)], &[]),
+        "arrive" => (
+            &[
+                ("name", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+            ],
+            &[],
+        ),
+        "emit" => (&[("actor", Text), ("name", Text), ("digest", Text)], &[]),
+        "refuse_thing" => (&[("actor", Text), ("reason", Text)], &[]),
         "approve" | "reject" => (&[("hold", Id), ("operator", Text)], &[]),
         "replace" => (&[("hold", Id), ("operator", Text), ("body", Table)], &[]),
         "board_patch" => (&[("actor", Text), ("area", Text), ("patch", Table)], &[]),
@@ -77,7 +108,14 @@ fn shape(name: &str) -> Option<Shape> {
         "end_run" => (&[("how", Text)], &[]),
         "journal" => (
             &[],
-            &[("broken", Flag), ("fail_kind", Text), ("fail_keep", Flag)],
+            &[
+                ("broken", Flag),
+                ("fail_kind", Text),
+                ("fail_keep", Flag),
+                ("fail_give", Flag),
+                ("fail_leave", Flag),
+                ("fail_left", Flag),
+            ],
         ),
         _ => return None,
     })
@@ -192,6 +230,40 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
             }),
         "bad_request" => Err(kernel.refuse_call(text(op, "actor")?)),
         "step" => kernel.step(text(op, "actor")?).map(|()| Value::Null),
+        "put" => kernel
+            .put(
+                text(op, "actor")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+            )
+            .map(done),
+        "ask_put" => kernel
+            .ask_put(text(op, "actor")?, text(op, "type")?)
+            .map(|most| json!(most)),
+        "kept" => kernel
+            .kept(
+                text(op, "actor")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+            )
+            .map(done),
+        "drop" => kernel
+            .drop_thing(text(op, "actor")?, text(op, "digest")?)
+            .map(done),
+        "arrive" => kernel
+            .arrive(
+                text(op, "name")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+            )
+            .map(|to| json!(to)),
+        "emit" => kernel
+            .emit(text(op, "actor")?, text(op, "name")?, text(op, "digest")?)
+            .map(|written| json!(written)),
+        "refuse_thing" => Err(kernel.refuse_thing(text(op, "actor")?, text(op, "reason")?)),
         "approve" => kernel
             .approve(id(op, "hold")?, text(op, "operator")?)
             .map(done),
@@ -278,6 +350,18 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 .map(str::to_string);
             journal.fail_keep = op
                 .get("fail_keep")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.fail_give = op
+                .get("fail_give")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.fail_leave = op
+                .get("fail_leave")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.fail_left = op
+                .get("fail_left")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             Ok(Value::Null)
