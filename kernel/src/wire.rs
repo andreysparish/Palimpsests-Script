@@ -20,8 +20,18 @@
 //!
 //! `r` is `ok`, or the fixed name of what the call failed with. The calls an
 //! actor has are `send`, `recv`, `board_patch`, `board_read`, `tool_call`,
-//! `tool_result`, `request_stop`, `signal` and `step`. There is no call
-//! here for anything an operator does.
+//! `tool_result`, `request_stop`, `signal` and `step`, and where the run keeps
+//! things, `put` and `drop`. There is no call here for anything an operator
+//! does.
+//!
+//! `put` has the kernel keep a thing: `{"op": "put", "name": "page.png",
+//! "type": "image/png"}` names a file the actor wrote into its `out`
+//! directory and says what it is. The answer's value is the thing's digest
+//! and its size, and the actor holds it. `drop` gives a thing up by its
+//! digest. `file_out` has a thing the actor holds written out of the run as
+//! a file: `{"op": "file_out", "name": "report.md", "digest": "..."}`, and
+//! the answer says the name it was written under. The bytes never come
+//! through here: see `store`.
 //!
 //! `step` is how an actor whose work comes in small steps (a language
 //! model's tokens) asks before each one whether it may go on. It is
@@ -48,6 +58,7 @@ use crate::journal::Journal;
 use crate::kernel::Kernel;
 use crate::model::Message;
 use crate::policy::StopLevel;
+use crate::store::{Taken, Things};
 
 /// The largest request an actor may send.
 pub const MAX_REQUEST: usize = 256 << 10;
@@ -108,6 +119,9 @@ fn keys(call: &str) -> Option<(&'static [&'static str], &'static [&'static str])
         "request_stop" => (&["target", "level"], &["why"]),
         "signal" => (&["signal"], &["detail"]),
         "step" => (&[], &[]),
+        "put" => (&["name", "type"], &[]),
+        "drop" => (&["digest"], &[]),
+        "file_out" => (&["name", "digest"], &[]),
         _ => return None,
     })
 }
@@ -140,6 +154,7 @@ impl<'a> Request<'a> {
 /// `None` if the request is not written the way its call is written.
 fn call<J: Journal>(
     kernel: &mut Kernel<J>,
+    things: Option<(&Things, &mut dyn FnMut())>,
     actor: &str,
     request: &Map<String, Value>,
 ) -> Option<Result<Value, Error>> {
@@ -168,7 +183,20 @@ fn call<J: Journal>(
             };
             kernel.send(message).map(|hold| json!(hold))
         }
-        "recv" => kernel.recv(actor).map(|message| match message {
+        "recv" => {
+            // What the next message names is put where the actor reads it
+            // before the kernel is asked. If it cannot be, the kernel finds
+            // it missing and hands nothing over.
+            if let Some((things, beat)) = things {
+                for digest in kernel.next_things(actor) {
+                    if things.give(actor, &digest, beat).is_err() {
+                        break;
+                    }
+                }
+            }
+            kernel.recv(actor)
+        }
+        .map(|message| match message {
             None => Value::Null,
             Some(message) => json!({"from": message.sender, "schema": message.schema, "body": message.body, "labels": message.labels}),
         }),
@@ -183,8 +211,91 @@ fn call<J: Journal>(
             .map(|stopped| json!(stopped)),
         "signal" => kernel.signal(actor, r.text("signal")?, r.text_or("detail", "")?).map(done),
         "step" => kernel.step(actor).map(done),
+        // A run that keeps no things has no such calls.
+        "put" => {
+            let (things, beat) = things?;
+            put(kernel, things, beat, actor, r.text("name")?, r.text("type")?)
+        }
+        // The bytes are written out by whoever keeps the run's things: the kernel asks it to.
+        "file_out" => {
+            let (name, digest) = (r.text("name")?, r.text("digest")?);
+            // The long part first, while the kernel can say that it is alive: a copy of
+            // the thing is made ready, if as things stand it may leave. Whether it does
+            // is the kernel's to say, and what was made ready for nothing is given up.
+            let store = things.map(|(things, beat)| {
+                if kernel.may_emit(actor, name, digest) {
+                    let _ = things.ready(digest, beat);
+                }
+                things
+            });
+            let written = kernel.emit(actor, name, digest);
+            if let (Err(_), Some(things)) = (&written, store) {
+                things.unready(digest);
+            }
+            written.map(|written| json!({"as": written}))
+        }
+        "drop" => {
+            let (things, _) = things?;
+            let digest = r.text("digest")?;
+            kernel
+                .drop_thing(actor, digest)
+                .map(|()| things.drop_from(actor, digest))
+                .map(done)
+        }
         _ => return None,
     })
+}
+
+/// Read the file an actor named into the store and have the kernel know it.
+///
+/// The kernel is asked first: it counts the asking, and says how much may
+/// be read for this actor and this kind. No file is read for an actor that
+/// is not running or has no rule for the kind. Then at most that much is
+/// read, and the kernel is given what was measured.
+fn put<J: Journal>(
+    kernel: &mut Kernel<J>,
+    things: &Things,
+    beat: &mut dyn FnMut(),
+    actor: &str,
+    name: &str,
+    kind: &str,
+) -> Result<Value, Error> {
+    let limit = kernel.ask_put(actor, kind)?;
+    let taken = things
+        .take(actor, name, u64::try_from(limit).unwrap_or(0), beat)
+        .map_err(|why| {
+            // The store failing is not the actor's doing, and is said on the record all the same.
+            match kernel.refuse_thing(actor, "the store could not keep it") {
+                Error::Denied { .. } => Error::Script(why),
+                other => other,
+            }
+        })?;
+    let (digest, size, new) = match taken {
+        Taken::Kept { digest, size, new } => (digest, size, new),
+        Taken::BadName => return Err(kernel.refuse_thing(actor, "not named as one file is")),
+        Taken::NotAFile => {
+            return Err(kernel.refuse_thing(actor, "nothing that is a file stands under the name"))
+        }
+        Taken::TooLarge => return Err(kernel.refuse_thing(actor, "larger than its rule allows")),
+    };
+    match kernel.kept(
+        actor,
+        &digest,
+        kind,
+        i64::try_from(size).unwrap_or(i64::MAX),
+    ) {
+        Ok(()) => {
+            things.taken(actor, name);
+            Ok(json!({"digest": digest, "size": size}))
+        }
+        Err(error) => {
+            // Read into the store and then not allowed: if nobody holds it, it is not left there.
+            if new && !kernel.held(&digest) {
+                things.forget(&digest);
+            }
+            Err(error)
+        }
+    }
 }
 
 /// Answer one request frame from the actor a channel belongs to.
@@ -193,6 +304,18 @@ fn call<J: Journal>(
 /// this function, who knows which channel the frame arrived on; nothing in
 /// the frame can change it.
 pub fn serve<J: Journal>(kernel: &mut Kernel<J>, actor: &str, frame: &[u8]) -> Vec<u8> {
+    serve_with(kernel, None, actor, frame)
+}
+
+/// As `serve`, in a run that keeps things: with where they are kept, and
+/// what to call while a long file is read so that it does not look like
+/// silence.
+pub fn serve_with<J: Journal>(
+    kernel: &mut Kernel<J>,
+    things: Option<(&Things, &mut dyn FnMut())>,
+    actor: &str,
+    frame: &[u8],
+) -> Vec<u8> {
     let request = match serde_json::from_slice::<Value>(frame) {
         Ok(Value::Object(request)) if canon::is_plain_table(&request) => Some(request),
         _ => None,
@@ -204,7 +327,7 @@ pub fn serve<J: Journal>(kernel: &mut Kernel<J>, actor: &str, frame: &[u8]) -> V
     let outcome = match request
         .as_ref()
         .filter(|_| id.is_some())
-        .and_then(|request| call(kernel, actor, request))
+        .and_then(|request| call(kernel, things, actor, request))
     {
         Some(outcome) => outcome,
         None => Err(match kernel.refuse_call(actor) {
