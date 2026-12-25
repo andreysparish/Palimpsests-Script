@@ -13,9 +13,12 @@
 //! - `{"stub": "env", "name": "..."}`: note what that environment variable holds;
 //! - `{"stub": "child", "pid_file": "..."}`: start a process of its own and write its id there;
 //! - `{"stub": "sleep", "ms": n}`;
+//! - `{"stub": "make", "path": "...", "text": "..."}`: write that text into a file there, and note `"done"` or `"refused"`
+//!   (with `"times": n`, the text that many times over);
+//! - `{"stub": "text", "path": "..."}`: note what the file there holds, or null if it cannot be read as text;
 //! - `{"stub": "try", ...}`: try something the operating system may refuse, and note `"done"` or
 //!   `"refused"`: `"read": path`, `"write": path` (a file is made there), `"append": path` (to a file that is there), `"remove": path`,
-//!   `"connect": "host:port"` (TCP), `"datagram": "host:port"` (UDP), `"local": path` (a local socket
+//!   `"link": [file, name]` (a second name for a file), `"connect": "host:port"` (TCP), `"datagram": "host:port"` (UDP), `"local": path` (a local socket
 //!   that has that name), `"pair": "stream"` or `"pair": "datagram"` (two local sockets joined), or `"run": [program, argument, ...]` (done if it ends well).
 //!
 //! The answers it got are written to the second file when the list is done.
@@ -151,6 +154,15 @@ fn run(steps: &[Value]) -> Option<Vec<Value>> {
                 std::fs::write(step["pid_file"].as_str()?, child.id().to_string()).ok()?;
             }
             Some("sleep") => sleep(Duration::from_millis(step["ms"].as_u64()?)),
+            Some("make") => {
+                let times = step["times"].as_u64().unwrap_or(1) as usize;
+                let made =
+                    std::fs::write(step["path"].as_str()?, step["text"].as_str()?.repeat(times));
+                answers.push(json!(if made.is_ok() { "done" } else { "refused" }));
+            }
+            Some("text") => {
+                answers.push(json!(std::fs::read_to_string(step["path"].as_str()?).ok()))
+            }
             Some("try") => {
                 let done = if let Some(path) = step["read"].as_str() {
                     std::fs::read(path).is_ok() || std::fs::read_dir(path).is_ok()
@@ -164,6 +176,8 @@ fn run(steps: &[Value]) -> Option<Vec<Value>> {
                         .is_ok()
                 } else if let Some(path) = step["remove"].as_str() {
                     std::fs::remove_file(path).is_ok()
+                } else if let Some(names) = step["link"].as_array() {
+                    std::fs::hard_link(names.first()?.as_str()?, names.get(1)?.as_str()?).is_ok()
                 } else if let Some(to) = step["connect"].as_str() {
                     std::net::TcpStream::connect(to).is_ok()
                 } else if let Some(to) = step["datagram"].as_str() {
