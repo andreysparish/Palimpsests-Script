@@ -989,8 +989,9 @@ impl PalaJournal {
             journal.disk.head = Some(HeadFile::create(head, &mark, Some(key))?);
             return Ok(journal);
         }
+        // Without a key, from here on.
         let head = if head::is_there(head) {
-            let (file, held) = HeadFile::open(head, key)?;
+            let (file, held) = HeadFile::open(head, None)?;
             if held.mark != Mark::default() || held.other_spoilt {
                 return Err(format!(
                     "{}: holds the head of a journal of {} record(s), and {} is empty: the journal was removed or replaced",
@@ -1001,7 +1002,7 @@ impl PalaJournal {
             }
             file
         } else {
-            HeadFile::create(head, &Mark::default(), key)?
+            HeadFile::create(head, &Mark::default(), None)?
         };
         Self::begun(journal, Some(head))
     }
