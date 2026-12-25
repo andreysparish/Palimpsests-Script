@@ -18,13 +18,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import PolicyError
-from .model import ActorClass, ActorManifest, OnStop, Schema, canonical_digest
+from .model import (
+    MAX_THING_BYTES,
+    ActorClass,
+    ActorManifest,
+    OnStop,
+    Schema,
+    canonical_digest,
+    is_type_pattern,
+    type_matches,
+)
 
 ALL = "@all"
 
 # What a budget can count. An unknown name would be a rule that never fires.
 COUNTERS = frozenset(
-    {"messages", "steps", "tool_calls", "board_patches", "board_reads", "signals", "stop_requests", "denials"}
+    {"messages", "steps", "tool_calls", "board_patches", "board_reads", "signals", "stop_requests", "denials", "things"}
 )
 
 # A budget that could never fire would bound nothing, so its numbers are kept sane.
@@ -64,6 +73,15 @@ class ToolRule:
 
 
 @dataclass(frozen=True)
+class ThingRule:
+    """Who may have the kernel keep a thing: of which kinds, and how large."""
+
+    actors: frozenset[str]
+    types: frozenset[str]  # media types, or patterns of them: "image/png", "image/*", "*/*"
+    max_bytes: int
+
+
+@dataclass(frozen=True)
 class SignalRule:
     senders: frozenset[str]
     signal: str
@@ -95,27 +113,30 @@ class Policy:
     messages: tuple[MessageRule, ...] = ()
     boards: tuple[BoardRule, ...] = ()
     tools: tuple[ToolRule, ...] = ()
+    things: tuple[ThingRule, ...] = ()
     signals: tuple[SignalRule, ...] = ()
     stop_requests: tuple[StopRequestRule, ...] = ()
     stops: tuple[StopRule, ...] = ()
 
     def digest(self) -> str:
         """A digest of the rules as they are enforced, not of the file they came from."""
-        return canonical_digest(
-            {
-                "version": self.version,
-                "schemas": {name: dict(schema.fields) for name, schema in self.schemas.items()},
-                "messages": [[sorted(r.senders), sorted(r.receivers), r.schema, r.hold] for r in self.messages],
-                "boards": [[r.area, sorted(r.writers), sorted(r.readers), r.mode] for r in self.boards],
-                "tools": [[sorted(r.actors), r.tool, r.returns_untrusted] for r in self.tools],
-                "signals": [[sorted(r.senders), r.signal] for r in self.signals],
-                "stop_requests": [
-                    [sorted(r.requesters), sorted(r.targets), sorted(level.value for level in r.levels)]
-                    for r in self.stop_requests
-                ],
-                "stops": [[r.target, r.level.value, r.budget, r.over, r.window_ms, r.signal] for r in self.stops],
-            }
-        )
+        rules: dict[str, object] = {
+            "version": self.version,
+            "schemas": {name: dict(schema.fields) for name, schema in self.schemas.items()},
+            "messages": [[sorted(r.senders), sorted(r.receivers), r.schema, r.hold] for r in self.messages],
+            "boards": [[r.area, sorted(r.writers), sorted(r.readers), r.mode] for r in self.boards],
+            "tools": [[sorted(r.actors), r.tool, r.returns_untrusted] for r in self.tools],
+            "signals": [[sorted(r.senders), r.signal] for r in self.signals],
+            "stop_requests": [
+                [sorted(r.requesters), sorted(r.targets), sorted(level.value for level in r.levels)]
+                for r in self.stop_requests
+            ],
+            "stops": [[r.target, r.level.value, r.budget, r.over, r.window_ms, r.signal] for r in self.stops],
+        }
+        # A policy with no rule for things is the policy it was before there were any: its digest does not change.
+        if self.things:
+            rules["things"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.things]
+        return canonical_digest(rules)
 
     # Each lookup returns the index of the matching rule, or None when nothing
     # allows the action. The index goes into the journal so an investigation
@@ -136,6 +157,12 @@ class Policy:
     def tool_rule(self, actor: str, tool: str) -> int | None:
         for index, rule in enumerate(self.tools):
             if actor in rule.actors and tool == rule.tool:
+                return index
+        return None
+
+    def thing_rule(self, actor: str, kind: str) -> int | None:
+        for index, rule in enumerate(self.things):
+            if actor in rule.actors and any(type_matches(pattern, kind) for pattern in rule.types):
                 return index
         return None
 
@@ -210,7 +237,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     allow = data.get("allow", {})
     if not isinstance(allow, Mapping):
         raise PolicyError("[allow]: expected a table")
-    _only(allow, {"message", "board", "tool", "signal", "stop_request"}, "[allow]")
+    _only(allow, {"message", "board", "tool", "thing", "signal", "stop_request"}, "[allow]")
 
     messages = []
     for i, rule in enumerate(_tables(allow.get("message"), "allow.message")):
@@ -259,6 +286,19 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
                 _flag(rule, "returns_untrusted", True, where),
             )
         )
+
+    things = []
+    for i, rule in enumerate(_tables(allow.get("thing"), "allow.thing")):
+        where = f"allow.thing[{i}]"
+        _only(rule, {"actor", "types", "max_bytes"}, where)
+        types = rule.get("types")
+        types = [types] if isinstance(types, str) else types
+        if not isinstance(types, list) or not types or not all(is_type_pattern(kind) for kind in types):
+            raise PolicyError(f'{where}: `types` is a media type or a list of them, as "image/png", "image/*" or "*/*"')
+        max_bytes = rule.get("max_bytes")
+        if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_THING_BYTES:
+            raise PolicyError(f"{where}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}")
+        things.append(ThingRule(_names(rule.get("actor"), f"{where}.actor"), frozenset(types), max_bytes))
 
     signals = []
     for i, rule in enumerate(_tables(allow.get("signal"), "allow.signal")):
@@ -323,6 +363,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
         messages=tuple(messages),
         boards=tuple(boards),
         tools=tuple(tools),
+        things=tuple(things),
         signals=tuple(signals),
         stop_requests=tuple(stop_requests),
         stops=tuple(stops),
@@ -411,6 +452,19 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
                 found.append(
                     Finding("quarantine", f"allow.tool[{i}]: {actor_id!r} reads untrusted data and may not call tools")
                 )
+
+    for i, rule in enumerate(policy.things):
+        where = f"allow.thing[{i}]"
+        known(rule.actors, where)
+        # A policy made without the parser is held to what the parser holds one to.
+        sound = (
+            bool(rule.types)
+            and all(is_type_pattern(kind) for kind in rule.types)
+            and type(rule.max_bytes) is int
+            and 1 <= rule.max_bytes <= MAX_THING_BYTES
+        )
+        if not sound:
+            found.append(Finding("bad-rule", f"{where}: its types or its size are not ones a rule can have"))
 
     for i, rule in enumerate(policy.stop_requests):
         where = f"allow.stop_request[{i}]"
