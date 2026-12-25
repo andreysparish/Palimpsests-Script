@@ -212,3 +212,7 @@
   every event against it, and does not pass a journal with an event that
   names no profile: a journal written before this is not passed. Version
   0 until the first release.
+- `pscript task` writes out a task for the Windows Task Scheduler that
+  begins a run as the machine starts and has nothing that begins it again,
+  and with `--ending` the task that asks the run to end when the machine
+  is shut down.
