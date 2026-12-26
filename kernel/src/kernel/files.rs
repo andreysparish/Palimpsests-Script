@@ -13,8 +13,6 @@
 //!
 //! As with things, the bytes are not this module's business.
 
-use std::collections::BTreeSet;
-
 use serde_json::{json, Value};
 
 use super::{ActorState, Kernel, Result, SystemState};
@@ -197,8 +195,13 @@ impl<J: Journal> Kernel<J> {
                 Value::Object(body) => body,
                 _ => Default::default(),
             },
-            // What comes from outside the run is marked as that.
-            labels: BTreeSet::from([format!("{UNTRUSTED_PREFIX}{INTAKE}")]),
+            // What comes from outside the run is marked as that, and as what its rule says besides.
+            labels: self.policy.files_in[rule]
+                .labels
+                .iter()
+                .cloned()
+                .chain([format!("{UNTRUSTED_PREFIX}{INTAKE}")])
+                .collect(),
         };
         let named = message.digest();
         self.keep(&named, Value::Object(message.body.clone()))?;
@@ -247,7 +250,14 @@ impl<J: Journal> Kernel<J> {
             .and_then(|held| held.get(digest))
             .filter(|held| held.2);
         is_out_name(name)
-            && held.is_some_and(|held| self.policy.file_out_rule(actor, &held.0, held.1).is_some())
+            && self.index.get(actor).is_some_and(|&i| {
+                held.is_some_and(|held| {
+                    let carried = self.run.taint[i].iter();
+                    self.policy
+                        .file_out_rule_with(actor, &held.0, held.1, carried)
+                        .is_some()
+                })
+            })
     }
 
     /// Have a thing an actor holds written out as a file under a name.
@@ -268,14 +278,7 @@ impl<J: Journal> Kernel<J> {
             return Err(self.deny(actor, "file", "not held by the actor", about));
         };
         let about = json!({"digest": digest, "type": kind});
-        let Some(rule) = self.policy.file_out_rule(actor, &kind, size) else {
-            // Said apart: no rule for the kind at all, or none that takes one so large.
-            let reason = match self.policy.file_out_rule(actor, &kind, 0) {
-                Some(_) => "larger than its rule allows",
-                None => "no rule allows it",
-            };
-            return Err(self.deny(actor, "file", reason, about));
-        };
+        let rule = self.file_out_rule(i, &kind, size, about)?;
         let written = match self.journal.leave(actor, digest, name) {
             Ok(written) => written,
             Err(why) => {
