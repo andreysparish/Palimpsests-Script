@@ -80,73 +80,102 @@ fn an_actor_is_held_to_the_limits_its_run_says() {
     let here = available();
     let dir = dir("actors");
     let big = dir.join("writer-own").join("big");
-    let actors = vec![
-        (
+    // Each of them only where this system holds a process to what it is held to.
+    let mut actors = vec![("free", json!([{"stub": "take", "mb": 160}]), None)];
+    if here.memory {
+        actors.push((
             "eater",
             json!([{"stub": "take", "mb": 8}, {"stub": "take", "mb": 512}]),
             Some(json!({"memory_mb": 128})),
-        ),
-        ("free", json!([{"stub": "take", "mb": 160}]), None),
-        (
+        ));
+    }
+    if here.cpu {
+        actors.push((
             "spinner",
-            json!([{"stub": "spin", "ms": 20000}]),
+            json!([{"stub": "spin", "ms": 60000}]),
             Some(json!({"cpu_s": 1})),
-        ),
-        (
+        ));
+    }
+    if here.file {
+        actors.push((
             "writer",
             json!([
                 {"stub": "make", "path": "writer-own/small", "text": "x", "times": 1000},
                 {"stub": "make", "path": "writer-own/big", "text": "x", "times": 3_000_000},
             ]),
             Some(json!({"file_mb": 1})),
-        ),
-    ];
+        ));
+    }
+    // What is asked for and cannot be had here: no run, and that is said.
+    for (limit, held) in [
+        (json!({"memory_mb": 128}), here.memory),
+        (json!({"cpu_s": 1}), here.cpu),
+        (json!({"file_mb": 1}), here.file),
+    ] {
+        if !held {
+            let description = described(&dir, vec![("a", json!([]), Some(limit.clone()))]);
+            let (code, said) = run(&dir, &description);
+            assert_ne!(code, 0, "{limit}: {said}");
+            assert!(
+                said.contains("cannot be limited on this system"),
+                "{limit}: {said}"
+            );
+            assert!(!said.contains("actor_started"), "{limit}: {said}");
+        }
+    }
+    if !(here.memory || here.cpu || here.file) {
+        return;
+    }
     let mut description = described(&dir, actors);
     let began = Instant::now();
     let (code, said) = run(&dir, &description);
-    if !(here.memory && here.cpu && here.file) {
-        // What is asked for and cannot be had here: no run, and that is said.
-        assert_ne!(code, 0, "{said}");
-        assert!(said.contains("cannot be limited on this system"), "{said}");
-        assert!(!said.contains("actor_started"), "{said}");
-        return;
-    }
-    assert!(
-        said.contains(
-            "limits, on each process and not on all that one starts: eater: memory 128 MiB; \
-             free: NOT limited; spinner: processor 1 s; writer: files of 1 MiB"
-        ),
-        "{said}"
-    );
-    // Within its memory it has what it asks for; past it, it is refused, and goes on.
-    assert_eq!(
-        answers(&dir, "eater"),
-        Some(vec![json!("done"), json!("refused")])
-    );
-    assert!(exit_of(&said, "eater").contains("exit 0"), "{said}");
+    let on = if pscript_confine::limits::whole() {
+        "limits, on all that each starts, together: free: NOT limited"
+    } else {
+        "limits, on each process and not on all that one starts: free: NOT limited"
+    };
+    assert!(said.contains(on), "{said}");
     // The one that is not limited has more than the other's limit.
     assert_eq!(answers(&dir, "free"), Some(vec![json!("done")]));
-    // Out of its seconds, it is ended by the system: long before it would have ended, and not well.
-    assert!(began.elapsed().as_secs() < 15, "{:?}", began.elapsed());
-    assert_eq!(answers(&dir, "spinner"), None);
-    assert!(!exit_of(&said, "spinner").contains("exit 0"), "{said}");
-    // The file within the limit is whole; the one past it is cut at the limit, and its writer ended.
-    assert_eq!(
-        fs::metadata(dir.join("writer-own").join("small"))
-            .unwrap()
-            .len(),
-        1000
-    );
-    assert!(fs::metadata(&big).map_or(0, |file| file.len()) <= 1 << 20);
-    assert_eq!(answers(&dir, "writer"), None);
-    assert!(!exit_of(&said, "writer").contains("exit 0"), "{said}");
+    if here.memory {
+        assert!(said.contains("; eater: memory 128 MiB"), "{said}");
+        // Within its memory it has what it asks for; past it, it is refused, and goes on.
+        assert_eq!(
+            answers(&dir, "eater"),
+            Some(vec![json!("done"), json!("refused")])
+        );
+        assert!(exit_of(&said, "eater").contains("exit 0"), "{said}");
+    }
+    if here.cpu {
+        assert!(said.contains("; spinner: processor 1 s"), "{said}");
+        // Out of its seconds, it is ended by the system: long before it would have ended, and not well.
+        // (How soon after its second is the system's: it looks from time to time.)
+        assert!(began.elapsed().as_secs() < 40, "{:?}", began.elapsed());
+        assert_eq!(answers(&dir, "spinner"), None);
+        assert!(!exit_of(&said, "spinner").contains("exit 0"), "{said}");
+    }
+    if here.file {
+        assert!(said.contains("; writer: files of 1 MiB"), "{said}");
+        // The file within the limit is whole; the one past it is cut at the limit, and its writer ended.
+        assert_eq!(
+            fs::metadata(dir.join("writer-own").join("small"))
+                .unwrap()
+                .len(),
+            1000
+        );
+        assert!(fs::metadata(&big).map_or(0, |file| file.len()) <= 1 << 20);
+        assert_eq!(answers(&dir, "writer"), None);
+        assert!(!exit_of(&said, "writer").contains("exit 0"), "{said}");
+    }
     // A run in which a process failed does not end as one in which all went well.
-    assert_eq!(code, 5, "{said}");
+    let failed = here.cpu || here.file;
+    assert_eq!(code, if failed { 5 } else { 0 }, "{said}");
     // The same with every process confined as well, where it can be: limits and confinement together.
     for left in [
         "journal.pala",
         "journal.pala.head",
         "eater-own/answers.json",
+        "free-own/answers.json",
     ] {
         let _ = fs::remove_file(dir.join(left));
     }
@@ -157,13 +186,69 @@ fn an_actor_is_held_to_the_limits_its_run_says() {
         return; // a system with no way to confine: said, and nothing run
     }
     assert!(said.contains("confinement: files and sockets"), "{said}");
-    assert!(said.contains("eater: memory 128 MiB"), "{said}");
-    assert_eq!(
-        answers(&dir, "eater"),
-        Some(vec![json!("done"), json!("refused")])
+    assert_eq!(answers(&dir, "free"), Some(vec![json!("done")]), "{said}");
+    if here.memory {
+        assert!(said.contains("eater: memory 128 MiB"), "{said}");
+        assert_eq!(
+            answers(&dir, "eater"),
+            Some(vec![json!("done"), json!("refused")])
+        );
+    }
+    if here.cpu {
+        assert!(!exit_of(&said, "spinner").contains("exit 0"), "{said}");
+    }
+    assert_eq!(code, if failed { 5 } else { 0 }, "{said}");
+}
+
+/// Where the system holds a process and all it starts together, what one starts counts against the
+/// same limit; where it holds each by itself, each has the whole of it.
+#[test]
+fn what_a_process_starts_is_held_with_it_or_by_itself_as_the_run_says() {
+    if !available().cpu {
+        return;
+    }
+    let dir = dir("started");
+    let own = dir.join("starter-own");
+    fs::create_dir_all(&own).unwrap();
+    // More of the same program, each of which keeps a processor busy within the limit by itself.
+    let whole = pscript_confine::limits::whole();
+    let second = own.join("second.json");
+    fs::write(&second, json!([{"stub": "spin", "ms": 1500}]).to_string()).unwrap();
+    let noted = own.join("second-answers.json");
+    let one =
+        json!({"stub": "try", "run": [STUB, second.to_str().unwrap(), noted.to_str().unwrap()]});
+    // Held together: a dozen, one after another, far past the limit and for long enough that the
+    // system, which looks from time to time, sees it. Held each by itself: one, and all is well.
+    let mut steps = vec![json!({"stub": "spin", "ms": 500})];
+    steps.extend(std::iter::repeat_n(one, if whole { 12 } else { 1 }));
+    let description = described(
+        &dir,
+        vec![("starter", Value::Array(steps), Some(json!({"cpu_s": 2})))],
     );
-    assert!(!exit_of(&said, "spinner").contains("exit 0"), "{said}");
-    assert_eq!(code, 5, "{said}");
+    let (code, said) = run(&dir, &description);
+    if whole {
+        assert!(
+            said.contains("limits, on all that each starts, together: starter: processor 2 s"),
+            "{said}"
+        );
+        assert_eq!(answers(&dir, "starter"), None, "{said}");
+        assert!(!exit_of(&said, "starter").contains("exit 0"), "{said}");
+        assert_eq!(code, 5, "{said}");
+    } else {
+        assert!(
+            said.contains(
+                "limits, on each process and not on all that one starts: starter: processor 2 s"
+            ),
+            "{said}"
+        );
+        assert_eq!(
+            answers(&dir, "starter"),
+            Some(vec![json!("done")]),
+            "{said}"
+        );
+        assert!(exit_of(&said, "starter").contains("exit 0"), "{said}");
+        assert_eq!(code, 0, "{said}");
+    }
 }
 
 /// What a run says of limits that is not a limit is refused before anything is started.
@@ -268,7 +353,7 @@ fn a_converter_is_held_to_limits_whatever_the_run_says() {
             rule("text/html", "greedy"),
         ]},
     });
-    let limited = here.cpu && here.file;
+    let limited = here.cpu || here.file || here.memory;
     description["converters"] = json!({
         "well": {"program": STUB, "args": [well, "noted"], "wait_ms": 1500, "reads": [told.to_str().unwrap()]},
         "busy": {"program": STUB, "args": [busy, "noted"], "wait_ms": 30000, "reads": [told.to_str().unwrap()]},
@@ -278,8 +363,10 @@ fn a_converter_is_held_to_limits_whatever_the_run_says() {
             "reads": [told.to_str().unwrap()],
         },
     });
-    if limited {
+    if here.cpu {
         description["converters"]["busy"]["limits"] = json!({"cpu_s": 1});
+    }
+    if here.file {
         description["converters"]["long"]["limits"] = json!({"file_mb": 1});
     }
     let put_in = || {
@@ -305,31 +392,52 @@ fn a_converter_is_held_to_limits_whatever_the_run_says() {
         );
         return;
     }
-    // Unsaid: its memory, a file's length, and the seconds it is given to end in.
-    let memory = if here.memory { "memory 1024 MiB, " } else { "" };
+    // Unsaid: its memory, a file's length, and the seconds it is given to end in. Each where it can be held.
+    let line = |name: &str, seconds: u64, length: u64| {
+        let mut held = Vec::new();
+        if here.memory {
+            held.push("memory 1024 MiB".to_string());
+        }
+        if here.cpu {
+            held.push(format!("processor {seconds} s"));
+        }
+        if here.file {
+            held.push(format!("files of {length} MiB"));
+        }
+        format!("the converter {name}: {}", held.join(", "))
+    };
     for line in [
         // A whole second for part of one, for four threads; a file as long as it may make, and a little over.
-        format!("the converter well: {memory}processor 8 s, files of 97 MiB"),
-        format!("the converter busy: {memory}processor 1 s, files of 64 MiB"),
-        format!("the converter long: {memory}processor 120 s, files of 1 MiB"),
-        format!("the converter greedy: {memory}processor 20 s, files of 64 MiB"),
+        line("well", 8, 97),
+        line("busy", 1, 64),
+        line("long", 120, 1),
+        line("greedy", 20, 64),
     ] {
         assert!(said.contains(&line), "{line}: {said}");
     }
-    // The busy one is ended by the system at its second, not waited out for its thirty.
-    assert!(began.elapsed().as_secs() < 25, "{:?}", began.elapsed());
+    if here.cpu {
+        // The busy one is ended by the system at its second, not waited out for its thirty.
+        assert!(began.elapsed().as_secs() < 25, "{:?}", began.elapsed());
+    }
+    // The long one's file is cut where a file's length is held, and is whole, and taken in, where not.
+    let failed: &[&str] = if here.file {
+        &["b.csv", "c.json"]
+    } else {
+        &["b.csv"]
+    };
+    let entered = if here.file { 2 } else { 3 };
     // The greedy one is refused the memory, where memory is limited, and goes on with what it has.
     let asked: Vec<Value> = serde_json::from_slice(&fs::read(&noted).unwrap()).unwrap();
     let refused = if here.memory { "refused" } else { "done" };
     assert_eq!(asked, vec![json!(refused), json!("done")]);
     assert!(said.contains("taken in: d.html, for \"worker\""), "{said}");
-    for name in ["b.csv", "c.json"] {
+    for name in failed {
         assert!(
             said.contains(&format!("not taken in: {name}: its converter failed")),
             "{name}: {said}"
         );
     }
-    assert_eq!(said.matches("thing_entered ").count(), 2, "{said}");
+    assert_eq!(said.matches("thing_entered ").count(), entered, "{said}");
 
     // The same with the converters confined as well, as a run has them unless it says not to: held to
     // the same limits. (What the greedy one notes it cannot write there: it is not asked to.)
@@ -353,18 +461,17 @@ fn a_converter_is_held_to_limits_whatever_the_run_says() {
         said.contains("converters: busy, greedy, long, well; confined"),
         "{said}"
     );
-    assert!(
-        said.contains(&format!("the converter busy: {memory}processor 1 s")),
-        "{said}"
-    );
-    assert!(began.elapsed().as_secs() < 25, "{:?}", began.elapsed());
+    assert!(said.contains(&line("busy", 1, 64)), "{said}");
+    if here.cpu {
+        assert!(began.elapsed().as_secs() < 25, "{:?}", began.elapsed());
+    }
     for name in ["a.txt", "d.html"] {
         assert!(
             said.contains(&format!("taken in: {name}, for \"worker\"")),
             "{name}: {said}"
         );
     }
-    for name in ["b.csv", "c.json"] {
+    for name in failed {
         assert!(
             said.contains(&format!("not taken in: {name}: its converter failed")),
             "{name}: {said}"
@@ -425,6 +532,14 @@ fn the_launcher_starts_nothing_it_cannot_hold_to_its_limits() {
     } else {
         assert_eq!(code, 124, "{said}");
         assert!(said.contains("cannot limit: "), "{said}");
+    }
+    if here.cpu && here.memory {
+        // Held to what this system holds one to, the two together.
+        let (code, said) = launch(
+            &["--limit", "cpu=5", "--limit", "memory=1073741824", STUB],
+            true,
+        );
+        assert_eq!(code, 2, "{said}");
     }
     #[cfg(unix)]
     if here.cpu {
