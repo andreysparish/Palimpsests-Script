@@ -76,6 +76,8 @@ struct Converter {
     wait: Duration,
     /// What it may read besides the file it is given, when it is confined.
     reads: Vec<PathBuf>,
+    /// How much of the machine each process of it may take.
+    limits: pscript_confine::Limits,
 }
 
 /// The converters a run is given, by name, and whether they are confined.
@@ -105,15 +107,23 @@ impl Converters {
             Some(Value::Object(table)) => table,
             Some(_) => return Err("\"converters\" must be a table".into()),
         };
+        // The most any rule lets a converter of this name make.
+        let makes = |name: &str| {
+            let made = policy.files_in.iter().filter_map(|rule| rule.made.as_ref());
+            let most = made
+                .filter(|made| made.by == name)
+                .map(|made| made.max_bytes);
+            u64::try_from(most.max().unwrap_or(0)).unwrap_or(0)
+        };
         let mut by = BTreeMap::new();
         for (name, converter) in table {
             let what = format!("converter {name:?}");
-            let keys = ["program", "args", "wait_ms", "reads"];
+            let keys = ["program", "args", "wait_ms", "reads", "limits"];
             let converter = converter
                 .as_object()
                 .filter(|table| table.keys().all(|key| keys.contains(&key.as_str())))
                 .filter(|_| is_converter_name(name))
-                .ok_or_else(|| format!("{what} must be a table of program, args, wait_ms and reads, under a converter's name"))?;
+                .ok_or_else(|| format!("{what} must be a table of program, args, wait_ms, reads and limits, under a converter's name"))?;
             let texts = |key: &str| -> Result<Vec<&str>, String> {
                 match converter.get(key) {
                     None => Ok(Vec::new()),
@@ -166,6 +176,12 @@ impl Converters {
                 args: args.into_iter().map(OsString::from).collect(),
                 wait,
                 reads,
+                // Held to limits whatever the run says: it takes apart a file from outside.
+                limits: crate::limits::read(
+                    &what,
+                    converter.get("limits"),
+                    crate::limits::of_a_converter(wait, makes(name)),
+                )?,
             };
             by.insert(name.clone(), converter);
         }
@@ -205,6 +221,13 @@ impl Converters {
         self.by
             .values()
             .flat_map(|converter| converter.reads.iter())
+    }
+
+    /// What each is held to, by a name that is no actor's.
+    pub fn limits(&self) -> impl Iterator<Item = (String, pscript_confine::Limits)> + '_ {
+        self.by
+            .iter()
+            .map(|(name, converter)| (format!("the converter {name}"), converter.limits))
     }
 
     /// What is said of them where a run says what it does.
@@ -526,11 +549,14 @@ impl Intake {
                 writes: vec![place.writes.clone()],
                 apart: CONVERTING.into(),
             }),
+            limits: converter.limits,
         };
         match broker.run_once(&spawn, converter.wait) {
             Ok(Some(0)) => {}
             // What the launcher ends with when it is the launcher that failed.
-            Ok(Some(124)) => return refuse(broker, "its converter could not be confined"),
+            Ok(Some(124)) => {
+                return refuse(broker, "its converter could not be confined or limited")
+            }
             Ok(Some(125 | 126)) => return refuse(broker, "its converter could not be started"),
             Ok(Some(_)) => return refuse(broker, "its converter failed"),
             Ok(None) => return refuse(broker, "its converter took too long"),
