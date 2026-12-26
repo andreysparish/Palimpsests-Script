@@ -220,9 +220,50 @@ max_bytes = 20000000
   marks kept it back (`denied`, with `labels`). A label is compared
   letter for letter; a rule that names a mark nothing is ever marked
   with, or that would let a marked sender out of being held, is found
-  when the run is packed and keeps it from beginning. An operator cannot yet
-  approve what is held while a run goes on: such a message waits to the
-  run's end.
+  when the run is packed and keeps it from beginning.
+
+### What is held for an operator
+
+A rule with `hold = true` lets a message through only after an operator
+has approved it. For a run to show what is held, name a directory in
+`run.toml`:
+
+```
+held = "held"
+```
+
+```
+pscript held desk/held                                   # what is held now
+pscript held desk/held --approve 7-3fa9c2d1 --as andrii  # let it through
+pscript held desk/held --reject 8-0b61e4aa --as andrii
+```
+
+- Each held message is a file there, `7-3fa9c2d1.json`: from, to,
+  schema, the marks it carries, and last its body, in plain ASCII with
+  everything else escaped. It was written by a model: read it as that.
+  It is named by that name, number and digest, when it is answered: the
+  numbers begin again with every run.
+- An answer is a file of the same name ending in `.approve` or `.reject`
+  that holds your name (1 to 64 of a-z, A-Z, digits and `. _ - @`);
+  `pscript held` writes it, and it can be written by hand. The run takes
+  it within a second or so of its last change, records it with the name,
+  and removes both files. A message answered both ways at once is
+  answered neither way until one of the two files is removed.
+- The name is what the file says, not proof of who wrote it: whoever can
+  write in the directory answers. Where the actors are not confined they
+  can, and the run says so when it begins. A run whose actors are
+  confined does not begin with the directory, the journal and its
+  head file, the key, the bodies, the things or the watchdog's
+  directory where every confined process can read (`/usr`, `/opt` and
+  the like).
+- An answer to a message that is not held (another run's, a wrong name)
+  is left as it is and said once. What was not answered when the run
+  ends is removed, and the run says how many there were: a run ends when
+  its actors have, whether or not something still waits. Only files the
+  run names are removed (`7-3fa9c2d1.json` and its answers), at its
+  beginning too: keep one such directory to one run at a time.
+- Without `held` a held message waits to the run's end, as before.
+- Give the directory to no actor: a run that would does not begin.
 - An actor has a thing it holds written out with `file_out`, a name and
   the digest. The file appears in `things/out`. A file that is there is
   not written over: a second `report.md` is `report.2.md`, and the answer
