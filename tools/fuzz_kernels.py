@@ -316,6 +316,23 @@ def thing_script(rng: random.Random, number: int) -> dict:
             rule["types"] = rng.choice(
                 ["text/plain", "application/vnd.pala", "*/*", ["text/markdown", "application/vnd.pala"]]
             )
+    # Marks: on what comes in, and rules that pass over one who carries a mark. A rule after one that
+    # passes someone over holds what that one sends.
+    if rng.random() < 0.5:
+        marks = ["untrusted:*", "untrusted:@in", "secret", "sec*", "client:*", "*", "mark"]
+        for rule in policy["allow"]["file_in"]:
+            if rng.random() < 0.5:
+                rule["labels"] = rng.choice(["secret", ["secret", "client:a"], "mark", "section"])
+        # Most often every mark a rule names is one a file can come in with: a rule that names a mark
+        # nothing is marked with is found before a run, and such a run does not begin.
+        if rng.random() < 0.9:
+            policy["allow"]["file_in"][0]["labels"] = ["secret", "client:a", "mark"]
+        for rule in policy["allow"]["file_out"] + policy["allow"]["message"]:
+            if rng.random() < 0.4:
+                rule["not_with"] = rng.choice([rng.choice(marks), rng.sample(marks, 2)])
+        for rule in list(policy["allow"]["message"]):
+            if "not_with" in rule and rng.random() < 0.5:
+                policy["allow"]["message"].append({**{k: v for k, v in rule.items() if k != "not_with"}, "hold": True})
     ops, now = [{"op": "start", "t": 0}], 0
     for _ in range(rng.randrange(5, 80)):
         now += rng.choice([0, 1, 1_000, 1_000_000, 1_000_000, 700_000_000])
@@ -323,6 +340,10 @@ def thing_script(rng: random.Random, number: int) -> dict:
             ops.extend({**op, "t": now} for op in REPAIR[rng.randrange(3) :])
         else:
             ops.append({**thing_op(rng), "t": now})
+        if rng.random() < 0.05:
+            ops.append(
+                {"op": rng.choice(["approve", "reject"]), "hold": rng.randrange(4), "operator": "op-1", "t": now}
+            )
     return {"name": f"random {number} (things)", "policy": policy, "actors": THING_ACTORS, "ops": ops}
 
 
