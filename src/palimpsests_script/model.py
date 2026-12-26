@@ -84,7 +84,7 @@ def is_file_name(name: object) -> bool:
         return False
     if len(stem) == 4 and stem[:3] in ("COM", "LPT") and stem[3] in "0123456789¹²³":
         return False
-    return not any(unicodedata.category(c) == "Cc" or c in _NOT_IN_A_NAME or _is_unseen(c) for c in name)
+    return not any(unicodedata.category(c) == "Cc" or c in _NOT_IN_A_NAME or is_unseen(c) for c in name)
 
 
 # Characters that are not seen in a name, or change the order it is read in: a name with one can look
@@ -104,8 +104,16 @@ _UNSEEN = (
 )
 
 
-def _is_unseen(c: str) -> bool:
+def is_unseen(c: str) -> bool:
     return any(first <= ord(c) <= last for first, last in _UNSEEN)
+
+
+_CONVERTER = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+
+
+def is_converter_name(name: object) -> bool:
+    """Whether a text names a converter: lowercase letters, digits, `-` and `_`, at most 64, not beginning with a sign."""
+    return isinstance(name, str) and _CONVERTER.match(name) is not None
 
 
 def is_out_name(name: object) -> bool:
