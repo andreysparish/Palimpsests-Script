@@ -270,6 +270,23 @@ after the fact.
   that could not be recorded.
 - A look, by someone other than their author, at the fixes of review
   0024 and of rows 19 to 21 of review 0023.
+- Converters (`docs/adr/0009-converters.md`), not done: a bound on the
+  memory a converter uses and on what it writes while it writes it (the
+  file is read up to the limit after the converter ended); converters for
+  PDF and documents, and for spreadsheets once there are such bounds; the
+  events inside a journal of the Palimpsests library, which
+  `pscript-journal-text` counts and does not read; more than one file
+  converted at a time, or actors answered meanwhile; a converter on the
+  way out; a record that a conversion began, or was cut off by a full
+  stop; a converter collected only after the watchdog has forgotten it,
+  as an actor is; the profile holding `by`, `from_digest`, `from_type`
+  and `from_size` to stand all four together or not at all; `--verify` and
+  `pscript-journal-text` saying the same of a journal in one place in
+  the code. No test shows: that each reason the intake tells
+  the kernel fits what the kernel takes; that what a converter prints goes nowhere
+  (more than a pipe holds); that one file is converted at a look; that a
+  converter's program does not lie where an actor writes; a converter on
+  Windows or macOS run by hand.
 
 ## Not started on purpose
 
