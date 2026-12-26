@@ -224,7 +224,9 @@ jobs:
           w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
           body = "<w:p><w:r><w:t>The quarterly report.</w:t></w:r></w:p>"
           kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
-          names = f'<Relationships><Relationship Id="r1" Type="{kind}" Target="word/document.xml"/></Relationships>'
+          package = "http://schemas.openxmlformats.org/package/2006/relationships"
+          one = f'<Relationship Id="r1" Type="{kind}" Target="word/document.xml"/>'
+          names = f'<Relationships xmlns="{package}">{one}</Relationships>'
           with zipfile.ZipFile("/tmp/desk/things/in/report.docx", "w") as archive:
               archive.writestr("_rels/.rels", names)
               archive.writestr("word/document.xml", f"<w:document {w}><w:body>{body}</w:body></w:document>")
