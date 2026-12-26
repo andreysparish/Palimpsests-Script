@@ -40,6 +40,7 @@ use crate::policy::{check, Policy, StopLevel, ALL};
 use crate::watchdog::{StopTarget, Watchdog};
 
 pub mod files;
+mod labels;
 mod things;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -847,13 +848,7 @@ impl<J: Journal> Kernel<J> {
             let reason = format!("receiver is {}", self.state(to).name());
             return Err(self.deny(sender, "message", &reason, to_field));
         }
-        let Some(rule) = self
-            .policy
-            .message_rule(sender, &message.to, &message.schema)
-        else {
-            let extra = json!({"to": message.to, "schema": message.schema});
-            return Err(self.deny(sender, "message", "no rule allows it", extra));
-        };
+        let rule = self.message_rule(from, &message)?;
         let fault = self
             .body_fault(&message.schema, &message.body)
             .or_else(|| self.things_fault(sender, &message.schema, &message.body));
