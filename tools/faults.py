@@ -24,6 +24,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from faults_files import FILES
+from faults_things import THINGS
+
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
 
 ROOT = KERNEL.parent
@@ -975,8 +978,24 @@ FAULTS = [
         "let Some(kind_of) = must.get(field).or_else(|| may.get(field)) else {",
         "let Some(kind_of) = must.get(field) else {",
     ),
-    ("profile", "        Some(Value::String(named)) if named == name() => {}", "        Some(Value::String(_)) => {}"),
-    ("profile", "        if !is(value, kind_of) {", "        if false {"),
+    (
+        "profile",
+        '    if !as_written {\n        return Look::Not("the body is not written as a run writes one".into());\n    }\n    // By the whole name',
+        "    // By the whole name",
+    ),
+    ("profile", "        if !is(profile, value, kind_of) {", "        if false {"),
+    (
+        "profile",
+        "            match follows_in(profile, kind, fields) {",
+        "            match follows(kind, fields) {",
+    ),
+    ("profile", ".find(|(name, _)| name == named)", ".find(|(name, _)| named.starts_with(name.as_str()))"),
+    (
+        "profile",
+        '\n    let may = event["may"].as_object().unwrap_or(&empty);',
+        '\n    let may = self::profile()["events"][kind]["may"].as_object().unwrap_or(&empty);',
+    ),
+    ("profile", '                    if profile["fixed"] == Value::Bool(false) {', "                    if false {"),
     (
         "profile",
         '        "texts" => value.as_array().is_some_and(|list| list.iter().all(text)),',
@@ -1008,6 +1027,9 @@ FAULTS = [
     ),
     ("run", "            .any(|part| matches!(part, std::path::Component::ParentDir))", "            .any(|_| false)"),
     ("run", " || report.count == 0 {", " {"),
+    # Things: who may have one kept, who holds one, and where the bytes are.
+    *THINGS,
+    *FILES,
 ]
 
 
@@ -1017,11 +1039,28 @@ NEAREST = {
     "head": ["--lib", "--test", "head", "--test", "keyed"],
     "key": ["--lib", "--test", "keyed"],
     "profile": ["--lib", "--test", "profiled", "--test", "vectors"],
-    "wire": ["--lib", "--test", "wire"],
+    "wire": ["--lib", "--test", "wire", "--test", "things", "--test", "files"],
     "broker": ["--test", "broker", "--test", "fallback"],
     "watch": ["--test", "watch"],
-    "run": ["--test", "run", "--test", "kept", "--test", "keyed", "--test", "profiled"],
+    "run": [
+        "--test",
+        "run",
+        "--test",
+        "kept",
+        "--test",
+        "keyed",
+        "--test",
+        "profiled",
+        "--test",
+        "things",
+        "--test",
+        "files",
+    ],
     "bodies": ["--lib", "--test", "kept"],
+    "store": ["--lib", "--test", "things", "--test", "files"],
+    "intake": ["--lib", "--test", "files"],
+    "kernel/files": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
+    "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
     "bin/pscript-launch": ["--test", "run"],
 }
 # Everything else is the kernel's own rules.
