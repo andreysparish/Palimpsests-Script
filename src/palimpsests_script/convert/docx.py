@@ -29,7 +29,7 @@ import zlib
 from pathlib import Path
 from xml.parsers import expat  # nosec B406: a document type declaration ends the reading, see `_parse`
 
-from ._text import CannotConvert, Text, run
+from ._text import CannotConvert, Text, TooLong, run
 
 # The part that says which part is the document, and the most of it that is read.
 RELS = "_rels/.rels"
@@ -241,16 +241,30 @@ def _refuse(*_: object) -> None:
     raise CannotConvert("its XML has a document type declaration: not read")
 
 
-def _parse(archive: zipfile.ZipFile, name: str, at_most: int, start, end=None, data=None) -> None:
-    """Read one part of the archive as XML, as it comes, and no more of it than so many bytes."""
+def _parse(
+    archive: zipfile.ZipFile,
+    name: str,
+    at_most: int,
+    start,
+    end=None,
+    data=None,
+    kind: str = "a Word document",
+    which: str | None = None,
+) -> int:
+    """Read one part of the archive as XML, as it comes, and no more of it than so many bytes.
+
+    `kind`: what the file is to be, for what is said when it is not. `which`: what the part is to the
+    file. How many bytes of it were read is handed back.
+    """
     # There once, under that very name: which of two a program would show is not to be guessed.
     found = [info for info in archive.infolist() if info.filename == name]
     if len(found) != 1:
-        which = "what names its document" if name == RELS else "the part it names as its document"
-        raise CannotConvert(f"not a Word document: {which} is not there, or is there twice")
+        if which is None:
+            which = "what names its document" if name == RELS else "the part it names as its document"
+        raise CannotConvert(f"not {kind}: {which} is not there, or is there twice")
     info = found[0]
     if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-        raise CannotConvert("a part of it is packed in a way a Word document's are not: not read")
+        raise CannotConvert(f"a part of it is packed in a way the parts of {kind} are not: not read")
     parser = expat.ParserCreate(namespace_separator=" ")
     parser.buffer_text = True
     parser.StartElementHandler = start
@@ -265,12 +279,13 @@ def _parse(archive: zipfile.ZipFile, name: str, at_most: int, start, end=None, d
         while chunk := part.read(1 << 16):
             read += len(chunk)
             if read > at_most:
-                raise CannotConvert(f"a part of it is more than {at_most} bytes unpacked")
+                raise TooLong(f"a part of it is more than {at_most} bytes unpacked")
             parser.Parse(chunk, False)
         parser.Parse(b"", True)
+    return read
 
 
-def _main_part(archive: zipfile.ZipFile) -> str:
+def _main_part(archive: zipfile.ZipFile, kind: str = "a Word document") -> str:
     """The part the file names as its document: what a program that shows the file shows."""
     found: list[str] = []
 
@@ -280,13 +295,13 @@ def _main_part(archive: zipfile.ZipFile) -> str:
                 raise CannotConvert("its document is said to be somewhere else: not read")
             found.append(attrs.get("Target", ""))
 
-    _parse(archive, RELS, RELS_AT_MOST, start)
+    _parse(archive, RELS, RELS_AT_MOST, start, kind=kind)
     if len(found) != 1 or not found[0]:
-        raise CannotConvert("not a Word document: it does not name one part as its document")
+        raise CannotConvert(f"not {kind}: it does not name one part as its document")
     # Named from the top of the archive, with or without the stroke; nothing that climbs out of it.
     parts = [part for part in found[0].split("/") if part not in ("", ".")]
     if ".." in parts or "\\" in found[0]:
-        raise CannotConvert("not a Word document: its document is named as no part is")
+        raise CannotConvert(f"not {kind}: its document is named as no part is")
     return "/".join(parts)
 
 
