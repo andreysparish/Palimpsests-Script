@@ -68,9 +68,9 @@ and always the highest scored. It has no way to hold the choice to a form.
 - Each reply is written from what the actor was told to be and the message
   it answers. Nothing of earlier turns is kept in the model.
 - A message too long for the model's context, or one the model cannot
-  answer in the form, gets no reply. The actor goes on to the next, and
-  ends with a failure of its own (4) so that the run does not end as if all
-  were well. An actor that waited out its time for a message, or for a
+  answer in the form, gets no reply. The actor takes no more, and ends
+  with a failure of its own (4) so that the run does not end as if all
+  were well; so it does when the kernel refuses to send what it wrote. An actor that waited out its time for a message, or for a
   pause to be lifted, ends with 3; one stopped for good, with 0.
 - A model without weights is in the repository, scored by a fixed rule, so
   that everything around a model is tried in CI without one.
