@@ -154,6 +154,44 @@ impl Probe {
     }
 }
 
+/// What every confined process can read here whatever it is given: where
+/// the system keeps its programs. What a run keeps from its actors is not
+/// kept from them in one of these.
+///
+/// On Windows these are the places every program there is let read as a
+/// rule; what an administrator has opened besides is not known here.
+pub fn read_by_all() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::SYSTEM
+            .iter()
+            .chain(linux::TO_READ.iter())
+            .map(PathBuf::from)
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::SYSTEM.iter().map(PathBuf::from).collect()
+    }
+    #[cfg(windows)]
+    {
+        [
+            "SystemRoot",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+        ]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Vec::new()
+    }
+}
+
 /// What this system can do.
 pub fn probe() -> Probe {
     #[cfg(target_os = "linux")]
