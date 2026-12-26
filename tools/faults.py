@@ -26,6 +26,7 @@ from pathlib import Path
 
 from faults_files import FILES
 from faults_library import LIBRARY
+from faults_limits import LIMITS
 from faults_made import MADE
 from faults_things import THINGS
 
@@ -652,8 +653,8 @@ FAULTS = [
     ),
     (
         "broker",
-        "        if launcher.is_none() && spawn.confine.is_some() {",
-        "        if launcher.is_none() && spawn.confine.is_none() {",
+        "        if launcher.is_none() && (spawn.confine.is_some() || !spawn.limits.is_none()) {",
+        "        if launcher.is_none() && (spawn.confine.is_none() || !spawn.limits.is_none()) {",
     ),
     ("run", '        None => cfg!(any(target_os = "linux", target_os = "macos", windows)),', "        None => false,"),
     ("run", '        Some(Some("none")) => false,', '        Some(Some("none")) => true,'),
@@ -1034,6 +1035,7 @@ FAULTS = [
     *FILES,
     *MADE,
     *LIBRARY,
+    *LIMITS,
 ]
 
 
@@ -1069,7 +1071,8 @@ NEAREST = {
     "model": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
     "kernel/files": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
     "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
-    "bin/pscript-launch": ["--test", "run"],
+    "bin/pscript-launch": ["--test", "run", "--test", "limits"],
+    "limits": ["--lib", "--test", "limits"],
 }
 # Everything else is the kernel's own rules.
 RULES = ["--lib", "--test", "api", "--test", "vectors"]
@@ -1083,7 +1086,8 @@ def noticed(name: str) -> tuple[bool, str]:
         done = subprocess.run(["cargo", "test"], cwd=CONFINE, capture_output=True, text=True, check=False)
         if done.returncode != 0:
             return True, done.stdout + done.stderr
-    for tests in (["--test", "run"] if name.startswith("confine:") else NEAREST.get(name, RULES), []):
+    held = ["--test", "limits"] if name.startswith("confine:limits") else ["--test", "run"]
+    for tests in (held if name.startswith("confine:") else NEAREST.get(name, RULES), []):
         done = subprocess.run(["cargo", "test", *tests], cwd=KERNEL, capture_output=True, text=True, check=False)
         output = done.stdout + done.stderr
         if done.returncode != 0:
