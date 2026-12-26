@@ -744,7 +744,8 @@ fn a_file_is_made_into_something_else_by_its_converter_before_it_comes_in() {
         let made = |kind: &str, by: &str| {
             json!({
                 "to": "worker", "schema": "file/1", "types": kind, "max_bytes": 100000,
-                "by": by, "makes": "text/markdown", "max_made_bytes": 2000,
+                "by": by, "makes": "text/markdown",
+                "max_made_bytes": if by == "journal" { 4000 } else { 2000 },
             })
         };
         policy["allow"]["file_in"] = json!([
@@ -769,7 +770,7 @@ fn a_file_is_made_into_something_else_by_its_converter_before_it_comes_in() {
         let reads = json!([path(&told)]);
         run["converters"] = json!({
             // As the notes on installing have it: what it is told first, the two files last.
-            "journal": {"program": TEXT, "args": ["--at-most", "2000"]},
+            "journal": {"program": TEXT, "args": ["--at-most", "4000"]},
             "slow": {"program": STUB, "args": [slow, noted], "wait_ms": 300, "reads": reads},
             // Given one word too many, it takes the word for the journal and fails.
             "broken": {"program": TEXT, "args": ["none"]},
