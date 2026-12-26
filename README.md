@@ -49,14 +49,14 @@ Both have the same parts:
 | `kernel/files` | Files: what may come into a run as a file and to whom, and who may have a thing written out as one |
 | `store` (Rust only) | Where things are: a store no actor is given, for each actor a directory it reads and one it writes, and the two a person uses, `in` and `out` |
 | `intake` (Rust only) | Files put in for a run, taken in once they stand still; and the converters of a run, each a confined program that makes of a file something an actor can read, before it comes in |
-| `telling` (Rust only) | A journal told as text, for the program `pscript-journal-text`: the first converter |
+| `telling`, `library` (Rust only) | A journal told as text, for the program `pscript-journal-text`: the first converter. A journal of a run, or one as the Palimpsests library writes it, whose records are read by the names of the library's profile for inference |
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
 | `key` (Rust only) | The key a head file's marks are made with, so that a head file written without it is refused |
 | `profile` (Rust only) | The profile of events, with its version: what each event says, built in from `profile/pscript-events.json`, and a journal read back held against it |
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `language` (Python only) | An actor that is a language model: it asks before every token, writes under the grammar of the message it sends, and chooses tokens by a rule with no chance in it |
-| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`), and `pscript init`, which makes a run ready from one |
+| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`, and `investigation`, which is given a journal to read), and `pscript init`, which makes a run ready from one |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -242,8 +242,12 @@ checks a policy against actor manifests and lists what is wrong with it.
 
 A run made ready from a profile, which is a policy to begin from with the
 actors it is for: `pair` (an author and a checker), `pipeline` (an author,
-an editor and a checker in a line) or `hierarchy` (a lead and two workers
-who cannot reach each other). Named with no profile, it asks which:
+an editor and a checker in a line), `hierarchy` (a lead and two workers
+who cannot reach each other) or `investigation` (an analyst that is given
+the journal of an earlier run as text and writes what it finds, and a
+reviewer of the finding; it needs `pscript-journal-text` beside
+`pscript-run` or where programs are found).
+Named with no profile, it asks which:
 
 ```
 cargo build --release --bins --manifest-path kernel/Cargo.toml
