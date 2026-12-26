@@ -61,7 +61,7 @@ from .model import (
     is_media_type,
     type_matches,
 )
-from .policy import ALL, Policy, StopLevel, check
+from .policy import ALL, Policy, StopLevel, check, kept_back
 from .watchdog import Watchdog
 
 
@@ -561,9 +561,21 @@ class Kernel(Files):
         if not self._deliverable(message.to):
             reason = f"receiver is {self.states[message.to].value}"
             raise self._deny(message.sender, "message", reason, to=message.to)
-        rule = self.policy.message_rule(message.sender, message.to, message.schema)
+        carried = self._taint[message.sender] | extra
+        rule = self.policy.message_rule_with(message.sender, message.to, message.schema, carried)
         if rule is None:
-            raise self._deny(message.sender, "message", "no rule allows it", to=message.to, schema=message.schema)
+            about = {"to": message.to, "schema": message.schema}
+            # Said apart: no rule at all, or rules that what it carries keeps it from.
+            if self.policy.message_rule(message.sender, message.to, message.schema) is None:
+                raise self._deny(message.sender, "message", "no rule allows it", **about)
+            kept = {
+                label
+                for r in self.policy.messages
+                if message.sender in r.senders and message.to in r.receivers and message.schema == r.schema
+                for label in kept_back(r.not_with, carried)
+            }
+            reason = "what the sender carries is let through by no rule"
+            raise self._deny(message.sender, "message", reason, **about, labels=sorted(kept))
         try:
             body = _plain(message.body)
             if not isinstance(body, dict):
