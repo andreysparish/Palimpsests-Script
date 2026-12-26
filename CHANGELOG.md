@@ -34,6 +34,16 @@ against version 1.
   carries them; a later rule may hold the message for an operator, and
   with none left the kernel refuses and records which marks kept it
   back. A policy that says nothing of marks has the digest it had.
+- An operator answers what is held while a run goes on: a run that
+  names a directory (`held` in `run.toml`) shows each held message there
+  as a file and takes a file of the same name ending in `.approve` or
+  `.reject`, holding the operator's name, as the answer; `pscript held`
+  shows what is held and writes answers.
+- A run whose actors are confined does not begin with its journal, head
+  file, key, bodies, things, watchdog's directory or what is held in a
+  place every confined process can read (where the system keeps its
+  programs); a place named through a link to what is not there yet is
+  taken as where the link leads.
 - Limits on a process (`docs/adr/0011-limits-on-a-process.md`), on
   Linux and macOS: an actor or a converter can be held to so much
   memory, so many seconds on a processor and files of such a length
