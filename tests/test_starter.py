@@ -360,7 +360,7 @@ def test_a_profile_whose_converters_are_this_packages_own_runs_them_with_this_py
     run = json.loads(packed.read_text(encoding="utf-8"))
     # Each is run by the Python the run was made with, and may read where that is installed: no more.
     reads = starter._everyone_reads()
-    assert set(run["converters"]) == {"docx", "pdf", "plain"}
+    assert set(run["converters"]) == {"docx", "pdf", "plain", "xlsx"}
     for name, converter in run["converters"].items():
         assert converter["program"] == sys.executable
         assert converter["args"] == ["-m", f"palimpsests_script.convert.{name}", "--at-most", "8000"]
@@ -369,7 +369,7 @@ def test_a_profile_whose_converters_are_this_packages_own_runs_them_with_this_py
         assert importlib.util.find_spec(f"palimpsests_script.convert.{name}") is not None
     # The policy has a rule for each, and takes no file as it is; what is made is no more than the rule allows.
     policy = parse_policy(tomllib.loads((where / "policy.toml").read_text(encoding="utf-8")))
-    assert sorted(rule.made[0] for rule in policy.files_in) == ["docx", "pdf", "plain"]
+    assert sorted(rule.made[0] for rule in policy.files_in) == ["docx", "pdf", "plain", "xlsx"]
     assert all(rule.made[1:] == ("text/markdown", 8000) for rule in policy.files_in)
     reader = read_config((where / "reader.json").read_text(encoding="utf-8"))
     checker = read_config((where / "checker.json").read_text(encoding="utf-8"))
@@ -383,7 +383,7 @@ def test_a_profile_whose_converters_are_this_packages_own_runs_them_with_this_py
     capsys.readouterr()
     assert json.loads((where / "again.json").read_text(encoding="utf-8"))["converters"] == run["converters"]
     assert main(["init", str(tmp_path / "said"), "--profile", "documents"]) == 0
-    assert "put one document (.docx, .pdf, .txt or .md) into things/in" in capsys.readouterr().out
+    assert "put one document (.docx, .pdf, .xlsx, .txt or .md) into things/in" in capsys.readouterr().out
     # A converter is a program or a module, and not both.
     odd = starter.profiles()["documents"]
     spoilt = {"things": "things", "converters": {"docx": {"module": "m", "program": "p"}}}
