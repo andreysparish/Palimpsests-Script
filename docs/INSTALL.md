@@ -395,6 +395,50 @@ number, and a body sealed under a key is not read. It
 says whether the chain is sound and prints each record on a line; it does
 not check the head file or a key (`pscript-run --verify` does).
 
+## How much of the machine a process may take
+
+On Linux and macOS a process of a run can be held to limits: in
+`run.toml`, for an actor or a converter,
+
+```
+limits = { memory_mb = 4096, cpu_s = 600, file_mb = 100 }
+```
+
+- `memory_mb`: how much address space each of its processes has (16 to
+  4194304). This is what a process asks for, used or not, and a file it
+  maps counts: for an actor with a model in a file, more than the file.
+  A process that asks for more is refused it. Linux only (x86-64 and
+  64-bit ARM).
+- `cpu_s`: for how many seconds each of its processes runs on a
+  processor, all its threads together; waiting does not count. At the
+  limit the system tells the process, which ends it, and a second later
+  ends one that would not be told.
+- `file_mb`: how long a file it writes can be. Past it the system ends
+  the process, or refuses the writing. A file it was started with as
+  its output counts too; a pipe does not.
+- Each is on each process, not on all that a program starts, and how
+  many it starts is not limited.
+
+An actor is held to what is said, and to nothing if nothing is said. A
+converter is always held to limits, unless its `limits` say other
+numbers: 1024 MiB of memory; files of 64 MiB, or as long as its rule's
+`max_made_bytes` if that is more; and four times as many seconds on a
+processor as its `wait_ms` is seconds. A converter that sets aside much
+memory before it begins (one written in Java does) needs `memory_mb`
+said. Limits are for a run begun as an ordinary user: one begun by the
+system's administrator can lift them. The run says who is held to what when it begins:
+
+```
+limits, on each process and not on all that one starts: analyst: NOT limited; the converter pdf: memory 1024 MiB, processor 480 s, files of 64 MiB
+```
+
+A limit that is said and cannot be held on this system (any on Windows
+or on a 32-bit system, memory on macOS) keeps the run from beginning.
+The unsaid limits of a converter are left out where they cannot be
+held, and the line says what cannot be limited there. An actor that comes to
+a limit ends badly, and the run ends with 5; a converter that does has
+failed, and its file is not taken in.
+
 ## The key of a journal
 
 A run made by `pscript init` has a key in `keys/journal.key`, named in
