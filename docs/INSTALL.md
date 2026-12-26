@@ -46,7 +46,8 @@ pscript init my-run --profile pair --start --program kernel/target/release/pscri
 ```
 
 makes a run ready in `my-run/` from a profile (a policy to begin from,
-with its actors: `pair`, `pipeline`, `hierarchy` or `investigation`; with
+with its actors: `pair`, `pipeline`, `hierarchy`, `investigation` or
+`documents`; with
 no `--profile` it asks) and begins it. `--model /path/to/model.gguf` makes every actor that
 model, after `pip install ".[native]"`. Without `--start` it says how to
 begin the run. Or, from the examples:
@@ -271,6 +272,58 @@ wait_ms = 60000
   and one file is converted at each look, twice a second.
 - Any program that takes `<file> <made>` as its last two words and ends
   with 0 can be a converter.
+
+### A run that reads a document
+
+```
+pip install ".[pdf]"        # only if PDFs are to be read
+pscript init desk --profile documents
+cp report.docx desk/things/in/
+kernel/target/release/pscript-run desk/run.json
+```
+
+The `documents` profile takes a Word document (`.docx`), a PDF or a text
+file (`.txt`, `.md`), has it made into text by a converter, and hands the
+text to a reader, which writes what the document says; a checker, who
+does not see the document, says what in that is not clear. Both are
+written into `desk/things/out`: `summary-1.md` and `check-1.md`.
+
+- The three converters are part of the Python package:
+  `pscript-docx-text`, `pscript-pdf-text` and `pscript-plain-text`, each
+  called as `<program> [--at-most <bytes>] <file> <text file>`. They can
+  be run by hand to see what a model would be given.
+- The text is nothing but itself: only letters, digits, a space and
+  common marks are written as they are; anything else, letters that are
+  printed as nothing and the backslash itself among them, is written
+  out with a backslash (`\u202e`). The document's lines stand in one
+  fenced block. Run by hand, a converter writes what a model would be
+  given.
+- What is not read is said before the document's lines; what was
+  counted (hidden runs, pages that could not be read, lines left out),
+  after them. A Word document: the part the file names as its document
+  is read; text a run marks as hidden is counted and not shown; what a
+  tracked change took out or moved away, headers, footers, notes,
+  comments and pictures are not read. A PDF: only its text layer; a page
+  that is a picture of text has none; pages stop being opened after 45
+  seconds. For both, text that is there and cannot be seen on the page
+  (white on white, too small, off the edge, hidden by a style) is shown
+  like any other: the model reads what a person looking at the page
+  does not.
+- A PDF needs the `pypdf` library. Without it, or if a converter cannot
+  read a file, the file stays in `things/in` and the run says `not taken
+  in: <name>: its converter failed`. Run the converter by hand on the
+  file to see why. The run goes on waiting for a document: put another
+  in, or stop it.
+- In `run.toml` each of these converters is the Python the run was made
+  with and `-m palimpsests_script.convert.<name>`, with `reads` naming
+  where that Python is installed: a confined converter can read nothing
+  else, and without `reads` Python itself does not start.
+- One document a run. The converters write at most 8,000 bytes and the
+  reader reads all of that, to the line that says how much was left
+  out: the beginning of a long document, and no more. The numbers are in
+  `run.toml`, `policy.toml` (`max_made_bytes`) and `reader.json`
+  (`read_at_most`), to be raised together for a model that holds more.
+  The rest is as in the run that looks into a journal.
 
 ### A run that looks into a journal
 
