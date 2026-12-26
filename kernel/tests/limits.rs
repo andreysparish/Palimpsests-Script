@@ -81,12 +81,14 @@ fn an_actor_is_held_to_the_limits_its_run_says() {
     let dir = dir("actors");
     let big = dir.join("writer-own").join("big");
     // Each of them only where this system holds a process to what it is held to.
-    let mut actors = vec![("free", json!([{"stub": "take", "mb": 160}]), None)];
+    let mut actors = vec![("free", json!([{"stub": "take", "mb": 640}]), None)];
     if here.memory {
         actors.push((
             "eater",
-            json!([{"stub": "take", "mb": 8}, {"stub": "take", "mb": 512}]),
-            Some(json!({"memory_mb": 128})),
+            // Room enough that a process begins within it on every system (on Windows what
+            // starts it, and what the system adds to one that is confined, count too).
+            json!([{"stub": "take", "mb": 8}, {"stub": "take", "mb": 4096}]),
+            Some(json!({"memory_mb": 512})),
         ));
     }
     if here.cpu {
@@ -138,7 +140,7 @@ fn an_actor_is_held_to_the_limits_its_run_says() {
     // The one that is not limited has more than the other's limit.
     assert_eq!(answers(&dir, "free"), Some(vec![json!("done")]));
     if here.memory {
-        assert!(said.contains("; eater: memory 128 MiB"), "{said}");
+        assert!(said.contains("; eater: memory 512 MiB"), "{said}");
         // Within its memory it has what it asks for; past it, it is refused, and goes on.
         assert_eq!(
             answers(&dir, "eater"),
@@ -188,10 +190,11 @@ fn an_actor_is_held_to_the_limits_its_run_says() {
     assert!(said.contains("confinement: files and sockets"), "{said}");
     assert_eq!(answers(&dir, "free"), Some(vec![json!("done")]), "{said}");
     if here.memory {
-        assert!(said.contains("eater: memory 128 MiB"), "{said}");
+        assert!(said.contains("eater: memory 512 MiB"), "{said}");
         assert_eq!(
             answers(&dir, "eater"),
-            Some(vec![json!("done"), json!("refused")])
+            Some(vec![json!("done"), json!("refused")]),
+            "{said}"
         );
     }
     if here.cpu {
