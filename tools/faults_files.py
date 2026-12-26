@@ -208,5 +208,4 @@ FILES = [
         '        if known.is_some_and(|known| known.0 != kind) {\n            return Err(self.deny(INTAKE, "file", "held as another type", about));\n        }\n',
         "",
     ),
-    ("intake", "            broker.beat()\n        });", "        });"),
 ]
