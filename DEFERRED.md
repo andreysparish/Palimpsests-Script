@@ -60,8 +60,7 @@ after the fact.
   failing while a file is read into it is told to the actor as an error
   and recorded as a refusal, where a journal's failing ends the run.
   Not there at all: programs that turn one kind of thing into another,
-  labels on things, things that come as a stream, limits on the memory
-  and processor time of a process.
+  labels on things, things that come as a stream.
 - For files in and out: what a file is taken for goes by the end of its
   name alone; `in` is looked at twice a second, not watched; a file that
   is still being written is told from one that is done only by its
@@ -135,7 +134,8 @@ after the fact.
 - For the process boundary: taking off again what a confined run on
   Windows leaves (entries in access lists, the AppContainer's
   registration); on macOS, the system's settings narrowed to what a
-  program needs; limits on memory, processor time and the number of processes;
+  program needs; limits on the whole of what a process starts and on how
+  many processes that is (what there is of limits is further down);
   a process in a namespace of its own, so that other processes are not
   there to be reached at all instead of each way to them being refused;
   how a run was confined, on its journal; seeing that a process has ended,
@@ -270,9 +270,7 @@ after the fact.
   that could not be recorded.
 - A look, by someone other than their author, at the fixes of review
   0024 and of rows 19 to 21 of review 0023.
-- Converters (`docs/adr/0009-converters.md`), not done: a bound on the
-  memory a converter uses and on what it writes while it writes it (the
-  file is read up to the limit after the converter ended); converters for
+- Converters (`docs/adr/0009-converters.md`), not done: converters for
   PDF and documents, and for spreadsheets once there are such bounds; a
   journal of the Palimpsests library held to the library's profile and
   not only read by its names (`pscript-journal-text` reads what its
@@ -303,6 +301,23 @@ after the fact.
   (it was run with the toy model, and with a network of random weights
   for the path alone), and on Windows and macOS. Not held by a test:
   the kernel pausing an actor while it has a thing kept or written out.
+- Limits on a process, not done: on Windows (a job object: nothing is
+  limited there, and a run that says limits does not begin); the whole
+  of what a program starts, and how many processes that is (a control
+  group on Linux where a user's program is given one, the job object on
+  Windows); memory on macOS; memory in use and not address space; how
+  many files a process writes; the limits of an actor that has a model
+  worked out from the model's file; a process that came to a limit told
+  apart, in the journal and in what the run says, from one that failed
+  otherwise; a profile for `pscript init` that says limits for its
+  actors; a run begun by the system's administrator, whose processes
+  can lift their limits (nothing takes that privilege from them);
+  memory on machines other than x86-64 and 64-bit ARM. Not held by a
+  test: that the limits are set after the launcher is told to start and
+  before it confines itself, and what a run does where nothing can be
+  limited, other than by the tests that run on such a system: a
+  launcher that could not set a limit, and a converter whose launcher
+  failed, are tried nowhere.
 - Documents as text, not done: spreadsheets (after limits on a process);
   pictures of text (no OCR); the headers, footers, notes and comments of
   a Word document; older Word files (`.doc`), OpenDocument, RTF, HTML,
