@@ -270,8 +270,7 @@ after the fact.
   that could not be recorded.
 - A look, by someone other than their author, at the fixes of review
   0024 and of rows 19 to 21 of review 0023.
-- Converters (`docs/adr/0009-converters.md`), not done: converters for
-  PDF and documents, and for spreadsheets once there are such bounds; a
+- Converters (`docs/adr/0009-converters.md`), not done: a
   journal of the Palimpsests library held to the library's profile and
   not only read by its names (`pscript-journal-text` reads what its
   records say, knows the names as of the library at 0.16.1, checks
@@ -320,16 +319,26 @@ after the fact.
   limited, other than by the tests that run on such a system: a
   launcher that could not set a limit, and a converter whose launcher
   failed, are tried nowhere.
-- Documents as text, not done: spreadsheets (after limits on a process);
-  pictures of text (no OCR); the headers, footers, notes and comments of
+- Spreadsheets as text (`docs/adr/0012-spreadsheets-as-text.md`), not
+  done: working a formula out, or checking what the file says it came
+  to; numbers as they are shown; `.xls`, `.xlsb`, `.ods`; charts,
+  boxes of text, comments, names of cells; rows a filter has put away
+  told from rows that are shown; a formula a protected sheet hides, not
+  shown; what a merged cell holds shown where its first row or column
+  is hidden; every letter that looks as the mark between cells written
+  out (the commonest are); a part named in other letters than it is
+  kept under, read (it is refused); a sheet of more than 256 MiB shown in
+  part; a workbook saved by Excel, tried (tried: made by hand, by a
+  library, and one saved by LibreOffice); what Excel itself shows,
+  compared (LibreOffice was).
+- Documents as text, not done: pictures of text (no OCR); the headers, footers, notes and comments of
   a Word document; older Word files (`.doc`), OpenDocument, RTF, HTML,
   e-mail; telling text that cannot be seen on a page from text that can,
   text hidden by a style of a Word document among it; a `|` in a cell
   told from the edge of one; a letter of a font of signs (shown as
   `\ufffd`);
   the order of a PDF's text as the eye reads it, and its tables; why a
-  converter failed kept anywhere by the run; a bound on the memory and
-  the processor's time a converter uses; `pscript-pdf-text` tried with
+  converter failed kept anywhere by the run; `pscript-pdf-text` tried with
   files made to break `pypdf` (it was tried with files written by hand,
   and with a page the library was made to fail on); the `documents`
   profile run with a model that has learned weights, and on Windows and
