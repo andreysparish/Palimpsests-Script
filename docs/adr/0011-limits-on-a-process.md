@@ -1,7 +1,8 @@
 # 0011. Limits on a process
 
 Status: accepted, 26 December 2026. The first step: each process, on
-Linux and macOS.
+Linux and macOS. The second: Windows, where the limits are on all that a
+process starts, together.
 
 ## What was wanted
 
@@ -47,16 +48,40 @@ unpack to far more than they are, and wait for this.
   what it asked for; the run sees a process that ended badly, or a
   converter that failed, as it would any other.
 
+## Windows
+
+A process there does not lower limits on itself that what it starts then
+has. The system's own thing is a job: processes are put in one, every
+process they start is in it too, and the job's limits are on all of them
+together. The launcher makes a job with no name, sets the limits, puts
+itself in it, and lets go of it before it starts the program, confined
+or not. Nothing has the job open after that, so its limits cannot be
+changed, and a process leaves it only by ending.
+
+- `memory_mb` is the memory the job's processes have been promised (what
+  the system calls committed), all of them together, the launcher's own
+  little included. A process that asks for more is refused it.
+- `cpu_s` is the seconds on a processor of all of them together, in
+  their own code: what the system does on their behalf is not counted.
+  At the limit the system ends every process of the job.
+- A process of the job that fails is ended with nothing shown: no window
+  waits for someone to close it.
+- The run says which it is: `limits, on all that each starts, together:`
+  there, `limits, on each process and not on all that one starts:` on
+  Linux and macOS. The same number is so a different limit on each: a
+  run's `limits` are read with its system in mind.
+
 ## What this does not give
 
-- **A limit on the whole of what a program starts.** Each limit is on
-  each process. A program that starts ten has ten times the memory. How
-  many processes it starts is not limited. That takes a control group on
-  Linux, which a user's program is not always given, and a job object on
-  Windows.
-- **Windows.** Nothing is limited there yet: a run that says limits does
-  not begin, and converters run without. It takes a job object, which
-  also bounds the whole.
+- **On Linux and macOS, a limit on the whole of what a program starts.**
+  Each limit is on each process. A program that starts ten has ten times
+  the memory. That takes a control group on Linux, which a user's
+  program is not always given. How many processes a program starts is
+  not limited on any system.
+- **Windows: the length of a file.** A job has no such limit.
+- **Windows: against a program that is not confined.** A process of the
+  same user that sets out to can reach into the launcher that started
+  it. A confined one cannot open another process.
 - **macOS: memory.** The system takes the number and does not hold a
   process to it; processor time and the length of a file are held.
 - **Memory in use.** Address space is what a process has asked for,
