@@ -31,8 +31,10 @@ against version 1.
   memory, so many seconds on a processor and files of such a length
   (`limits` in `run.toml`), each process by itself. A converter is held
   to limits whatever its run says. `pscript-launch --limit`. The run
-  says who is held to what when it begins. Not on Windows yet, and not
-  on the whole of what a program starts.
+  says who is held to what when it begins. On Windows, through a job:
+  memory and seconds on a processor, on a process and all it starts
+  together; not the length of a file. On Linux and macOS not on the
+  whole of what a program starts.
 - Documents as text (`docs/adr/0010-documents-as-text.md`): three
   converters in the Python package, `pscript-docx-text` (a Word
   document, with what Python comes with), `pscript-pdf-text` (the text
