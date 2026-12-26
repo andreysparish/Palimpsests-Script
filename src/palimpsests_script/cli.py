@@ -36,6 +36,20 @@ def _check(args: argparse.Namespace) -> int:
 SILENCE_MS = (100, 600_000)
 # How long a converter may be given: what `pscript-run` takes.
 CONVERTER_WAIT_MS = (100, 600_000)
+# What an actor's or a converter's processes can be held to, and between what bounds each is said: megabytes
+# of memory and of a file's length, seconds on a processor. As the program that begins a run reads them.
+LIMITS = {"memory_mb": (16, 4 << 20), "cpu_s": (1, 366 * 24 * 60 * 60), "file_mb": (1, 4 << 20)}
+
+
+_LIMITS_ARE = "a table of 'memory_mb' (16 to 4194304), 'cpu_s' (1 to 31622400) and 'file_mb' (1 to 4194304)"
+
+
+def _limits(given: object) -> bool:
+    """Whether this is what `limits` may be: some of the three, each a whole number within its bounds."""
+    return isinstance(given, dict) and all(
+        key in LIMITS and type(value) is int and LIMITS[key][0] <= value <= LIMITS[key][1]
+        for key, value in given.items()
+    )
 
 
 def _pack(args: argparse.Namespace) -> int:
@@ -122,10 +136,14 @@ def _pack(args: argparse.Namespace) -> int:
         everyone_reads.append(str(Path(path).resolve()))
     actors = []
     for actor in run["actor"]:
-        if not isinstance(actor, dict) or set(actor) - {"manifest", "program", "args", "env", "reads", "writes"}:
+        allowed = {"manifest", "program", "args", "env", "reads", "writes", "limits"}
+        if not isinstance(actor, dict) or set(actor) - allowed:
             raise ScriptError(
-                f"{source}: an actor has 'manifest', 'program', and may have 'args', 'env', 'reads' and 'writes'"
+                f"{source}: an actor has 'manifest', 'program', and may have 'args', 'env', 'reads', 'writes' "
+                "and 'limits'"
             )
+        if not _limits(actor.get("limits", {})):
+            raise ScriptError(f"{source}: an actor's 'limits' is {_LIMITS_ARE}")
         if not isinstance(actor.get("manifest"), str) or not isinstance(actor.get("program"), str):
             raise ScriptError(f"{source}: an actor needs 'manifest' and 'program', as text")
         if not actor["program"] or not texts(actor.get("args", [])) or not names(actor.get("env", {})):
@@ -134,7 +152,7 @@ def _pack(args: argparse.Namespace) -> int:
             paths = actor.get(key, [])
             if not texts(paths) or not all(paths):
                 raise ScriptError(f"{source}: an actor's '{key}' is a list of paths")
-        packed = {key: actor[key] for key in ("program", "args", "env", "reads", "writes") if key in actor}
+        packed = {key: actor[key] for key in ("program", "args", "env", "reads", "writes", "limits") if key in actor}
         if everyone_reads:
             packed["reads"] = [*packed.get("reads", []), *everyone_reads]
         actors.append({"manifest": read(base / actor["manifest"]), **packed})
@@ -168,7 +186,8 @@ def _pack(args: argparse.Namespace) -> int:
     sound = isinstance(converters, dict) and all(
         is_converter_name(name)
         and isinstance(one, dict)
-        and not set(one) - {"program", "args", "wait_ms", "reads"}
+        and not set(one) - {"program", "args", "wait_ms", "reads", "limits"}
+        and _limits(one.get("limits", {}))
         and isinstance(one.get("program"), str)
         and one["program"]
         and texts(one.get("args", []))
@@ -180,8 +199,8 @@ def _pack(args: argparse.Namespace) -> int:
     )
     if not sound:
         raise ScriptError(
-            f"{source}: [converters.<name>] has 'program', and may have 'args', 'reads' and 'wait_ms' "
-            f"(from {CONVERTER_WAIT_MS[0]} to {CONVERTER_WAIT_MS[1]}); "
+            f"{source}: [converters.<name>] has 'program', and may have 'args', 'reads', 'wait_ms' "
+            f"(from {CONVERTER_WAIT_MS[0]} to {CONVERTER_WAIT_MS[1]}) and 'limits' ({_LIMITS_ARE}); "
             "the name is a converter's: small letters, digits, '-' and '_'"
         )
     named = {rule.made[0] for rule in parse_policy(raw_policy).files_in if rule.made is not None}
