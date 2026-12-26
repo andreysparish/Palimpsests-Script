@@ -377,7 +377,7 @@ def test_what_is_not_a_word_document_is_refused_and_nothing_is_written(tmp_path,
     assert "more than 1000 bytes unpacked" in refused(docx_file(tmp_path / "r.docx", "", names=rels() + " " * 1000))
     for how in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
         packed = docx_file(tmp_path / f"p{how}.docx", para(run("x")), how=how)
-        assert "packed in a way a Word document's are not" in refused(packed)
+        assert "packed in a way the parts of a Word document are not" in refused(packed)
     # What Python cannot read it as, or what is broken in it: said by what kind of failure it was, and
     # never in the file's own words.
     odd = tmp_path / "enc.docx"
