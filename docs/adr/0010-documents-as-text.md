@@ -67,8 +67,8 @@ is where faults are most often found.
   which is why no version before 7.4 is taken.
 - A converter that fails says why on its standard error, and a run does
   not keep that: the run says `its converter failed`.
-- No pictures are read: no OCR. No spreadsheets: they wait for limits on
-  a process, since a spreadsheet unpacks to far more than it is.
+- No pictures are read: no OCR. (Spreadsheets came after limits on a
+  process: `0012`.)
 - Text that is there and cannot be seen is shown. Telling what a person
   would see on the page takes drawing the page.
 - A document's text is still what its author wrote, and a model that
