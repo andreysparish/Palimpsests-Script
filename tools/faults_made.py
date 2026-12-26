@@ -208,7 +208,11 @@ MADE = [
         "        let until = Instant::now() + wait;\n        let mut code = None;",
         "        let until = Instant::now() + wait * 100;\n        let mut code = None;",
     ),
-    ("broker", "        if spawn.confine.is_some() && launcher.is_none() {", "        if false {"),
+    (
+        "broker",
+        "        if (spawn.confine.is_some() || !spawn.limits.is_none()) && launcher.is_none() {",
+        "        if false {",
+    ),
     (
         "intake",
         "            Ok(Some(0)) => {}\n",
