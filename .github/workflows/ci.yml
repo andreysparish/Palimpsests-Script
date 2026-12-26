@@ -201,13 +201,50 @@ jobs:
           grep -q '^converters: journal; confined to the file they are given and the one they write' shown.txt
           grep -q '^taken in: earlier.pala, for "analyst"' shown.txt
           grep -q '^thing_entered .*"by":"journal"' shown.txt
-          test "$(grep -c '^thing_left ' shown.txt)" = 2
+          # The exchange took place: a finding, and what was said of it. The toy model writes
+          # what it will of a journal that differs each time, and a reply with nothing in it is
+          # not written out: so only that each file that left the run is on the record is held here.
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '^delivered ' shown.txt)" = 3
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
           if grep -q '^denied ' shown.txt; then exit 1; fi
-          test -s /tmp/investigation/things/out/finding-1.md
-          test -s /tmp/investigation/things/out/verdict-1.md
+          left="$(grep -c '^thing_left ' shown.txt)"
+          test "$(ls /tmp/investigation/things/out | wc -l)" = "$left"
+          test -z "$(find /tmp/investigation/things/out -type f -empty)"
           test -z "$(ls /tmp/investigation/things/convert)"
           kernel/target/release/pscript-run --key /tmp/investigation/keys/journal.key \
             --verify /tmp/investigation/journal.pala
+      - run: |
+          set -o pipefail
+          # A run that reads a document: the converters are the package's own, run by the
+          # Python of the clean environment, confined to read where that is installed.
+          /tmp/clean/bin/pscript init /tmp/desk --profile documents
+          /tmp/clean/bin/python - <<'PY'
+          import zipfile
+          w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+          body = "<w:p><w:r><w:t>The quarterly report.</w:t></w:r></w:p>"
+          kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+          names = f'<Relationships><Relationship Id="r1" Type="{kind}" Target="word/document.xml"/></Relationships>'
+          with zipfile.ZipFile("/tmp/desk/things/in/report.docx", "w") as archive:
+              archive.writestr("_rels/.rels", names)
+              archive.writestr("word/document.xml", f"<w:document {w}><w:body>{body}</w:body></w:document>")
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/desk/run.json | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          grep -q '^converters: docx, pdf, plain; confined' shown.txt
+          grep -q '^taken in: report.docx, for "reader"' shown.txt
+          grep -q '^thing_entered .*"by":"docx"' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          test -z "$(ls /tmp/desk/things/convert)"
+          # By hand, as a person would to see what a model is given: a text file, and a PDF
+          # refused with the reason, the library for it not being here.
+          printf 'a line\n' > /tmp/note.txt
+          /tmp/clean/bin/pscript-plain-text /tmp/note.txt /tmp/note.md
+          grep -q '^a line$' /tmp/note.md
+          if /tmp/clean/bin/pscript-pdf-text /tmp/note.txt /tmp/none.md 2> said.txt; then exit 1; fi
+          grep -q 'pypdf library is not installed' said.txt
       - working-directory: examples/hello
         run: |
           set -o pipefail
