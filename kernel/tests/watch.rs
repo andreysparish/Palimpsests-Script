@@ -64,6 +64,7 @@ fn asleep(dir: &Path, actor: &str) -> Spawn {
         env: Vec::new(),
         dir: None,
         confine: None,
+        limits: Default::default(),
     }
 }
 
