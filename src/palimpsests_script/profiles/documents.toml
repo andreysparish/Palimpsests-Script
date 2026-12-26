@@ -1,15 +1,16 @@
 # The documents profile, whole: what it is, its policy, each actor's
 # manifest and description, and what the run needs besides. `pscript init`
 # writes them out as the files of a run.
-about = "a document is put in (Word, PDF or text), a reader is given it as text and writes what it says, a checker who has not seen the document says what in that is not clear: both leave the run as files"
+about = "a document is put in (Word, PDF, a spreadsheet or text), a reader is given it as text and writes what it says, a checker who has not seen the document says what in that is not clear: both leave the run as files"
 
 # What is said when the run has been made.
-then = "put one document (.docx, .pdf, .txt or .md) into things/in, before the run begins or while it goes: what the reader wrote of it and what the checker said are written into things/out. One document a run: a second is not read. A PDF needs the pypdf library (pip install \"palimpsests-script[pdf]\"): without it a PDF is not taken in"
+then = "put one document (.docx, .pdf, .xlsx, .txt or .md) into things/in, before the run begins or while it goes: what the reader wrote of it and what the checker said are written into things/out. One document a run: a second is not read. A PDF needs the pypdf library (pip install \"palimpsests-script[pdf]\"): without it a PDF is not taken in"
 
 policy = '''
 # A document put into `things/in` is made into text by a program of its
 # own before any model sees it: a Word document, the text layer of a PDF,
-# or a text file with what is not text in it written out. The reader is
+# the cells of a spreadsheet, or a text file with what is not text in it
+# written out. The reader is
 # handed the text and writes what the document says, once; the checker,
 # who is not shown the document, says what in that is not clear. Both
 # also leave the run as files. Neither can do anything else.
@@ -45,6 +46,15 @@ schema = "document/1"
 types = "application/pdf"
 max_bytes = 50000000
 by = "pdf"
+makes = "text/markdown"
+max_made_bytes = 8000
+
+[[allow.file_in]]
+to = "reader"
+schema = "document/1"
+types = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+max_bytes = 50000000
+by = "xlsx"
 makes = "text/markdown"
 max_made_bytes = 8000
 
@@ -112,6 +122,11 @@ wait_ms = 120000
 
 [run.converters.plain]
 module = "palimpsests_script.convert.plain"
+args = ["--at-most", "8000"]
+wait_ms = 60000
+
+[run.converters.xlsx]
+module = "palimpsests_script.convert.xlsx"
 args = ["--at-most", "8000"]
 wait_ms = 60000
 
