@@ -26,6 +26,16 @@ against version 1.
   that is there is not written over. Two events more in the profile
   (`thing_entered`, `thing_left`) and a budget on `files_out`. A policy
   without rules for files has the digest it had.
+- Documents as text (`docs/adr/0010-documents-as-text.md`): three
+  converters in the Python package, `pscript-docx-text` (a Word
+  document, with what Python comes with), `pscript-pdf-text` (the text
+  layer of a PDF, with the `pypdf` library: `pip install ".[pdf]"`) and
+  `pscript-plain-text` (a text file). Each writes text that is nothing
+  but itself, in a fenced block, never longer than asked, and says what
+  it did not read. The `documents` profile for `pscript init`: a reader
+  is given a document as text and writes what it says, a checker says
+  what in that is not clear. A profile can name a converter of this
+  package by its module.
 - `pscript-journal-text` reads what the records of a journal of the
   Palimpsests library say, by the names of the library's profile for
   inference: sessions, model loads, tool calls and their outcomes, counts
