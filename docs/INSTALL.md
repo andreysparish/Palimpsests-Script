@@ -21,8 +21,8 @@ its description says `confine = "none"`.
 ## Build
 
 ```
-git clone https://github.com/andreysparish/Palimpsests-Script
-cd Palimpsests-Script
+git clone https://github.com/andreysparish/Palimpsests-Scriptor
+cd Palimpsests-Scriptor
 git checkout v0.1.0           # the release; without it, what is being worked on
 cargo build --release --locked --manifest-path kernel/Cargo.toml
 python -m venv .venv
@@ -625,8 +625,8 @@ In a prompt opened as an administrator:
 ```
 pscript task C:\runs\site\run.json --program C:\pscript\pscript-run.exe -o run.xml
 pscript task C:\runs\site\run.json --ending -o end.xml
-schtasks /Create /TN "Palimpsests Script\site" /XML run.xml
-schtasks /Create /TN "Palimpsests Script\site end" /XML end.xml
+schtasks /Create /TN "Palimpsests Scriptor\site" /XML run.xml
+schtasks /Create /TN "Palimpsests Scriptor\site end" /XML end.xml
 ```
 
 Write the tasks with `-o`: the Task Scheduler reads a task's file in the
@@ -650,7 +650,7 @@ What to know before relying on it:
 - The user needs the right "Log on as a batch job" (Local Security
   Policy, User Rights Assignment). Administrators have it; an ordinary
   user does not, and then the tasks are taken and never carried out.
-  Try once with `schtasks /Run /TN "Palimpsests Script\site"` and look at
+  Try once with `schtasks /Run /TN "Palimpsests Scriptor\site"` and look at
   `schtasks /Query /V /TN ...` for the last result.
 - With Fast Startup on, which is how Windows comes set, "Shut down" does
   not end the system and the next power-on is not a start: the run was
