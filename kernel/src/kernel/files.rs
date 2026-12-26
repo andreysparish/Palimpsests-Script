@@ -22,13 +22,16 @@ use crate::canon;
 use crate::error::Error;
 use crate::journal::{self as j, Journal};
 use crate::model::{
-    is_digest, is_file_name, is_media_type, is_out_name, Message, MAX_THING_BYTES, UNTRUSTED_PREFIX,
+    is_digest, is_file_name, is_media_type, is_out_name, is_unseen, Message, MAX_THING_BYTES,
+    UNTRUSTED_PREFIX,
 };
 
 /// Who a file that came in is from: no actor has this name.
 pub const INTAKE: &str = "@in";
 /// Where what `@in` holds is kept among what the actors hold.
 pub(super) const INTAKE_AT: usize = usize::MAX;
+/// The most bytes of a reason the kernel is told and does not judge.
+pub const MAX_TOLD: usize = 200;
 
 impl<J: Journal> Kernel<J> {
     /// A file has come in: have the kernel know it and hand it to the actor
@@ -40,27 +43,126 @@ impl<J: Journal> Kernel<J> {
     /// whoever reads files in can have a file no rule takes refused, on the
     /// record, without reading it: asked with no digest.
     pub fn arrive(&mut self, name: &str, digest: &str, kind: &str, size: i64) -> Result<String> {
+        self.arrived(name, digest, kind, size, None)
+    }
+
+    /// A file has come in and was made into something else by the converter
+    /// its rule names: have the kernel know what was made, and hand it to
+    /// the actor the rule says the file is for. Gives that actor.
+    ///
+    /// The digest, the kind and the size are those of what was made; `from`
+    /// is the file as it came: its digest, what it was taken for, its size.
+    /// The rule is the one that takes the file as it came, and it must name
+    /// a converter, say that it makes this kind, and allow this much.
+    pub fn arrive_made(
+        &mut self,
+        name: &str,
+        digest: &str,
+        kind: &str,
+        size: i64,
+        from: (&str, &str, i64),
+    ) -> Result<String> {
+        self.arrived(name, digest, kind, size, Some(from))
+    }
+
+    /// Put on record that a file that came in was not taken, for a reason
+    /// the kernel does not judge: it could not be read, or its converter
+    /// did not make of it what it was to. Always gives an error: the
+    /// refusal, or why it could not be recorded.
+    ///
+    /// It is recorded as told (`file_told`), not as the kernel's own
+    /// refusal of a file, so that the two cannot be taken for each other.
+    /// The file is named as one file is and typed as a file is; the reason
+    /// is a line of plain text, at most 200 bytes.
+    pub fn refuse_file(&mut self, name: &str, kind: &str, reason: &str) -> Error {
+        if let Err(error) = self.serving() {
+            return error;
+        }
+        if ![name, kind, reason].iter().all(|text| canon::is_text(text)) {
+            return Error::Script("a file's name and type and a reason are text".into());
+        }
+        let plain = (1..=MAX_TOLD).contains(&reason.len())
+            && !reason.chars().any(|c| c.is_control() || is_unseen(c));
+        if !is_file_name(name) || !is_media_type(kind) || !plain {
+            return Error::Script(
+                "a file not taken is named and typed as a file is, for a reason that is a line of plain text".into(),
+            );
+        }
+        self.deny(
+            INTAKE,
+            "file_told",
+            reason,
+            json!({"name": name, "type": kind}),
+        )
+    }
+
+    fn arrived(
+        &mut self,
+        name: &str,
+        digest: &str,
+        kind: &str,
+        size: i64,
+        from: Option<(&str, &str, i64)>,
+    ) -> Result<String> {
         self.serving()?;
-        if ![name, digest, kind].iter().all(|text| canon::is_text(text)) {
+        let texts = [
+            name,
+            digest,
+            kind,
+            from.map_or("", |from| from.0),
+            from.map_or("", |from| from.1),
+        ];
+        if !texts.iter().all(|text| canon::is_text(text)) {
             return Err(Error::Script(
                 "a file's name, digest and type are text".into(),
             ));
         }
         // What is asked of the file itself comes before what is asked of its
         // bytes: whoever reads files in can ask about one it has not read.
-        let about = json!({"name": name, "type": kind});
+        // The file is the one that came, and a refusal names it as it came:
+        // with the type it was taken for, whatever was made of it.
+        let (came_as, came_size) = from.map_or((kind, size), |from| (from.1, from.2));
+        let about = json!({"name": name, "type": came_as});
         if !is_file_name(name) {
             return Err(self.deny(INTAKE, "file", "not named as one file is", about));
         }
-        if !is_media_type(kind) {
+        if !is_media_type(came_as) {
             return Err(self.deny(INTAKE, "file", "type is not a media type", about));
         }
-        if !(0..=MAX_THING_BYTES).contains(&size) {
+        if !(0..=MAX_THING_BYTES).contains(&came_size) {
             return Err(self.deny(INTAKE, "file", "size is not one a thing can have", about));
         }
-        let Some(rule) = self.policy.file_in_rule(kind, size) else {
+        // And of what was made of it, if anything was.
+        if from.is_some() && !is_media_type(kind) {
+            return Err(self.deny(INTAKE, "file", "made into what is not a media type", about));
+        }
+        if from.is_some() && !(0..=MAX_THING_BYTES).contains(&size) {
+            return Err(self.deny(INTAKE, "file", "made with a size no thing can have", about));
+        }
+        // The rule is the one that takes the file as it came.
+        let Some(rule) = self.policy.file_in_rule(came_as, came_size) else {
             return Err(self.deny(INTAKE, "file", "no rule allows it", about));
         };
+        // A file whose rule names a converter comes in as what that makes of it, and no other does.
+        let made = self.policy.files_in[rule].made.clone();
+        let fault = match (&made, from) {
+            (None, None) => None,
+            (Some(_), None) => Some("is to be made into something else first, and was not"),
+            (None, Some(_)) => Some("is not to be made into anything else"),
+            (Some(made), Some(_)) if made.makes != kind => {
+                Some("made into another type than its rule says")
+            }
+            (Some(made), Some(_)) if size > made.max_bytes => {
+                Some("made larger than its rule allows")
+            }
+            (Some(_), Some(from)) if !is_digest(from.0) => {
+                Some("made from what is not named by a digest")
+            }
+            (Some(_), Some(_)) => None,
+        };
+        if let Some(fault) = fault {
+            return Err(self.deny(INTAKE, "file", fault, about));
+        }
         if !is_digest(digest) {
             return Err(self.deny(INTAKE, "file", "not named by a digest", about));
         }
@@ -100,10 +202,14 @@ impl<J: Journal> Kernel<J> {
         };
         let named = message.digest();
         self.keep(&named, Value::Object(message.body.clone()))?;
-        self.record(
-            j::THING_ENTERED,
-            json!({"digest": digest, "type": kind, "size": size, "name": name, "to": to, "rule": rule, "message": named}),
-        )?;
+        let mut entered = json!({"digest": digest, "type": kind, "size": size, "name": name, "to": to, "rule": rule, "message": named});
+        if let (Some(made), Some(from)) = (&made, from) {
+            entered["by"] = json!(made.by);
+            entered["from_digest"] = json!(from.0);
+            entered["from_type"] = json!(from.1);
+            entered["from_size"] = json!(from.2);
+        }
+        self.record(j::THING_ENTERED, entered)?;
         self.run
             .holds
             .entry(INTAKE_AT)
@@ -111,6 +217,20 @@ impl<J: Journal> Kernel<J> {
             .insert(digest.to_string(), (kind.to_string(), size, true));
         self.run.queues[at].push_back(message);
         Ok(to)
+    }
+
+    /// Whether the actor a rule's files are for is there to take one, as
+    /// things stand: asked before the long work of having a file made into
+    /// something else. It changes and records nothing, and what is then
+    /// made is asked about again as it comes in.
+    pub fn takes_files(&self, rule: usize) -> bool {
+        self.system == SystemState::Running
+            && self
+                .policy
+                .files_in
+                .get(rule)
+                .and_then(|rule| self.index.get(&rule.to))
+                .is_some_and(|&at| self.deliverable(at))
     }
 
     /// Whether `emit` would get as far as having the file made ready, as
