@@ -38,7 +38,7 @@ jobs:
           host="$(rustc -vV | sed -n 's/^host: //p')"
           name="palimpsests-script-${GITHUB_REF_NAME//\//-}-$host"
           mkdir -p "dist/$name"
-          for program in pscript-run pscript-launch pscript-watchdog; do
+          for program in pscript-run pscript-launch pscript-watchdog pscript-journal-text; do
             cp "kernel/target/release/$program${{ runner.os == 'Windows' && '.exe' || '' }}" "dist/$name/"
           done
           cp README.md CHANGELOG.md docs/INSTALL.md "dist/$name/"
