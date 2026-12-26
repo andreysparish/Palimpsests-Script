@@ -11,6 +11,7 @@ pub mod broker;
 pub mod canon;
 pub mod error;
 pub mod head;
+pub mod intake;
 pub mod journal;
 pub mod kernel;
 pub mod key;
@@ -21,6 +22,7 @@ pub mod profile;
 pub mod run;
 #[cfg(feature = "harness")]
 pub mod script;
+pub mod store;
 pub mod watch;
 pub mod watchdog;
 pub mod wire;
