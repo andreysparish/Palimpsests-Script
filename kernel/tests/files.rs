@@ -963,8 +963,15 @@ fn a_long_conversion_is_not_taken_for_silence_and_is_ended_by_a_full_stop() {
         fs::create_dir_all(dir.join("told")).unwrap();
         let pid_file = dir.join("told").join("pid");
         let slow = dir.join("told").join("slow.json");
+        // It says that it is at work: by a process of its own where one can then be seen to be
+        // gone, and elsewhere by a file.
+        let at_work = if cfg!(target_os = "linux") {
+            json!({"stub": "child", "pid_file": path(&pid_file)})
+        } else {
+            json!({"stub": "make", "path": path(&pid_file), "text": "at work"})
+        };
         let steps = json!([
-            {"stub": "child", "pid_file": path(&pid_file)},
+            at_work,
             {"stub": "sleep", "ms": if stopped { 60000 } else { 3000 }},
             {"stub": "make", "path": "made", "text": "made at length"},
         ]);
@@ -1017,7 +1024,7 @@ fn a_long_conversion_is_not_taken_for_silence_and_is_ended_by_a_full_stop() {
             assert!(names(&things.join("convert")).is_empty());
         }
         // What the converter started is gone with it, either way.
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         {
             let child = fs::read_to_string(&pid_file).unwrap();
             let gone = (0..100).any(|_| {
@@ -1026,10 +1033,7 @@ fn a_long_conversion_is_not_taken_for_silence_and_is_ended_by_a_full_stop() {
                     || fs::read_to_string(format!("/proc/{child}/stat"))
                         .is_ok_and(|stat| stat.contains(") Z "))
             });
-            assert!(
-                !child.is_empty() && (gone || !Path::new("/proc/self").exists()),
-                "left behind: {child}"
-            );
+            assert!(!child.is_empty() && gone, "left behind: {child}");
         }
     }
 }
