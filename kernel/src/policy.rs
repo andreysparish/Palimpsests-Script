@@ -15,8 +15,8 @@ use serde_json::{json, Map, Value};
 use crate::canon;
 use crate::error::Error;
 use crate::model::{
-    is_field_type, is_type_pattern, thing_pattern, type_matches, ActorClass, ActorManifest, OnStop,
-    Schema, MAX_THING_BYTES,
+    is_converter_name, is_field_type, is_media_type, is_type_pattern, thing_pattern, type_matches,
+    ActorClass, ActorManifest, OnStop, Schema, MAX_THING_BYTES,
 };
 
 pub const ALL: &str = "@all";
@@ -117,6 +117,20 @@ pub struct FileInRule {
     pub schema: String,
     pub types: Names,
     pub max_bytes: i64,
+    /// If the file does not come in as it is: by what it is made into
+    /// something else first, and what that is to be.
+    pub made: Option<Made>,
+}
+
+/// What a file is made into before it comes in, and by what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    /// The converter's name: a program the run is given under it.
+    pub by: String,
+    /// The kind of thing it makes.
+    pub makes: String,
+    /// The most it may make.
+    pub max_bytes: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,7 +216,19 @@ impl Policy {
             rules["things"] = json!(things);
         }
         if !self.files_in.is_empty() {
-            let rule = |r: &FileInRule| json!([r.to, r.schema, r.types, r.max_bytes]);
+            // A rule with no converter is written as it was before there were any.
+            let rule = |r: &FileInRule| match &r.made {
+                None => json!([r.to, r.schema, r.types, r.max_bytes]),
+                Some(made) => json!([
+                    r.to,
+                    r.schema,
+                    r.types,
+                    r.max_bytes,
+                    made.by,
+                    made.makes,
+                    made.max_bytes
+                ]),
+            };
             rules["files_in"] = json!(self.files_in.iter().map(rule).collect::<Vec<_>>());
         }
         if !self.files_out.is_empty() {
@@ -239,15 +265,17 @@ impl Policy {
     }
 
     /// The rule that lets a file of this kind and size in, with the field
-    /// of its schema that takes the file taking this kind.
+    /// of its schema that takes the file taking what comes in: this kind,
+    /// or what the rule's converter makes of it.
     pub fn file_in_rule(&self, kind: &str, size: i64) -> Option<usize> {
         self.files_in.iter().position(|r| {
+            let comes = r.made.as_ref().map_or(kind, |made| made.makes.as_str());
             let takes = self
                 .schemas
                 .get(&r.schema)
                 .and_then(|schema| schema.fields.get("file"))
                 .and_then(|field| thing_pattern(field))
-                .is_some_and(|pattern| type_matches(pattern, kind));
+                .is_some_and(|pattern| type_matches(pattern, comes));
             takes && size <= r.max_bytes && r.types.iter().any(|p| type_matches(p, kind))
         })
     }
@@ -516,13 +544,49 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         .enumerate()
     {
         let place = format!("allow.file_in[{i}]");
-        only(rule, &["to", "schema", "types", "max_bytes"], &place)?;
+        only(
+            rule,
+            &[
+                "to",
+                "schema",
+                "types",
+                "max_bytes",
+                "by",
+                "makes",
+                "max_made_bytes",
+            ],
+            &place,
+        )?;
         let (types, max_bytes) = kinds(rule, &place)?;
+        // A converter is named with what it makes and how much: all three, or none.
+        let given = |key: &str| rule.get(key).is_some_and(|value| !value.is_null());
+        let made = if given("by") || given("makes") || given("max_made_bytes") {
+            let by = text(rule, "by", &place)?;
+            let makes = text(rule, "makes", &place)?;
+            let most = rule
+                .get("max_made_bytes")
+                .and_then(integer)
+                .filter(|most| (1..=MAX_THING_BYTES).contains(most));
+            let (true, true, Some(max_bytes)) = (is_converter_name(by), is_media_type(makes), most)
+            else {
+                return Err(bad(format!(
+                    "{place}: `by` is a converter's name, `makes` a media type and `max_made_bytes` a whole number between 1 and {MAX_THING_BYTES}"
+                )));
+            };
+            Some(Made {
+                by: by.to_string(),
+                makes: makes.to_string(),
+                max_bytes,
+            })
+        } else {
+            None
+        };
         files_in.push(FileInRule {
             to: text(rule, "to", &place)?.to_string(),
             schema: text(rule, "schema", &place)?.to_string(),
             types,
             max_bytes,
+            made,
         });
     }
     let mut files_out = Vec::new();
@@ -859,11 +923,42 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
             .get(&rule.schema)
             .and_then(|schema| schema.fields.get("file"))
             .and_then(|kind| thing_pattern(kind))
-            .is_none_or(|takes| {
-                rule.types
+            .is_none_or(|takes| match &rule.made {
+                // What comes in is what the converter makes.
+                Some(made) => type_matches(takes, &made.makes),
+                None => rule
+                    .types
                     .iter()
-                    .any(|kind| type_matches(takes, kind) || type_matches(kind, takes))
+                    .any(|kind| type_matches(takes, kind) || type_matches(kind, takes)),
             });
+        // A kind of file that one rule has made into something else, no
+        // other rule takes as it is: which of the two a file met would go
+        // by its size and by the order of the rules.
+        for (k, other) in policy.files_in.iter().enumerate().skip(i + 1) {
+            let shared = rule.types.iter().any(|a| {
+                other
+                    .types
+                    .iter()
+                    .any(|b| type_matches(a, b) || type_matches(b, a))
+            });
+            if shared && rule.made.is_some() != other.made.is_some() {
+                found.push(Finding {
+                    code: "unconverted",
+                    text: format!("{place} and allow.file_in[{k}]: one has a kind of file made into something else, and the other takes it as it is"),
+                });
+            }
+        }
+        let made_sound = rule.made.as_ref().is_none_or(|made| {
+            is_converter_name(&made.by)
+                && is_media_type(&made.makes)
+                && (1..=MAX_THING_BYTES).contains(&made.max_bytes)
+        });
+        if !made_sound {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its converter, what it makes or how much are not ones a rule can have"),
+            });
+        }
         if shaped && !meets {
             found.push(Finding {
                 code: "bad-rule",
@@ -1140,6 +1235,42 @@ mod tests {
             spoil(&mut policy);
             let codes: Vec<_> = check(&policy, &[]).iter().map(|f| f.code).collect();
             assert_eq!(codes, ["bad-rule"], "case {n}");
+        }
+    }
+
+    #[test]
+    fn a_converter_named_without_the_parser_is_held_to_the_same_limits() {
+        let policy = || {
+            parse_policy(&json!({
+                "version": 1,
+                "schema": {"file/1": {"name": "str", "file": "thing:text/*"}},
+                "allow": {"file_in": [{
+                    "to": "a", "schema": "file/1", "types": "application/pdf", "max_bytes": 10,
+                    "by": "c", "makes": "text/plain", "max_made_bytes": 10,
+                }]},
+            }))
+            .unwrap()
+        };
+        let actor = json!({"actor": {"id": "a", "class": "deliberative"}, "ports": {"in": {"f": "file/1"}}});
+        let manifests = [crate::model::parse_manifest(&actor).unwrap()];
+        assert!(check(&policy(), &manifests).is_empty());
+        let spoil: [fn(&mut Made); 6] = [
+            |made| made.by = "C".into(),
+            |made| made.by = String::new(),
+            |made| made.makes = "text".into(),
+            |made| made.max_bytes = 0,
+            |made| made.max_bytes = MAX_THING_BYTES + 1,
+            // What is made is what the receiver's port must take.
+            |made| made.makes = "image/png".into(),
+        ];
+        for (n, spoil) in spoil.iter().enumerate() {
+            let mut policy = policy();
+            spoil(policy.files_in[0].made.as_mut().unwrap());
+            let codes: Vec<_> = check(&policy, &manifests).iter().map(|f| f.code).collect();
+            assert!(
+                !codes.is_empty() && codes.iter().all(|code| *code == "bad-rule"),
+                "case {n}: {codes:?}"
+            );
         }
     }
 
