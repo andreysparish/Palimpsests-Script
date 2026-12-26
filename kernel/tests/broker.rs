@@ -724,6 +724,8 @@ fn a_process_killed_from_elsewhere_is_not_written_down_as_ended_by_the_kernel() 
 
 /// A program that is no actor is run to its end, or ended when it takes
 /// too long, with whatever it started; and the kernel serves on after it.
+/// (Where the system shows processes as files: that is how one is seen to be gone.)
+#[cfg(target_os = "linux")]
 #[test]
 fn a_program_that_is_no_actor_is_run_once_and_not_left_behind() {
     let mut broker = Broker::new(kernel(), vec![asleep("once", "worker")]).unwrap();
