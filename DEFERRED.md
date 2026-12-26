@@ -301,11 +301,11 @@ after the fact.
   (it was run with the toy model, and with a network of random weights
   for the path alone), and on Windows and macOS. Not held by a test:
   the kernel pausing an actor while it has a thing kept or written out.
-- Limits on a process, not done: on Windows (a job object: nothing is
-  limited there, and a run that says limits does not begin); the whole
-  of what a program starts, and how many processes that is (a control
-  group on Linux where a user's program is given one, the job object on
-  Windows); memory on macOS; memory in use and not address space; how
+- Limits on a process, not done: on Linux and macOS the whole of what a
+  program starts (a control group on Linux where a user's program is
+  given one); how many processes a program starts, on any system; the
+  length of a file on Windows; on Windows, the job's limits run by hand
+  on a machine and not only by the tests of the build; memory on macOS; memory in use and not address space; how
   many files a process writes; the limits of an actor that has a model
   worked out from the model's file; a process that came to a limit told
   apart, in the journal and in what the run says, from one that failed
