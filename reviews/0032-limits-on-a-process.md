@@ -47,6 +47,12 @@ read `limits` take and refuse is the same.
 | 13 | Second look. Still let through: a launcher that goes on when it could not set a limit, and a converter whose launcher failed taken as one that did well. Neither can be made to happen on a system that holds a process to all three | `DEFERRED.md` |
 | 14 | Not held by a test: that limits are set after the launcher is told to start, and before it confines itself. Either order holds the process to them, and no test tells them apart | `DEFERRED.md` |
 
+On CI afterwards: on Windows, where nothing is limited, the tests pass
+(a run that says limits does not begin; converters run without). On
+macOS the tests that a process is held to its seconds and to the length
+of its files pass; the test that it cannot lift them did not, and is
+run on Linux only until it is known why (`DEFERRED.md`).
+
 What was run at the end: both crates' tests and the Python tests, the
 pinned vectors and the profile check (the kernel's rules are not
 changed), the deliberate faults for this change, and the `documents`
