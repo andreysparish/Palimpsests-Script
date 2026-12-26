@@ -1,5 +1,6 @@
 # Paths whose every change gets an independent review. One path per line.
 src/palimpsests_script/kernel.py
+src/palimpsests_script/_files.py
 src/palimpsests_script/policy.py
 src/palimpsests_script/watchdog.py
 src/palimpsests_script/journal.py
@@ -16,6 +17,8 @@ kernel/src/profile.rs
 kernel/src/bodies.rs
 kernel/src/store.rs
 kernel/src/intake.rs
+kernel/src/telling.rs
+kernel/src/bin/pscript-journal-text.rs
 kernel/src/canon.rs
 kernel/src/wire.rs
 kernel/src/broker.rs
