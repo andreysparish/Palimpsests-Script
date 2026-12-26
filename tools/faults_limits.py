@@ -103,4 +103,6 @@ LIMITS = [
         "u64::try_from(most.min().unwrap_or(0)).unwrap_or(0)",
     ),
     ("intake", "                .filter(|made| made.by == name)\n", ""),
+    ("limits", "    let on = if whole {", "    let on = if !whole {"),
+    ("limits", "    told_as(held, here, pscript_confine::limits::whole())", "    told_as(held, here, true)"),
 ]
