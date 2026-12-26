@@ -314,9 +314,13 @@ def _init(args: argparse.Namespace) -> int:
     program = args.program or shutil.which("pscript-run")
     if args.start and program is None:
         raise ScriptError("pscript-run is not among the programs found here: name it with --program")
-    packed = starter.make(Path(args.directory), profile, model, args.n_ctx)
+    # What a profile needs besides `pscript-run` is looked for where that is, first.
+    beside = Path(program).resolve().parent if program is not None else None
+    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside)
     print(f"made {packed.parent}: the {profile} profile, {'the toy model' if model is None else model}")
     print("read and change policy.toml and what each actor is told; then pack the run again (see run.toml)")
+    if then := starter.profiles()[profile].get("then"):
+        print(then)
     print(
         f"the journal is kept with the key in {starter.KEY}: without that file it is not continued, nor checked in full"
     )
