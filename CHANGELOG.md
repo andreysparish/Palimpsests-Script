@@ -26,6 +26,14 @@ against version 1.
   that is there is not written over. Two events more in the profile
   (`thing_entered`, `thing_left`) and a budget on `files_out`. A policy
   without rules for files has the digest it had.
+- What an actor carries (`docs/adr/0013-what-an-actor-carries.md`): a
+  file that comes in is marked as its rule says (`labels` on
+  `[[allow.file_in]]`), and a rule for messages or for files written out
+  may name marks its sender must not carry (`not_with`, a label or the
+  beginning of labels with `*`). Such a rule is passed over for one who
+  carries them; a later rule may hold the message for an operator, and
+  with none left the kernel refuses and records which marks kept it
+  back. A policy that says nothing of marks has the digest it had.
 - Limits on a process (`docs/adr/0011-limits-on-a-process.md`), on
   Linux and macOS: an actor or a converter can be held to so much
   memory, so many seconds on a processor and files of such a length
