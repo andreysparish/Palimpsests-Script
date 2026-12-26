@@ -35,6 +35,13 @@ against version 1.
   memory and seconds on a processor, on a process and all it starts
   together; not the length of a file. On Linux and macOS not on the
   whole of what a program starts.
+- Spreadsheets as text (`docs/adr/0012-spreadsheets-as-text.md`):
+  `pscript-xlsx-text`, with what Python comes with. A row to a line,
+  each cell as its column and what it holds; a formula before what the
+  file says it came to, not worked out; dates as dates; what is marked
+  as hidden, and cells under a merged one, counted and not shown; a
+  file not written as the format says, refused. The `documents` profile takes a
+  spreadsheet.
 - Documents as text (`docs/adr/0010-documents-as-text.md`): three
   converters in the Python package, `pscript-docx-text` (a Word
   document, with what Python comes with), `pscript-pdf-text` (the text
