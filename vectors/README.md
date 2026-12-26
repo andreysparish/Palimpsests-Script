@@ -41,6 +41,9 @@ breaks when next asked to keep what a record names (`fail_keep`), to hand
 a thing over (`fail_give`), to make a file ready to leave (`fail_leave`) or
 to let it be seen (`fail_left`);
 `actor_exit` tells the kernel that an actor's process has ended by itself.
+`arrive`, `arrive_made` and `refuse_file` are what whoever reads files in
+tells the kernel: a file as it came, a file as its converter made it, and
+a file not taken for a reason the kernel does not judge.
 `watchdog_stop` and `watchdog_reset` act on the watchdog from outside the
 kernel.
 
@@ -48,8 +51,8 @@ kernel.
 
 - `kernel-scripts-NN.json`: scripts with `expect`, the whole result. They are
   spread over several files, in order, only to keep each file small.
-- `kernel-checks.json`: `checks`, policies and actors with the expected
-  digest and findings
+- `kernel-checks-NN.json`: `checks`, policies and actors with the expected
+  digest and findings, spread over files in the same way
 - `kernel-refused.json`: `malformed`, `malformed_actors`,
   `malformed_scripts` and `unreadable`, what must be refused, and
   `readable`, what must not be
