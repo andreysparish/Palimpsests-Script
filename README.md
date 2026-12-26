@@ -56,7 +56,7 @@ Both have the same parts:
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `language` (Python only) | An actor that is a language model: it asks before every token, writes under the grammar of the message it sends, and chooses tokens by a rule with no chance in it |
-| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`, and `investigation`, which is given a journal to read), and `pscript init`, which makes a run ready from one |
+| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`, `investigation`, which is given a journal to read, and `documents`, which is given a document), and `pscript init`, which makes a run ready from one |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -246,7 +246,9 @@ an editor and a checker in a line), `hierarchy` (a lead and two workers
 who cannot reach each other) or `investigation` (an analyst that is given
 the journal of an earlier run as text and writes what it finds, and a
 reviewer of the finding; it needs `pscript-journal-text` beside
-`pscript-run` or where programs are found).
+`pscript-run` or where programs are found) or `documents` (a reader that
+is given a Word document, a PDF or a text file as text and writes what it
+says, and a checker; a PDF needs `pip install ".[pdf]"`).
 Named with no profile, it asks which:
 
 ```
