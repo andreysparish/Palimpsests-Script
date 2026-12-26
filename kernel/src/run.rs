@@ -439,7 +439,9 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         let actor = table(
             actor,
             "an actor",
-            &["manifest", "program", "args", "env", "reads", "writes"],
+            &[
+                "manifest", "program", "args", "env", "reads", "writes", "limits",
+            ],
         )?;
         let manifest = actor
             .get("manifest")
@@ -516,6 +518,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             env,
             dir: Some(base.to_path_buf()),
             confine: confined.then_some(spec),
+            limits: crate::limits::read(&what, actor.get("limits"), Default::default())?,
         });
         manifests.push(manifest);
     }
@@ -926,6 +929,11 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         }
     ));
     say(format!("confinement: {}", plan.confinement));
+    let held = plan
+        .spawns
+        .iter()
+        .map(|spawn| (spawn.actor.clone(), spawn.limits));
+    say(crate::limits::told(held.chain(plan.converters.limits())));
     if let Some(told) = plan.converters.told() {
         say(told);
     }
