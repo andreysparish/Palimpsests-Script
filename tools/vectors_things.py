@@ -789,7 +789,10 @@ def file_scripts(start: dict, policy: dict, actor: Callable[..., dict]) -> list[
             ],
         },
     ]
-    return [{"policy": POLICY, "actors": ACTORS, **script} for script in scripts]
+    from vectors_made import made_scripts  # after this module: it takes its parts from here
+
+    with_files = [{"policy": POLICY, "actors": ACTORS, **script} for script in scripts]
+    return with_files + made_scripts(start, policy, actor)
 
 
 def file_checks(actor: Callable[..., dict]) -> list[dict]:
@@ -819,7 +822,7 @@ def file_checks(actor: Callable[..., dict]) -> list[dict]:
     pictures = {"schema": {"file/1": {"name": "str", "file": "thing:image/png"}}}
     apart = {**other(types=["text/*", "image/jpeg"]), **pictures}
     partly = {**other(types=["text/*", "image/*"]), **pictures}
-    return [
+    own = [
         {"name": "a policy with files in it", "policy": sound, "actors": actors},
         {"name": "a file is for an actor there is not", "policy": other(to="nobody"), "actors": actors},
         {"name": "a file is for an actor with no port for it", "policy": other(to="b"), "actors": actors},
@@ -831,6 +834,9 @@ def file_checks(actor: Callable[..., dict]) -> list[dict]:
         {"name": "a file comes as a schema that takes none of its kinds", "policy": apart, "actors": actors},
         {"name": "a file comes as a schema that takes some of its kinds", "policy": partly, "actors": actors},
     ]
+    from vectors_made import made_checks
+
+    return own + made_checks(actor)
 
 
 def file_malformed() -> list[dict]:
@@ -839,7 +845,7 @@ def file_malformed() -> list[dict]:
         made = {**base, "types": "text/plain", "max_bytes": 10, **changes}
         return {"version": 1, "allow": {which: [{key: value for key, value in made.items() if value != "left out"}]}}
 
-    return [
+    own = [
         rule("file_in", to="left out"),
         rule("file_in", to=7),
         rule("file_in", to=["a"]),
@@ -860,3 +866,6 @@ def file_malformed() -> list[dict]:
         {"version": 1, "allow": {"file_in": {"to": "a"}}},
         {"version": 1, "allow": {"files_in": []}},
     ]
+    from vectors_made import made_malformed
+
+    return own + made_malformed()
