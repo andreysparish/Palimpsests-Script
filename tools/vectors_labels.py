@@ -142,6 +142,9 @@ def label_checks(policy: dict, actor: Callable[..., dict]) -> list[dict]:
     weaker = copy.deepcopy(POLICY)
     weaker["allow"]["message"][1] |= {"hold": True}
     weaker["allow"]["message"][2] = {"from": "worker", "to": "planner", "schema": "report/1"}
+    # Without a mark to pass anyone over, a rule after one that holds is only never come to.
+    plain = copy.deepcopy(weaker)
+    del plain["allow"]["message"][1]["not_with"]
     same_over = copy.deepcopy(POLICY)
     same_over["allow"]["message"][2] |= {"not_with": ["secret", "client:*"]}
     unmatched = copy.deepcopy(POLICY)
@@ -163,6 +166,7 @@ def label_checks(policy: dict, actor: Callable[..., dict]) -> list[dict]:
         },
         {"name": "a rule has as many marks as a rule can, or none said as nothing", "policy": many, "actors": ACTORS},
         {"name": "a mark is not a way out of being held for an operator", "policy": weaker, "actors": ACTORS},
+        {"name": "a rule after one that holds all the same is never come to", "policy": plain, "actors": ACTORS},
         {
             "name": "a rule after one that passes the same senders over is never come to",
             "policy": same_over,
