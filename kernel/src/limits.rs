@@ -317,7 +317,10 @@ mod tests {
         }
         if here.cpu {
             let one = read("x", Some(&json!({"cpu_s": 5})), unsaid).unwrap();
-            assert_eq!((one.cpu, one.file), (Some(5), unsaid.file));
+            assert_eq!(
+                (one.cpu, one.file),
+                (Some(5), unsaid.file.filter(|_| here.file))
+            );
         }
     }
 
