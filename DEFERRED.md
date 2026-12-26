@@ -69,7 +69,9 @@ after the fact.
   on Unix which file it is), so a writer that stalls for a second has its
   file taken half written; a file refused because its actor was stopped
   is not tried again until it changes; nothing bounds how many files wait
-  for an actor; a file recorded as come in whose actor is stopped before
+  for an actor; that the kernel tells the watchdog it is alive while a
+  file is read in is shown only on a machine slow enough for the silence
+  to be seen; a file recorded as come in whose actor is stopped before
   it takes the message is not delivered, and nothing records that;
   `in/taken` and `out` are never emptied; a file taken in and not moved
   out of the way is not taken again in that run, and is in the next; a
