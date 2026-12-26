@@ -282,16 +282,26 @@ cp report.docx desk/things/in/
 kernel/target/release/pscript-run desk/run.json
 ```
 
-The `documents` profile takes a Word document (`.docx`), a PDF or a text
-file (`.txt`, `.md`), has it made into text by a converter, and hands the
+The `documents` profile takes a Word document (`.docx`), a PDF, a
+spreadsheet (`.xlsx`) or a text file (`.txt`, `.md`), has it made into text by a converter, and hands the
 text to a reader, which writes what the document says; a checker, who
 does not see the document, says what in that is not clear. Both are
 written into `desk/things/out`: `summary-1.md` and `check-1.md`.
 
-- The three converters are part of the Python package:
-  `pscript-docx-text`, `pscript-pdf-text` and `pscript-plain-text`, each
-  called as `<program> [--at-most <bytes>] <file> <text file>`. They can
-  be run by hand to see what a model would be given.
+- The four converters are part of the Python package:
+  `pscript-docx-text`, `pscript-pdf-text`, `pscript-xlsx-text` and
+  `pscript-plain-text`, each called as
+  `<program> [--at-most <bytes>] <file> <text file>`. They can be run by
+  hand to see what a model would be given.
+- A spreadsheet is given a row to a line, `3: A=Rent | B=12000.5`. A
+  formula stands before what the file says it came to
+  (`B formula=SUM(B2:B4) | B=12.5`): nothing works it out, so that number
+  is the file's word. Numbers are as they are kept, not as they are
+  shown; dates are given as dates. Sheets, rows and columns marked as
+  hidden, and cells under a merged one, are counted and not shown.
+  Charts, pictures, boxes of text and comments are not read. A file that
+  is not written as the format says is refused, even where a program
+  would open it.
 - The text is nothing but itself: only letters, digits, a space and
   common marks are written as they are; anything else, letters that are
   printed as nothing and the backslash itself among them, is written
