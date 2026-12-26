@@ -2,7 +2,7 @@
 
 # (file in kernel/src; the right text; the wrong text)
 FILES = [
-    ("kernel/files", "        self.serving()?;\n        if ![name, digest, kind]", "        if ![name, digest, kind]"),
+    ("kernel/files", "        self.serving()?;\n        let texts = [", "        let texts = ["),
     (
         "kernel/files",
         'if !is_file_name(name) {\n            return Err(self.deny(INTAKE, "file", "not named as one',
@@ -10,11 +10,19 @@ FILES = [
     ),
     (
         "kernel/files",
-        "if !is_media_type(kind) {\n            return Err(self.deny(INTAKE",
-        "if false {\n            return Err(self.deny(INTAKE",
+        'if !is_media_type(came_as) {\n            return Err(self.deny(INTAKE, "file", "type is not a media type", about));',
+        'if false {\n            return Err(self.deny(INTAKE, "file", "type is not a media type", about));',
     ),
-    ("kernel/files", "if !(0..=MAX_THING_BYTES).contains(&size) {", "if !(-1..=MAX_THING_BYTES).contains(&size) {"),
-    ("kernel/files", "if !(0..=MAX_THING_BYTES).contains(&size) {", "if !(0..=MAX_THING_BYTES + 1).contains(&size) {"),
+    (
+        "kernel/files",
+        "if !(0..=MAX_THING_BYTES).contains(&came_size) {",
+        "if !(-1..=MAX_THING_BYTES).contains(&came_size) {",
+    ),
+    (
+        "kernel/files",
+        "if !(0..=MAX_THING_BYTES).contains(&came_size) {",
+        "if !(0..=MAX_THING_BYTES + 1).contains(&came_size) {",
+    ),
     (
         "kernel/files",
         "if !is_digest(digest) {\n            return Err(self.deny(INTAKE",
@@ -188,7 +196,7 @@ FILES = [
     ),
     (
         "intake",
-        "                if !matches!(arrived, Went::In(_)) && new && !broker.kernel().held(&digest) {",
+        "                if !kept && (new || !came_in) && !broker.kernel().held(&digest) {",
         "                if false {",
     ),
     (
