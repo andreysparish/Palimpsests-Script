@@ -25,6 +25,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A tag is a release: a tree that is still being worked on is not built under one.
+      - name: Refuse a tag on a tree between releases
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if grep -E '^version = ".*dev' kernel/Cargo.toml pyproject.toml || grep -q '"fixed": false' profile/pscript-events.json; then
+            echo "this tree is between releases: its version or its profile of events says so"; exit 1
+          fi
       - run: cargo build --release --locked --manifest-path kernel/Cargo.toml
       - name: Gather the programs
         run: |
