@@ -99,6 +99,12 @@ and then made sure of on the disk all at once, which took longer than the
 second allowed. A file is now made sure of every four mebibytes as it is
 written, with a telling after each. Seen by its author alone.
 
+One deliberate fault was taken out of the list after CI: the kernel not
+telling the watchdog that it is alive while a file is read in. The test
+that holds it to that reads 48 MiB with one second of silence allowed,
+and on a machine that reads that much in under a second nothing is seen.
+The test stays; that the telling is there is not held by a fault.
+
 Six deliberate faults for things pointed at text that this change moved
 or doubled, and would have been skipped as stale. They point at it again;
 kinds and sizes of the rules for things and for files are read in one
