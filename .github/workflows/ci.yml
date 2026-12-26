@@ -233,7 +233,7 @@ jobs:
           PY
           timeout 300 kernel/target/release/pscript-run /tmp/desk/run.json | tee shown.txt
           grep -q '^confinement: files and sockets' shown.txt
-          grep -q '^converters: docx, pdf, plain; confined' shown.txt
+          grep -q '^converters: docx, pdf, plain, xlsx; confined' shown.txt
           grep -q '^taken in: report.docx, for "reader"' shown.txt
           grep -q '^thing_entered .*"by":"docx"' shown.txt
           test "$(grep -c '^message ' shown.txt)" = 2
@@ -245,6 +245,8 @@ jobs:
           printf 'a line\n' > /tmp/note.txt
           /tmp/clean/bin/pscript-plain-text /tmp/note.txt /tmp/note.md
           grep -q '^a line$' /tmp/note.md
+          if /tmp/clean/bin/pscript-xlsx-text /tmp/note.txt /tmp/none.md 2> said.txt; then exit 1; fi
+          grep -q 'not a spreadsheet: its archive cannot be read' said.txt
           if /tmp/clean/bin/pscript-pdf-text /tmp/note.txt /tmp/none.md 2> said.txt; then exit 1; fi
           grep -q 'pypdf library is not installed' said.txt
       - working-directory: examples/hello
