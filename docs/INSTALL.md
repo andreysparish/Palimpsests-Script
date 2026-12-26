@@ -209,7 +209,20 @@ max_bytes = 20000000
 - A file that was taken in and could not be moved to `taken` (a program
   holds it open, on Windows) is taken in again by the next run.
 - The actor that takes a file is marked as having read what came from
-  outside (`untrusted:@in`).
+  outside (`untrusted:@in`), and with what its rule says besides:
+  `labels = ["secret"]` on `[[allow.file_in]]`. Whoever that actor
+  writes to is marked too, for the run.
+- A rule for messages or for files written out may say what its sender
+  must not carry: `not_with = ["secret", "untrusted:*"]`, a label or
+  the beginning of labels. For one who carries it the rule is passed
+  over; a later rule may let the same through with `hold = true`, for
+  an operator; with none left it is refused, and the journal says which
+  marks kept it back (`denied`, with `labels`). A label is compared
+  letter for letter; a rule that names a mark nothing is ever marked
+  with, or that would let a marked sender out of being held, is found
+  when the run is packed and keeps it from beginning. An operator cannot yet
+  approve what is held while a run goes on: such a message waits to the
+  run's end.
 - An actor has a thing it holds written out with `file_out`, a name and
   the digest. The file appears in `things/out`. A file that is there is
   not written over: a second `report.md` is `report.2.md`, and the answer
@@ -432,7 +445,10 @@ limits = { memory_mb = 4096, cpu_s = 600, file_mb = 100 }
   `memory_mb` is the memory they have been promised by the system, all
   of them; `cpu_s` is their seconds on a processor in their own code,
   all of them, and at the limit all are ended. `file_mb` cannot be held
-  there.
+  there. The memory is that of the program that starts the process as
+  well, and of what the system adds to a confined one: with too little
+  (some tens of MiB over what the program needs is enough) the process
+  does not begin.
 
 An actor is held to what is said, and to nothing if nothing is said. A
 converter is always held to limits, unless its `limits` say other
