@@ -300,6 +300,12 @@ after the fact.
   (it was run with the toy model, and with a network of random weights
   for the path alone), and on Windows and macOS. Not held by a test:
   the kernel pausing an actor while it has a thing kept or written out.
+- What an actor carries (`docs/adr/0013-what-an-actor-carries.md`), not
+  done: an operator approving, rejecting or replacing what is held
+  while `pscript-run` goes on, and taking a mark off what was read and
+  vouched for; a thing written out held for an operator; a check before
+  a run of which actors will come to carry what; marks in a profile for
+  `pscript init`.
 - Limits on a process, not done: on Linux and macOS the whole of what a
   program starts (a control group on Linux where a user's program is
   given one); how many processes a program starts, on any system; the
