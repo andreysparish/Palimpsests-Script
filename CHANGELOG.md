@@ -34,6 +34,9 @@ against version 1.
   carries them; a later rule may hold the message for an operator, and
   with none left the kernel refuses and records which marks kept it
   back. A policy that says nothing of marks has the digest it had.
+- The project is named Palimpsests Scriptor (it was Palimpsests
+  Script). The programs, the packages and the event profile keep their
+  names (`pscript`, `pscript-kernel`, `pscript-events`).
 - An operator answers what is held while a run goes on: a run that
   names a directory (`held` in `run.toml`) shows each held message there
   as a file and takes a file of the same name ending in `.approve` or
