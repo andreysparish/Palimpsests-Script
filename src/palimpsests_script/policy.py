@@ -25,6 +25,8 @@ from .model import (
     OnStop,
     Schema,
     canonical_digest,
+    is_converter_name,
+    is_media_type,
     is_type_pattern,
     thing_pattern,
     type_matches,
@@ -93,6 +95,16 @@ class ThingRule:
     max_bytes: int
 
 
+def _made_items(made: object) -> tuple[object, ...]:
+    """What a rule's converter adds to the rule as the digest has it: nothing where there is none."""
+    if made is None:
+        return ()
+    if isinstance(made, tuple) and len(made) == 3:
+        return made
+    # Not a converter a rule can have, and still not the rule without one.
+    return (repr(made),)
+
+
 @dataclass(frozen=True)
 class FileInRule:
     """What may come in as a file, and to whom: as a message of this schema, which has a `name` and a `file`."""
@@ -101,6 +113,8 @@ class FileInRule:
     schema: str
     types: frozenset[str]
     max_bytes: int
+    # If the file does not come in as it is: the converter's name, the kind it makes, and the most it may make.
+    made: tuple[str, str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -162,7 +176,10 @@ class Policy:
         if self.things:
             rules["things"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.things]
         if self.files_in:
-            rules["files_in"] = [[r.to, r.schema, sorted(r.types), r.max_bytes] for r in self.files_in]
+            # A rule with no converter is written as it was before there were any.
+            rules["files_in"] = [
+                [r.to, r.schema, sorted(r.types), r.max_bytes, *_made_items(r.made)] for r in self.files_in
+            ]
         if self.files_out:
             rules["files_out"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.files_out]
         return canonical_digest(rules)
@@ -196,11 +213,15 @@ class Policy:
         return None
 
     def file_in_rule(self, kind: str, size: int) -> int | None:
-        """The rule that lets a file of this kind and size in, with its schema's `file` field taking this kind."""
+        """The rule that lets a file of this kind and size in.
+
+        Its schema's `file` field takes what comes in: this kind, or what the rule's converter makes of it.
+        """
         for index, rule in enumerate(self.files_in):
             schema = self.schemas.get(rule.schema)
             pattern = thing_pattern(schema.fields.get("file")) if schema is not None else None
-            takes = pattern is not None and type_matches(pattern, kind)
+            comes = rule.made[1] if rule.made is not None else kind
+            takes = pattern is not None and type_matches(pattern, comes)
             if takes and size <= rule.max_bytes and any(type_matches(p, kind) for p in rule.types):
                 return index
         return None
@@ -361,12 +382,21 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     files_in = []
     for i, rule in enumerate(_tables(allow.get("file_in"), "allow.file_in")):
         where = f"allow.file_in[{i}]"
-        _only(rule, {"to", "schema", "types", "max_bytes"}, where)
+        _only(rule, {"to", "schema", "types", "max_bytes", "by", "makes", "max_made_bytes"}, where)
         types, max_bytes = kinds(rule, where)
+        # A converter is named with what it makes and how much: all three, or none.
+        by, makes, most = rule.get("by"), rule.get("makes"), rule.get("max_made_bytes")
+        made = None
+        if by is not None or makes is not None or most is not None:
+            sound = is_converter_name(by) and is_media_type(makes)
+            if not sound or type(most) is not int or not 1 <= most <= MAX_THING_BYTES:
+                text = "`by` is a converter's name, `makes` a media type and `max_made_bytes` a whole number"
+                raise PolicyError(f"{where}: {text} between 1 and {MAX_THING_BYTES}")
+            made = (by, makes, most)
         to, schema = rule.get("to"), rule.get("schema")
         if not isinstance(to, str) or not isinstance(schema, str):
             raise PolicyError(f"{where}: `to` and `schema` are required")
-        files_in.append(FileInRule(to, schema, types, max_bytes))
+        files_in.append(FileInRule(to, schema, types, max_bytes, made))
     files_out = []
     for i, rule in enumerate(_tables(allow.get("file_out"), "allow.file_out")):
         where = f"allow.file_out[{i}]"
@@ -561,7 +591,33 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
         )
         # A rule none of whose kinds its schema's `file` takes lets nothing in.
         takes = thing_pattern(schema.fields.get("file")) if shaped else None
-        if takes is not None and not any(type_matches(takes, kind) or type_matches(kind, takes) for kind in rule.types):
+        # A kind of file that one rule has made into something else, no other rule takes as it
+        # is: which of the two a file met would go by its size and by the order of the rules.
+        for k in range(i + 1, len(policy.files_in)):
+            other = policy.files_in[k]
+            shared = any(type_matches(a, b) or type_matches(b, a) for a in rule.types for b in other.types)
+            if shared and (rule.made is None) != (other.made is None):
+                text = f"{where} and allow.file_in[{k}]: one has a kind of file made into something else, "
+                found.append(Finding("unconverted", text + "and the other takes it as it is"))
+        made = rule.made
+        made_sound = made is None or (
+            isinstance(made, tuple)
+            and len(made) == 3
+            and is_converter_name(made[0])
+            and is_media_type(made[1])
+            and type(made[2]) is int
+            and 1 <= made[2] <= MAX_THING_BYTES
+        )
+        if not made_sound:
+            text = f"{where}: its converter, what it makes or how much are not ones a rule can have"
+            found.append(Finding("bad-rule", text))
+        # What comes in is what the converter makes, where there is one.
+        meets = takes is None or (
+            (not made_sound or type_matches(takes, made[1]))
+            if made is not None
+            else any(type_matches(takes, kind) or type_matches(kind, takes) for kind in rule.types)
+        )
+        if not meets:
             text = f"{where}: schema {rule.schema!r} takes no file of a kind the rule names"
             found.append(Finding("bad-rule", text))
         if not shaped:
