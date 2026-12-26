@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import enum
 import tomllib
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,7 @@ from pathlib import Path
 from .errors import PolicyError
 from .model import (
     MAX_THING_BYTES,
+    UNTRUSTED_PREFIX,
     ActorClass,
     ActorManifest,
     OnStop,
@@ -28,6 +30,7 @@ from .model import (
     is_converter_name,
     is_media_type,
     is_type_pattern,
+    is_unseen,
     thing_pattern,
     type_matches,
 )
@@ -69,6 +72,9 @@ class MessageRule:
     receivers: frozenset[str]
     schema: str
     hold: bool = False  # deliver only after an operator approves
+    # What the sender must not carry for this rule to let its message through: labels, or the
+    # beginnings of labels (`untrusted:*`).
+    not_with: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -115,6 +121,50 @@ class FileInRule:
     max_bytes: int
     # If the file does not come in as it is: the converter's name, the kind it makes, and the most it may make.
     made: tuple[str, str, int] | None = None
+    # What a file that comes in by this rule is marked with, besides being marked as from outside.
+    labels: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class FileOutRule:
+    """Who may have a thing written out as a file: of which kinds, how large, and carrying what not."""
+
+    actors: frozenset[str]
+    types: frozenset[str]
+    max_bytes: int
+    # As a message rule's: an actor that carries one of these has nothing written out by this rule.
+    not_with: frozenset[str] = frozenset()
+
+
+# The most labels a rule names, and the longest a label is.
+MAX_RULE_LABELS = 32
+MAX_LABEL = 200
+
+
+# Blanks other than a space: a label has none, and no space at either end.
+_BLANKS = frozenset(
+    "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000\u0085"
+)
+
+
+def is_label_text(label: str) -> bool:
+    """Whether a text can be a label as it is written: nothing in it that is not seen, and no blank but a
+    space within it. A label is compared as it is written, so one that looks as another and is not it is
+    refused."""
+    if label.startswith(" ") or label.endswith(" "):
+        return False
+    return not any(unicodedata.category(c) == "Cc" or is_unseen(c) or c in _BLANKS for c in label)
+
+
+def label_matches(pattern: str, label: str) -> bool:
+    """Whether a label is one a rule names: the label itself, or the beginning of it where the rule's ends in `*`."""
+    return label.startswith(pattern[:-1]) if pattern.endswith("*") else pattern == label
+
+
+def kept_back(not_with: Iterable[str], labels: Iterable[str]) -> list[str]:
+    """Which of these labels a rule does not let through."""
+    patterns = list(not_with)
+    return sorted({label for label in labels if any(label_matches(pattern, label) for pattern in patterns)})
 
 
 @dataclass(frozen=True)
@@ -152,7 +202,7 @@ class Policy:
     things: tuple[ThingRule, ...] = ()
     files_in: tuple[FileInRule, ...] = ()
     # Who may have a thing it holds written out as a file: of which kinds, and how large.
-    files_out: tuple[ThingRule, ...] = ()
+    files_out: tuple[FileOutRule, ...] = ()
     signals: tuple[SignalRule, ...] = ()
     stop_requests: tuple[StopRequestRule, ...] = ()
     stops: tuple[StopRule, ...] = ()
@@ -182,6 +232,17 @@ class Policy:
             ]
         if self.files_out:
             rules["files_out"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.files_out]
+        # A policy that says nothing of labels is the policy it was before rules could: its digest does
+        # not change. One that does names the rules that do, by their place.
+
+        def said(sets: Iterable[frozenset[str]]) -> list[list[object]]:
+            return [[at, sorted(one)] for at, one in enumerate(sets) if one]
+
+        messages = said(r.not_with for r in self.messages)
+        files_out = said(r.not_with for r in self.files_out)
+        files_in = said(r.labels for r in self.files_in)
+        if messages or files_out or files_in:
+            rules["labels"] = {"messages_not_with": messages, "files_out_not_with": files_out, "files_in": files_in}
         return canonical_digest(rules)
 
     # Each lookup returns the index of the matching rule, or None when nothing
@@ -191,6 +252,19 @@ class Policy:
     def message_rule(self, sender: str, to: str, schema: str) -> int | None:
         for index, rule in enumerate(self.messages):
             if sender in rule.senders and to in rule.receivers and schema == rule.schema:
+                return index
+        return None
+
+    def message_rule_with(self, sender: str, to: str, schema: str, labels: Iterable[str]) -> int | None:
+        """The first rule that lets this message through from a sender that carries these labels.
+
+        A rule that names one of them as not to be carried is passed over, and a later one may hold the
+        message for an operator instead.
+        """
+        carried = list(labels)
+        for index, rule in enumerate(self.messages):
+            fits = sender in rule.senders and to in rule.receivers and schema == rule.schema
+            if fits and not kept_back(rule.not_with, carried):
                 return index
         return None
 
@@ -234,6 +308,15 @@ class Policy:
                 return index
         return None
 
+    def file_out_rule_with(self, actor: str, kind: str, size: int, labels: Iterable[str]) -> int | None:
+        """As `file_out_rule`, for an actor that carries these labels: a rule that names one is passed over."""
+        carried = list(labels)
+        for index, rule in enumerate(self.files_out):
+            fits = actor in rule.actors and size <= rule.max_bytes
+            if fits and any(type_matches(p, kind) for p in rule.types) and not kept_back(rule.not_with, carried):
+                return index
+        return None
+
     def signal_rule(self, actor: str, signal: str) -> int | None:
         for index, rule in enumerate(self.signals):
             if actor in rule.senders and signal == rule.signal:
@@ -259,6 +342,34 @@ def _only(table: Mapping[str, object], allowed: set[str], where: str) -> None:
     unknown = sorted(set(table) - allowed)
     if unknown:
         raise PolicyError(f"{where}: unknown keys {unknown}")
+
+
+def _labels(table: Mapping[str, object], key: str, patterns: bool, where: str) -> frozenset[str]:
+    """The labels a rule names under `key`, if it names any.
+
+    `patterns`: a label may end in `*`, for all that begin as it does; else it is a label a file is marked
+    with, which is not one of the kernel's own (`untrusted:`) and has no `*` in it.
+    """
+    value = table.get(key)
+    if value is None:
+        return frozenset()
+    items = [value] if isinstance(value, str) else value
+
+    def sound(label: object) -> bool:
+        if not isinstance(label, str) or not 1 <= len(label) <= MAX_LABEL:
+            return False
+        try:
+            label.encode("utf-8")
+        except UnicodeEncodeError:
+            return False
+        body = label[:-1] if patterns and label.endswith("*") else label
+        return is_label_text(label) and "*" not in body and (patterns or not label.startswith(UNTRUSTED_PREFIX))
+
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_RULE_LABELS or not all(sound(one) for one in items):
+        kind = ", with `*` only at its end" if patterns else " with no `*` in it, and not beginning with `untrusted:`"
+        text = f"a label or a list of up to {MAX_RULE_LABELS} labels, each a text of 1 to {MAX_LABEL} characters"
+        raise PolicyError(f"{where}: `{key}` is {text}{kind}")
+    return frozenset(items)
 
 
 def _flag(table: Mapping[str, object], key: str, default: bool, where: str) -> bool:
@@ -310,7 +421,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     messages = []
     for i, rule in enumerate(_tables(allow.get("message"), "allow.message")):
         where = f"allow.message[{i}]"
-        _only(rule, {"from", "to", "schema", "hold"}, where)
+        _only(rule, {"from", "to", "schema", "hold", "not_with"}, where)
         schema = rule.get("schema")
         if not isinstance(schema, str):
             raise PolicyError(f"{where}: `schema` is required")
@@ -320,6 +431,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
                 _names(rule.get("to"), f"{where}.to"),
                 schema,
                 _flag(rule, "hold", False, where),
+                _labels(rule, "not_with", True, where),
             )
         )
 
@@ -382,7 +494,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     files_in = []
     for i, rule in enumerate(_tables(allow.get("file_in"), "allow.file_in")):
         where = f"allow.file_in[{i}]"
-        _only(rule, {"to", "schema", "types", "max_bytes", "by", "makes", "max_made_bytes"}, where)
+        _only(rule, {"to", "schema", "types", "max_bytes", "by", "makes", "max_made_bytes", "labels"}, where)
         types, max_bytes = kinds(rule, where)
         # A converter is named with what it makes and how much: all three, or none.
         by, makes, most = rule.get("by"), rule.get("makes"), rule.get("max_made_bytes")
@@ -396,13 +508,14 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
         to, schema = rule.get("to"), rule.get("schema")
         if not isinstance(to, str) or not isinstance(schema, str):
             raise PolicyError(f"{where}: `to` and `schema` are required")
-        files_in.append(FileInRule(to, schema, types, max_bytes, made))
+        files_in.append(FileInRule(to, schema, types, max_bytes, made, _labels(rule, "labels", False, where)))
     files_out = []
     for i, rule in enumerate(_tables(allow.get("file_out"), "allow.file_out")):
         where = f"allow.file_out[{i}]"
-        _only(rule, {"actor", "types", "max_bytes"}, where)
+        _only(rule, {"actor", "types", "max_bytes", "not_with"}, where)
         types, max_bytes = kinds(rule, where)
-        files_out.append(ThingRule(_names(rule.get("actor"), f"{where}.actor"), types, max_bytes))
+        not_with = _labels(rule, "not_with", True, where)
+        files_out.append(FileOutRule(_names(rule.get("actor"), f"{where}.actor"), types, max_bytes, not_with))
 
     signals = []
     for i, rule in enumerate(_tables(allow.get("signal"), "allow.signal")):
@@ -525,12 +638,19 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
         for k in range(i + 1, len(policy.messages)):
             later = policy.messages[k]
             same = first.schema == later.schema and first.senders & later.senders and first.receivers & later.receivers
-            if same and first.hold != later.hold:
+            # One that passes some senders over, for what they carry, leaves them to the rules after it:
+            # unless the one after passes the same over.
+            if same and first.hold != later.hold and first.not_with <= later.not_with:
                 found.append(
                     Finding(
                         "shadowed-rule", f"allow.message[{k}]: never applies where allow.message[{i}] matches first"
                     )
                 )
+            # What is held for an operator unless its sender carries a mark is not let through unheld to
+            # one that does: a mark is not a way out of being held.
+            if same and first.not_with and first.hold and not later.hold:
+                text = f"allow.message[{k}]: lets through unheld what allow.message[{i}] holds, "
+                found.append(Finding("weaker-after", text + "for a sender that carries what that rule names"))
 
     for i, rule in enumerate(policy.messages):
         where = f"allow.message[{i}]"
@@ -630,6 +750,23 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
         known(rule.actors, where)
         if not sound(rule.types, rule.max_bytes):
             found.append(Finding("bad-rule", f"{where}: its types or its size are not ones a rule can have"))
+    # A mark a rule names that nothing is ever marked with keeps no one back: a word written wrongly
+    # would let through what it was meant to keep. The kernel's own marks begin `untrusted:`; all others
+    # are a file's coming in.
+    given = [label for rule in policy.files_in for label in rule.labels]
+
+    def marks(pattern: str) -> bool:
+        own = pattern.startswith(UNTRUSTED_PREFIX) or (
+            pattern.endswith("*") and UNTRUSTED_PREFIX.startswith(pattern[:-1])
+        )
+        return own or any(label_matches(pattern, label) for label in given)
+
+    named = [(f"allow.message[{i}]", rule.not_with) for i, rule in enumerate(policy.messages)]
+    named += [(f"allow.file_out[{i}]", rule.not_with) for i, rule in enumerate(policy.files_out)]
+    for where, patterns in named:
+        for pattern in sorted(patterns):
+            if not marks(pattern):
+                found.append(Finding("unmatched-label", f"{where}: nothing is ever marked {pattern!r}"))
 
     for i, rule in enumerate(policy.stop_requests):
         where = f"allow.stop_request[{i}]"
