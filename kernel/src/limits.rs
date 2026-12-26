@@ -311,13 +311,28 @@ mod tests {
             file: None,
         };
         let none = Limits::default();
+        // On a system that holds a process to all three.
+        let everything = Available {
+            memory: true,
+            cpu: true,
+            file: true,
+        };
         assert_eq!(
-            told([("analyst".to_string(), none), ("the converter pdf".to_string(), held)].into_iter()),
+            told_on([("analyst".to_string(), none), ("the converter pdf".to_string(), held)].into_iter(), everything),
             "limits, on each process and not on all that one starts: analyst: NOT limited; the converter pdf: memory 1024 MiB, processor 60 s"
         );
         assert_eq!(
-            told([("a".to_string(), none), ("b".to_string(), none)].into_iter()),
+            told_on(
+                [("a".to_string(), none), ("b".to_string(), none)].into_iter(),
+                everything
+            ),
             "limits: none: a process can take as much of the machine as the system lets it"
+        );
+        // And on this one, whatever it is: said as it is on a system that holds what this one does.
+        let here = pscript_confine::limits::available();
+        assert_eq!(
+            told([("a".to_string(), held)].into_iter()),
+            told_on([("a".to_string(), held)].into_iter(), here)
         );
         assert_eq!(
             told(std::iter::empty()),
