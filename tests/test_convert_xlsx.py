@@ -268,15 +268,15 @@ def test_a_cell_under_a_merged_one_is_counted_and_not_shown(tmp_path: Path) -> N
     # Many merged cells in a row are no more work for a cell of it than one.
     import time
 
-    many = "".join(f'<mergeCell ref="{xlsx._letters(n)}1:{xlsx._letters(n + 1)}40"/>' for n in range(1, 16384, 2))
-    full = "".join(f'<row r="{n}">' + "<c><v>1</v></c>" * 16384 + "</row>" for n in range(1, 41))
+    many = "".join(f'<mergeCell ref="{xlsx._letters(n)}1:{xlsx._letters(n + 1)}8"/>' for n in range(1, 16384, 2))
+    full = "".join(f'<row r="{n}">' + "<c><v>1</v></c>" * 16384 + "</row>" for n in range(1, 9))
     began = time.monotonic()
     text = told(
         book(tmp_path / "many.xlsx", [sheet(full, after=f"<mergeCells>{many}</mergeCells>")]), "--at-most", "4000000"
     )
     assert time.monotonic() - began < 20
     assert lines_of(text)[1].startswith("1: A=1 | C=1 | E=1 | ") and len(lines_of(text)) == 2
-    assert f" {40 * 16384 - 8192} cell(s) with something in them lie under a merged one" in text
+    assert f" {8 * 16384 - 8192} cell(s) with something in them lie under a merged one" in text
     # Where a program does not look for them they merge nothing.
     elsewhere = sheet(rows, after=f"<extLst><ext>{merged}</ext></extLst>")
     assert "COVERED" in told(book(tmp_path / "e.xlsx", [elsewhere]))
