@@ -1479,28 +1479,34 @@ def a_file(parts: dict[str, list]) -> str:
     return '{"format":1,\n' + ",\n".join(lists) + "}\n"
 
 
+# What is spread over several files, in order.
+SPREAD = ("scripts", "checks")
+
+
 def files() -> dict[str, str]:
-    """The vector files by name. Scripts are spread over several, in order, to keep each one small."""
+    """The vector files by name. Scripts and checks are spread over several, in order, to keep each one small."""
     data = build()
     out: dict[str, str] = {}
-    batch: list = []
-    for script in data["scripts"]:
-        if batch and len(a_file({"scripts": [*batch, script]}).encode("utf-8")) > MAX_FILE_BYTES:
-            out[f"kernel-scripts-{len(out) + 1:02}.json"] = a_file({"scripts": batch})
-            batch = []
-        batch.append(script)
-    out[f"kernel-scripts-{len(out) + 1:02}.json"] = a_file({"scripts": batch})
-    out["kernel-checks.json"] = a_file({"checks": data["checks"]})
+    for key in SPREAD:
+        batch: list = []
+        count = 0
+        for item in [*data[key], None]:
+            if batch and (item is None or len(a_file({key: [*batch, item]}).encode("utf-8")) > MAX_FILE_BYTES):
+                count += 1
+                out[f"kernel-{key}-{count:02}.json"] = a_file({key: batch})
+                batch = []
+            batch.append(item)
     out["kernel-refused.json"] = a_file({key: data[key] for key in data if key not in ("format", "scripts", "checks")})
     return out
 
 
 def read_vectors(folder: Path = OUT) -> dict:
     """Everything in the vector files, as one table."""
-    data: dict = {"format": 1, "scripts": []}
+    data: dict = {"format": 1, **{key: [] for key in SPREAD}}
     for path in sorted(folder.glob("kernel-*.json")):
         part = json.loads(path.read_text(encoding="utf-8"))
-        data["scripts"] += part.pop("scripts", [])
+        for key in SPREAD:
+            data[key] += part.pop(key, [])
         data.update(part)
     return data
 
