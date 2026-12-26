@@ -84,6 +84,19 @@ fn shape(name: &str) -> Option<Shape> {
             ],
             &[],
         ),
+        "arrive_made" => (
+            &[
+                ("name", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+                ("from", Text),
+                ("from_type", Text),
+                ("from_size", Id),
+            ],
+            &[],
+        ),
+        "refuse_file" => (&[("name", Text), ("type", Text), ("reason", Text)], &[]),
         "emit" => (&[("actor", Text), ("name", Text), ("digest", Text)], &[]),
         "refuse_thing" => (&[("actor", Text), ("reason", Text)], &[]),
         "approve" | "reject" => (&[("hold", Id), ("operator", Text)], &[]),
@@ -260,6 +273,22 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 id(op, "size")?,
             )
             .map(|to| json!(to)),
+        "arrive_made" => kernel
+            .arrive_made(
+                text(op, "name")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+                (
+                    text(op, "from")?,
+                    text(op, "from_type")?,
+                    id(op, "from_size")?,
+                ),
+            )
+            .map(|to| json!(to)),
+        "refuse_file" => {
+            Err(kernel.refuse_file(text(op, "name")?, text(op, "type")?, text(op, "reason")?))
+        }
         "emit" => kernel
             .emit(text(op, "actor")?, text(op, "name")?, text(op, "digest")?)
             .map(|written| json!(written)),
