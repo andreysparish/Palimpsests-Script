@@ -1,4 +1,4 @@
-"""Palimpsests Script: a kernel for several AI models working together under control."""
+"""Palimpsests Scriptor: a kernel for several AI models working together under control."""
 
 from .errors import (
     ActorNotRunning,
