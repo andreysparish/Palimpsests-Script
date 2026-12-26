@@ -15,7 +15,7 @@ from .autostart import ending_task, task, unit
 from .errors import PolicyDenied, ScriptError
 from .journal import MemoryJournal
 from .kernel import Kernel
-from .model import Message, load_manifest, parse_manifest
+from .model import Message, is_converter_name, load_manifest, parse_manifest
 from .policy import StopLevel, check, load_policy, parse_policy
 
 
@@ -34,6 +34,8 @@ def _check(args: argparse.Namespace) -> int:
 
 # The silence a watchdog may be given, as `pscript-run` has it.
 SILENCE_MS = (100, 600_000)
+# How long a converter may be given: what `pscript-run` takes.
+CONVERTER_WAIT_MS = (100, 600_000)
 
 
 def _pack(args: argparse.Namespace) -> int:
@@ -70,7 +72,18 @@ def _pack(args: argparse.Namespace) -> int:
     if args.output and Path(args.output).resolve().parent != base.resolve():
         raise ScriptError(f"{args.output}: the JSON is written beside {source}: its paths are taken from there")
     run = read(source)
-    known = {"policy", "journal", "journal_head", "journal_key", "bodies", "things", "watchdog", "actor", "confine"}
+    known = {
+        "policy",
+        "journal",
+        "journal_head",
+        "journal_key",
+        "bodies",
+        "things",
+        "watchdog",
+        "actor",
+        "confine",
+        "converters",
+    }
     unknown = set(run) - known
     if unknown:
         raise ScriptError(f"{source}: keys that are not known: {sorted(unknown)}")
@@ -150,8 +163,37 @@ def _pack(args: argparse.Namespace) -> int:
         )
     if raw_policy.get("allow", {}).get("thing") and "things" not in run:
         raise ScriptError(f"{source}: the policy lets actors have things kept: the run needs 'things', a directory")
-    for key in ("journal_head", "journal_key", "confine", "bodies", "things"):
-        if key in run:
+    # The programs that make of a file something else before it comes in, by the names the policy has for them.
+    converters = run.get("converters", {})
+    sound = isinstance(converters, dict) and all(
+        is_converter_name(name)
+        and isinstance(one, dict)
+        and not set(one) - {"program", "args", "wait_ms", "reads"}
+        and isinstance(one.get("program"), str)
+        and one["program"]
+        and texts(one.get("args", []))
+        and texts(one.get("reads", []))
+        and all(one.get("reads", []))
+        and type(one.get("wait_ms", 1000)) is int
+        and CONVERTER_WAIT_MS[0] <= one.get("wait_ms", 1000) <= CONVERTER_WAIT_MS[1]
+        for name, one in converters.items()
+    )
+    if not sound:
+        raise ScriptError(
+            f"{source}: [converters.<name>] has 'program', and may have 'args', 'reads' and 'wait_ms' "
+            f"(from {CONVERTER_WAIT_MS[0]} to {CONVERTER_WAIT_MS[1]}); "
+            "the name is a converter's: small letters, digits, '-' and '_'"
+        )
+    named = {rule.made[0] for rule in parse_policy(raw_policy).files_in if rule.made is not None}
+    if named != set(converters):
+        raise ScriptError(
+            f"{source}: the policy has files made by {sorted(named)}, and the run has converters {sorted(converters)}: "
+            "they are to be the same ones"
+        )
+    if named and "things" not in run:
+        raise ScriptError(f"{source}: files that are made into something else need 'things', a directory")
+    for key in ("journal_head", "journal_key", "confine", "bodies", "things", "converters"):
+        if key in run and (key != "converters" or converters):
             packed_run[key] = run[key]
     try:
         text = json.dumps(packed_run, indent=2, sort_keys=True, allow_nan=False) + "\n"
