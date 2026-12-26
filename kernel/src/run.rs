@@ -302,6 +302,8 @@ struct Plan {
     watch: Watch,
     /// What is said of how the actors' processes are confined.
     confinement: String,
+    /// The programs that make of a file something else before it comes in.
+    converters: crate::intake::Converters,
 }
 
 fn table<'a>(
@@ -408,6 +410,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "things",
             "watchdog",
             "confine",
+            "converters",
         ],
     )?;
     // Whether the operating system is to confine every actor's process.
@@ -659,10 +662,21 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             path.display()
         ));
     }
+    // What a converter is let read is held to what an actor is; and its
+    // program is one of the run's, which no actor is given to write.
+    let converters = crate::intake::Converters::read(
+        run.get("converters"),
+        &policy,
+        confined,
+        &|name| program(base, name),
+        &|path| placed(base, path),
+    )?;
+    given.extend(converters.reads().map(|path| (path.clone(), false)));
     // What the run itself is kept in is given to no actor, whole or in part.
     let mut programs = vec![watch.program.clone(), watch.launcher.clone()];
     programs.extend(std::env::current_exe());
     programs.extend(spawns.iter().map(|spawn: &Spawn| spawn.program.clone()));
+    programs.extend(converters.programs().cloned());
     for (path, to_write) in given {
         if let Some(program) = programs
             .iter()
@@ -697,8 +711,13 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
                 || same_file(&own, &path)
             {
                 return Err(format!(
-                    "{} is given to an actor, and {what} lies there: {}",
+                    "{} is given to {}, and {what} lies there: {}",
                     path.display(),
+                    if converters.reads().any(|read| *read == path) {
+                        "a converter"
+                    } else {
+                        "an actor"
+                    },
                     own.display()
                 ));
             }
@@ -715,6 +734,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         things,
         watch,
         confined,
+        converters,
         confinement: if confined {
             able.told()
         } else {
@@ -906,6 +926,9 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         }
     ));
     say(format!("confinement: {}", plan.confinement));
+    if let Some(told) = plan.converters.told() {
+        say(told);
+    }
     let bodies = match plan.bodies.as_ref().map(Bodies::open) {
         Some(Ok(bodies)) => Some(bodies),
         Some(Err(why)) => {
@@ -1023,7 +1046,7 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         return not_started(why.to_string());
     }
     let mut ended = Ended::Done;
-    let mut intake = crate::intake::Intake::default();
+    let mut intake = crate::intake::Intake::with(plan.converters);
     while actors.iter().any(|actor| broker.is_open(actor)) {
         broker.step(Duration::from_millis(100));
         if let Some(things) = &things {
