@@ -2,10 +2,12 @@
 //!
 //! In a run's description an actor or a converter may have
 //! `"limits": {"memory_mb": n, "cpu_s": n, "file_mb": n}`: how much
-//! address space each of its processes has, for how many seconds each
-//! runs on a processor, and how long a file it writes can be. What the
+//! memory its processes have, for how many seconds they run on a
+//! processor, and how long a file it writes can be: each process by
+//! itself, or all of them together, as the system has it. What the
 //! system does with them, and what they are not, is in `pscript_confine::limits`.
 //!
+//! An actor is held to what its run says, and to
 //! nothing if it says nothing: how much a model needs is its run's to
 //! know. A converter is held to limits whatever the run says, wherever
 //! the system holds a process to any: it is given a file from outside and
@@ -116,6 +118,15 @@ pub fn told(held: impl Iterator<Item = (String, Limits)>) -> String {
 
 /// `told`, on a system that holds a process to these: what it cannot hold one to is said too.
 pub fn told_on(held: impl Iterator<Item = (String, Limits)>, here: Available) -> String {
+    told_as(held, here, pscript_confine::limits::whole())
+}
+
+/// `told_on`, where the limits are on all that a process starts together (`whole`) or on each by itself.
+pub fn told_as(
+    held: impl Iterator<Item = (String, Limits)>,
+    here: Available,
+    whole: bool,
+) -> String {
     let not_here: Vec<&str> = [
         ("memory", here.memory),
         ("processor time", here.cpu),
@@ -142,16 +153,23 @@ pub fn told_on(held: impl Iterator<Item = (String, Limits)>, here: Available) ->
             None => format!("{name}: NOT limited"),
         })
         .collect();
-    format!(
-        "limits, on each process and not on all that one starts: {}{cannot}",
-        said.join("; ")
-    )
+    let on = if whole {
+        "on all that each starts, together"
+    } else {
+        "on each process and not on all that one starts"
+    };
+    format!("limits, {on}: {}{cannot}", said.join("; "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// What is said where each process is held by itself.
+    fn told_each(held: impl Iterator<Item = (String, Limits)>, here: Available) -> String {
+        told_as(held, here, false)
+    }
 
     #[test]
     fn what_a_run_says_of_limits_is_read_and_held_to_its_bounds() {
@@ -318,11 +336,11 @@ mod tests {
             file: true,
         };
         assert_eq!(
-            told_on([("analyst".to_string(), none), ("the converter pdf".to_string(), held)].into_iter(), everything),
+            told_each([("analyst".to_string(), none), ("the converter pdf".to_string(), held)].into_iter(), everything),
             "limits, on each process and not on all that one starts: analyst: NOT limited; the converter pdf: memory 1024 MiB, processor 60 s"
         );
         assert_eq!(
-            told_on(
+            told_each(
                 [("a".to_string(), none), ("b".to_string(), none)].into_iter(),
                 everything
             ),
@@ -349,7 +367,7 @@ mod tests {
             ..held
         };
         assert_eq!(
-            told_on([("c".to_string(), on_some)].into_iter(), some),
+            told_each([("c".to_string(), on_some)].into_iter(), some),
             "limits, on each process and not on all that one starts: c: processor 60 s. \
              Not limited on this system: memory"
         );
@@ -359,14 +377,19 @@ mod tests {
             file: false,
         };
         assert_eq!(
-            told_on([("c".to_string(), on_some)].into_iter(), few),
+            told_each([("c".to_string(), on_some)].into_iter(), few),
             "limits, on each process and not on all that one starts: c: processor 60 s. \
              Not limited on this system: memory, the length of a file"
         );
         assert_eq!(
-            told_on([("a".to_string(), none)].into_iter(), Available::default()),
+            told_each([("a".to_string(), none)].into_iter(), Available::default()),
             "limits: none: a process can take as much of the machine as the system lets it. \
              Nothing can be limited on this system"
+        );
+        // Where the limits are on all that a process starts together, that is what is said.
+        assert_eq!(
+            told_as([("c".to_string(), on_some)].into_iter(), some, true),
+            "limits, on all that each starts, together: c: processor 60 s. Not limited on this system: memory"
         );
         let all = Available {
             memory: true,
@@ -374,7 +397,7 @@ mod tests {
             file: true,
         };
         assert_eq!(
-            told_on([("a".to_string(), none)].into_iter(), all),
+            told_each([("a".to_string(), none)].into_iter(), all),
             "limits: none: a process can take as much of the machine as the system lets it"
         );
     }
