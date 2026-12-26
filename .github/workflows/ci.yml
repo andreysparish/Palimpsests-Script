@@ -187,6 +187,27 @@ jobs:
           grep -q 'follow the profile pscript-events/' verified.txt
           if grep -q 'do NOT follow' verified.txt; then exit 1; fi
           if kernel/target/release/pscript-run --verify /tmp/from-profile/journal.pala; then exit 1; fi
+      # A run that is given a file: the journal of the run above is put in, made into
+      # text by a converter, read by a model, and what the model wrote leaves as files.
+      - run: |
+          set -o pipefail
+          # The converter is found beside the program that begins the run.
+          /tmp/clean/bin/pscript init /tmp/investigation --profile investigation \
+            --program kernel/target/release/pscript-run
+          cp /tmp/from-profile/journal.pala /tmp/investigation/things/in/earlier.pala
+          # Its actors would wait an hour and more for what does not come: here, not so long.
+          timeout 300 kernel/target/release/pscript-run /tmp/investigation/run.json | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          grep -q '^converters: journal; confined to the file they are given and the one they write' shown.txt
+          grep -q '^taken in: earlier.pala, for "analyst"' shown.txt
+          grep -q '^thing_entered .*"by":"journal"' shown.txt
+          test "$(grep -c '^thing_left ' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          test -s /tmp/investigation/things/out/finding-1.md
+          test -s /tmp/investigation/things/out/verdict-1.md
+          test -z "$(ls /tmp/investigation/things/convert)"
+          kernel/target/release/pscript-run --key /tmp/investigation/keys/journal.key \
+            --verify /tmp/investigation/journal.pala
       - working-directory: examples/hello
         run: |
           set -o pipefail
