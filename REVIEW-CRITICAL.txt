@@ -19,6 +19,7 @@ kernel/src/store.rs
 kernel/src/intake.rs
 kernel/src/telling.rs
 kernel/src/library.rs
+kernel/src/limits.rs
 kernel/src/bin/pscript-journal-text.rs
 kernel/src/canon.rs
 kernel/src/wire.rs
@@ -29,6 +30,8 @@ kernel/src/run.rs
 kernel/src/bin/pscript-run.rs
 kernel/src/bin/pscript-launch.rs
 confine/src/lib.rs
+confine/src/limits.rs
+confine/src/limits/sys.rs
 confine/src/linux.rs
 confine/src/linux/sys.rs
 confine/src/macos.rs
