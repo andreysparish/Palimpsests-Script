@@ -18,6 +18,8 @@ use pscript_kernel::telling;
 /// The most text written unless asked otherwise, and the most that can be asked for.
 const AT_MOST: usize = 1 << 20;
 const LARGEST: usize = 1 << 26;
+/// The least that can be asked for: room for the lines read first, whatever the journal is called.
+const LEAST: usize = 4_000;
 
 fn main() -> ExitCode {
     // The option where it stands, once; the two files are what is left.
@@ -28,11 +30,13 @@ fn main() -> ExitCode {
             .get(at + 1)
             .and_then(|bytes| bytes.to_str())
             .and_then(|bytes| bytes.parse().ok())
-            .filter(|bytes| (1..=LARGEST).contains(bytes));
+            .filter(|bytes| (LEAST..=LARGEST).contains(bytes));
         args.drain(at..(at + 2).min(args.len()));
     }
     let (Some(limit), [journal, out]) = (limit, args.as_slice()) else {
-        eprintln!("usage: pscript-journal-text [--at-most <1..{LARGEST}>] <journal> <text file>");
+        eprintln!(
+            "usage: pscript-journal-text [--at-most <{LEAST}..{LARGEST}>] <journal> <text file>"
+        );
         return ExitCode::from(2);
     };
     let (journal, out) = (PathBuf::from(journal), PathBuf::from(out));
