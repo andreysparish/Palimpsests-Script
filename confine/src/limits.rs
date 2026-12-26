@@ -3,22 +3,30 @@
 //! Confinement says what a process can reach; this says how much of the
 //! machine it can take. A process sets the limits on itself, once, before
 //! the program begins in it; they hold for that program and for every
-//! process it starts, and can be lowered afterwards but not raised:
-//! unless the process has the privilege to raise limits, which a run
-//! begun by the system's administrator has. Limits are for a run begun as
-//! an ordinary user.
+//! process it starts. On Linux and macOS they can be lowered afterwards
+//! but not raised: unless the process has the privilege to raise limits,
+//! which a run begun by the system's administrator has. On Windows they
+//! can be neither: nothing is kept to change them by. Limits are for a
+//! run begun as an ordinary user.
 //!
-//! What can be limited, and where:
+//! On Linux and macOS a process sets limits on itself that each process
+//! it starts then has by itself. On Windows it puts itself in a job, and
+//! the limits are on all the job's processes together: what it is, and
+//! all it starts. What can be limited, and where:
 //!
 //! - memory: how much address space a process has, which is no less than
 //!   the memory it uses. Linux, on the machines whose number for it is
 //!   known here. (macOS takes the number and does not hold a process to
-//!   it, so it is not offered there.)
+//!   it, so it is not offered there.) On Windows: the memory the job's
+//!   processes have been promised, all together.
 //! - processor: for how many seconds a process runs on a processor, all
 //!   its threads together; waiting does not count. Linux and macOS. A
 //!   process that comes to its limit is told, which ends it; one that
-//!   will not be told is ended a second later.
-//! - files: how long a file it writes can be. Linux and macOS. A process
+//!   will not be told is ended a second later. On Windows: the seconds of
+//!   all the job's processes together, in their own code and not in the
+//!   system's on their behalf; at the limit all of them are ended.
+//! - files: how long a file it writes can be. Linux and macOS; not on
+//!   Windows, where a job has no such limit. A process
 //!   that writes past it is ended by the system, unless it has chosen to
 //!   be told instead.
 //!
@@ -26,19 +34,26 @@
 //! as a file. (Where the system is set to hand such images to a program
 //! of its own, that program decides, not this.)
 //!
-//! All of it on 64-bit systems only.
+//! On Linux and macOS, on 64-bit systems only. On a 32-bit Windows a
+//! limit on memory above what the system counts there is refused.
 //!
 //! What this is not:
 //!
-//! - a limit on the whole of what a program starts. Each limit is on each
-//!   process: a program that starts ten has ten times the memory and the
-//!   seconds. How many processes it starts is not limited here.
-//! - a limit on memory in use. Address space is what a process has asked
-//!   for, used or not, a file it has mapped included: a program that maps
-//!   a large file, a model's weights for one, needs a limit above that.
-//! - available on Windows, where it takes a job object: nothing is offered
-//!   there yet, and `apply` refuses.
+//! - on Linux and macOS, a limit on the whole of what a program starts.
+//!   Each limit is on each process: a program that starts ten has ten
+//!   times the memory and the seconds. How many processes it starts is
+//!   not limited anywhere.
+//! - on Linux, a limit on memory in use. Address space is what a process
+//!   has asked for, used or not, a file it has mapped included: a program
+//!   that maps a large file, a model's weights for one, needs a limit
+//!   above that. (On Windows what is counted is what the system has
+//!   promised: a file that is mapped to be read is not in it.)
+//! - on Windows, proof against a program of the same user that is not
+//!   confined and sets out to undo it: nothing here stops such a one from
+//!   reaching into the process that started it.
 
+#[cfg(windows)]
+mod job;
 #[cfg(all(unix, target_pointer_width = "64"))]
 mod sys;
 
@@ -52,9 +67,9 @@ pub const MOST: u64 = 1 << 62;
 /// What a process is held to. `None`: not held.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Limits {
-    /// Bytes of address space, each process.
+    /// Bytes of memory: each process, or all of them together where `whole()`.
     pub memory: Option<u64>,
-    /// Seconds on a processor, each process.
+    /// Seconds on a processor: each process, or all of them together where `whole()`.
     pub cpu: Option<u64>,
     /// Bytes a file it writes can be long.
     pub file: Option<u64>,
@@ -74,10 +89,16 @@ pub fn available() -> Available {
     // The number address space goes by is not the same on every machine Linux runs on.
     let known = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
     Available {
-        memory: unix && known && cfg!(target_os = "linux"),
-        cpu: unix && cfg!(any(target_os = "linux", target_os = "macos")),
+        memory: cfg!(windows) || unix && known && cfg!(target_os = "linux"),
+        cpu: cfg!(windows) || unix && cfg!(any(target_os = "linux", target_os = "macos")),
         file: unix && cfg!(any(target_os = "linux", target_os = "macos")),
     }
+}
+
+/// Whether the limits here are on all that a process starts together, and
+/// not on each process by itself.
+pub fn whole() -> bool {
+    cfg!(windows)
 }
 
 impl Limits {
@@ -175,7 +196,11 @@ impl Limits {
             }
             Ok(())
         }
-        #[cfg(not(all(unix, target_pointer_width = "64")))]
+        #[cfg(windows)]
+        {
+            job::hold(self.memory, self.cpu).map_err(|error| format!("a job: {error}"))
+        }
+        #[cfg(not(any(windows, all(unix, target_pointer_width = "64"))))]
         {
             Err("nothing can be limited on this system".into())
         }
@@ -333,8 +358,19 @@ mod tests {
             );
         }
         if cfg!(windows) {
-            assert_eq!(here, Available::default());
-            assert!(all.apply().unwrap_err().contains("cannot be limited"));
+            assert_eq!(
+                here,
+                Available {
+                    memory: true,
+                    cpu: true,
+                    file: false
+                }
+            );
+            assert!(all
+                .apply()
+                .unwrap_err()
+                .contains("the length of a file cannot be limited"));
         }
+        assert_eq!(whole(), cfg!(windows));
     }
 }
