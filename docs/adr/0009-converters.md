@@ -86,7 +86,23 @@ can take hold of, with everything that actor holds and may send.
 - The first converter is `pscript-journal-text`: a journal of a run, or
   of the Palimpsests library, told as Markdown: whether its chain is
   sound, and each record on a line. It reads the chain as the kernel's own
-  check does. It does not look at the head file or a key, and says so:
+  check does. The records of a journal of the library are read by the
+  names of the library's profile for inference; nothing of them is
+  checked against it, what is not known is shown by its number, and a
+  body sealed under a key is not read. What a journal holds beside a
+  run's own events is said in the line with the verdict: events of the
+  library, sealed bodies, records of the library's kinds beside a run's
+  events, records that were not read, records of a format not known, and
+  records of a run's kinds that hold what a run does not put there (a
+  header that is not that of the record the journal was opened with, a
+  header that says the body is sealed, an opening with a body). A journal
+  of the library alone, all of it read, has no such line: its chain is
+  sound, and the events say it was held to no profile. What is said of a
+  record in brackets is written after what it holds and is never cut
+  away; a kind or a profile's name that is not made of what names are
+  made of stands in quotation marks. A body of more than 1 MiB is not
+  read to be shown, and one of more than 16 MiB is counted as the check
+  of the chain counts it. It does not look at the head file or a key, and says so:
   a journal cut off between two records reads as sound to it. Where
   events are not as their profile says, the line with the verdict says
   that too. It ends with 0 whatever it found: the text is what says it.
