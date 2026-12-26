@@ -26,6 +26,13 @@ against version 1.
   that is there is not written over. Two events more in the profile
   (`thing_entered`, `thing_left`) and a budget on `files_out`. A policy
   without rules for files has the digest it had.
+- Limits on a process (`docs/adr/0011-limits-on-a-process.md`), on
+  Linux and macOS: an actor or a converter can be held to so much
+  memory, so many seconds on a processor and files of such a length
+  (`limits` in `run.toml`), each process by itself. A converter is held
+  to limits whatever its run says. `pscript-launch --limit`. The run
+  says who is held to what when it begins. Not on Windows yet, and not
+  on the whole of what a program starts.
 - Documents as text (`docs/adr/0010-documents-as-text.md`): three
   converters in the Python package, `pscript-docx-text` (a Word
   document, with what Python comes with), `pscript-pdf-text` (the text
