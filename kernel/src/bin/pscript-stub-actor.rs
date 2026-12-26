@@ -15,6 +15,8 @@
 //! - `{"stub": "sleep", "ms": n}`;
 //! - `{"stub": "make", "path": "...", "text": "..."}`: write that text into a file there, and note `"done"` or `"refused"`
 //!   (with `"times": n`, the text that many times over);
+//! - `{"stub": "take", "mb": n}`: ask for that much memory and write to all of it, and note `"done"` or `"refused"`;
+//! - `{"stub": "spin", "ms": n}`: keep a processor busy for that long;
 //! - `{"stub": "text", "path": "..."}`: note what the file there holds, or null if it cannot be read as text;
 //! - `{"stub": "try", ...}`: try something the operating system may refuse, and note `"done"` or
 //!   `"refused"`: `"read": path`, `"write": path` (a file is made there), `"append": path` (to a file that is there), `"remove": path`,
@@ -159,6 +161,27 @@ fn run(steps: &[Value]) -> Option<Vec<Value>> {
                 let made =
                     std::fs::write(step["path"].as_str()?, step["text"].as_str()?.repeat(times));
                 answers.push(json!(if made.is_ok() { "done" } else { "refused" }));
+            }
+            Some("take") => {
+                let bytes = (step["mb"].as_u64()? as usize) << 20;
+                let mut taken: Vec<u8> = Vec::new();
+                let done = taken.try_reserve_exact(bytes).is_ok();
+                if done {
+                    // Written to, a page at a time: memory that was only asked for is not yet had.
+                    taken.resize(bytes, 0);
+                    for at in (0..bytes).step_by(4096) {
+                        taken[at] = 1;
+                    }
+                    std::hint::black_box(&taken);
+                }
+                answers.push(json!(if done { "done" } else { "refused" }));
+            }
+            Some("spin") => {
+                let until = std::time::Instant::now() + Duration::from_millis(step["ms"].as_u64()?);
+                let mut turns = 0u64;
+                while std::time::Instant::now() < until {
+                    turns = std::hint::black_box(turns.wrapping_add(1));
+                }
             }
             Some("text") => {
                 answers.push(json!(std::fs::read_to_string(step["path"].as_str()?).ok()))
