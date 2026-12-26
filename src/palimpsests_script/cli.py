@@ -97,6 +97,7 @@ def _pack(args: argparse.Namespace) -> int:
         "actor",
         "confine",
         "converters",
+        "held",
     }
     unknown = set(run) - known
     if unknown:
@@ -111,6 +112,8 @@ def _pack(args: argparse.Namespace) -> int:
         raise ScriptError(f"{source}: 'journal', 'journal_head' and 'journal_key' are paths")
     if not isinstance(run.get("things", "-"), str) or not run.get("things", "-"):
         raise ScriptError(f"{source}: 'things' is a directory: where things are kept")
+    if not isinstance(run.get("held", "-"), str) or not run.get("held", "-"):
+        raise ScriptError(f"{source}: 'held' is a directory: where what is held for an operator is shown")
     if run.get("journal_head") == run["journal"]:
         raise ScriptError(f"{source}: 'journal_head' is the journal itself")
     if run.get("journal_key") in (run["journal"], run.get("journal_head", run["journal"] + ".head")):
@@ -211,7 +214,7 @@ def _pack(args: argparse.Namespace) -> int:
         )
     if named and "things" not in run:
         raise ScriptError(f"{source}: files that are made into something else need 'things', a directory")
-    for key in ("journal_head", "journal_key", "confine", "bodies", "things", "converters"):
+    for key in ("journal_head", "journal_key", "confine", "bodies", "things", "converters", "held"):
         if key in run and (key != "converters" or converters):
             packed_run[key] = run[key]
     try:
@@ -351,6 +354,24 @@ def _init(args: argparse.Namespace) -> int:
     return subprocess.run([program, str(packed)], check=False).returncode  # noqa: S603 # nosec B603
 
 
+def _held(args: argparse.Namespace) -> int:
+    from . import held
+
+    directory = Path(args.dir)
+    hold = args.approve if args.approve is not None else args.reject
+    if hold is None:
+        if args.name is not None:
+            raise ScriptError("--as goes with --approve or --reject")
+        print("\n".join(held.told(directory)))
+        return 0
+    if args.name is None:
+        raise ScriptError("an answer needs --as, the name to answer under")
+    how = "approve" if args.approve is not None else "reject"
+    written = held.answer(directory, hold, how, args.name)
+    print(f"{written.name}: the run takes it within a second or so, and removes it when it has")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pscript", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
@@ -411,6 +432,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_cmd.add_argument("--start", action="store_true", help="begin the run when it is made")
     init_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
     init_cmd.set_defaults(run=_init)
+
+    held_cmd = commands.add_parser(
+        "held", help="what a run holds for an operator: show it, or answer one of them (--approve, --reject)"
+    )
+    held_cmd.add_argument("dir", help="the run's directory for what is held ('held' in run.toml)")
+    how = held_cmd.add_mutually_exclusive_group()
+    how.add_argument("--approve", metavar="NAME", help="let this one through: named as it is listed, 7-3fa9c2d1")
+    how.add_argument("--reject", metavar="NAME", help="do not let this one through")
+    held_cmd.add_argument("--as", dest="name", help="the name to answer under: recorded with the answer")
+    held_cmd.set_defaults(run=_held)
 
     key_cmd = commands.add_parser("key", help="make a key for a journal's head file: a new file, its owner's alone")
     key_cmd.add_argument("file", help="where the key is written: not there yet")
