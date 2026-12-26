@@ -46,8 +46,8 @@ pscript init my-run --profile pair --start --program kernel/target/release/pscri
 ```
 
 makes a run ready in `my-run/` from a profile (a policy to begin from,
-with its actors: `pair`, `pipeline` or `hierarchy`; with no `--profile` it
-asks) and begins it. `--model /path/to/model.gguf` makes every actor that
+with its actors: `pair`, `pipeline`, `hierarchy` or `investigation`; with
+no `--profile` it asks) and begins it. `--model /path/to/model.gguf` makes every actor that
 model, after `pip install ".[native]"`. Without `--start` it says how to
 begin the run. Or, from the examples:
 
@@ -255,6 +255,7 @@ wait_ms = 60000
   says what it was made from and by what.
 - `--at-most` and `max_made_bytes` can be the same number: the text is
   never longer than `--at-most`, and says how many records it left out.
+  It is not less than 4,000: the lines read first are never cut.
 - In a confined run the converter reads the directory that one file is
   in, writes the directory that one file goes to, and has no network. If
   its program needs more to start (an interpreter, libraries), name the
@@ -271,7 +272,73 @@ wait_ms = 60000
 - Any program that takes `<file> <made>` as its last two words and ends
   with 0 can be a converter.
 
-`pscript-journal-text <journal> <text file>` can also be run by hand. It
+### A run that looks into a journal
+
+```
+pscript init inquiry --profile investigation --program kernel/target/release/pscript-run
+cp earlier/journal.pala inquiry/things/in/
+kernel/target/release/pscript-run inquiry/run.json
+```
+
+The `investigation` profile is a run of that kind made ready: a rule
+that has journals made into text, the converter, an analyst that is
+handed the text and writes what it finds, and a reviewer that says what
+in the finding is not clear. Both are also written into
+`inquiry/things/out`: `finding-1.md` and `verdict-1.md`. `pscript init`
+looks for `pscript-journal-text` beside the program named with
+`--program`, then where programs are found, and writes where it found
+it into `run.toml`; if it is not found, the run is not made.
+
+- **One journal a run.** The analyst answers the first journal that
+  comes, hears the reviewer, and ends. A second journal put in before
+  then is taken in, kept, and not read. The journal may be put in before the run begins or while it
+  goes; the analyst waits an hour for it, and the reviewer two.
+- **How much is read.** The converter writes at most 24,000 bytes, and
+  the analyst is told to read 6,000 letters of that (`read_at_most` in
+  `analyst.json`): the beginning of the journal, some twenty records,
+  and the model is told there is more. If that is more than the model
+  holds at once, half as much is read, and half of that, down to 64
+  letters; if that does not fit either, the journal is not answered.
+  A model that holds more can be told to read more; the numbers, and
+  the policy's `max_made_bytes`, are there to be changed.
+- **The reviewer does not see the journal.** It reads the finding and
+  nothing else, and cannot say whether the finding is true of the
+  journal: only whether it is clear.
+- **If no finding comes.** An analyst that could not answer (the text
+  did not fit however little was read, or it could not be read), or
+  whose answer the kernel refused to send, ends at once with 4, and
+  says why in `out/analyst.json`. A model that chose to write nothing
+  has answered: its empty finding is sent, and no file is written. The reviewer does not know,
+  and waits its two hours: end the run with the stop file
+  (`inquiry/watch/stop`).
+- As the profile comes its actors are the toy model, which writes
+  nothing that means anything: it shows that the run works. With
+  `--model` every actor is that model.
+- Both actors are marked as having read what came from outside
+  (`untrusted:@in`), and so is every file they write out: a journal is
+  written by actors and by what they read, and a finding about it is to
+  be read as such. What a journal holds cannot begin a line of its own
+  in the text, and the text stands between two lines that name it by
+  its digest; a model can still be told things by what it reads.
+
+A language actor in any run that keeps things can be told the same in
+its description: `things` (the fields of the messages it takes that name
+a thing), `read_at_most`, and `writes_out` (`field`, `name` with `{n}`
+for the number of the reply among those sent, `type`). The policy says
+whether it may keep the thing and have it written out; if it may not,
+the actor ends with 5. A thing is read as text whatever its type, and a
+text that is not made by a converter can hold anything, lines that look
+like the actor's own among them. The two lines around a thing carry its
+digest, which the thing itself cannot hold; a message that names
+several things is not so guarded, since one can hold the digest of
+another. A second run in the same directory does
+not write over what the first left: it writes `finding-1.2.md`.
+
+`pscript-journal-text <journal> <text file>` can also be run by hand. A
+journal as the Palimpsests library writes one is told too: its records
+are read by the names of the library's profile for inference (as the
+library had it at 0.16.1), what is not known there is shown by its
+number, and a body sealed under a key is not read. It
 says whether the chain is sound and prints each record on a line; it does
 not check the head file or a key (`pscript-run --verify` does).
 
