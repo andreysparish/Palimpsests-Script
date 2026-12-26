@@ -1,6 +1,6 @@
 [package]
 name = "pscript-confine"
-version = "0.1.0"
+version = "0.2.0-dev"
 edition = "2021"
 rust-version = "1.89"
 description = "Confinement of an actor's process by the operating system, in place before the actor's program begins"
