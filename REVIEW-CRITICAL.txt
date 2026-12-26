@@ -32,6 +32,7 @@ kernel/src/bin/pscript-launch.rs
 confine/src/lib.rs
 confine/src/limits.rs
 confine/src/limits/sys.rs
+confine/src/limits/job.rs
 confine/src/linux.rs
 confine/src/linux/sys.rs
 confine/src/macos.rs
