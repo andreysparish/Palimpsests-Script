@@ -1,4 +1,4 @@
-//! The Palimpsests Script kernel: the single point every actor interaction
+//! The Palimpsests Scriptor kernel: the single point every actor interaction
 //! passes through.
 //!
 //! This crate keeps the same rules as the Python reference kernel in
