@@ -1,4 +1,4 @@
-# Palimpsests Script
+# Palimpsests Scriptor
 
 A kernel for running several AI models together under control.
 
@@ -391,7 +391,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes are made and reviewed.
 
 ## Related
 
-Palimpsests Script belongs to the same family as
+Palimpsests Scriptor belongs to the same family as
 [Palimpsests](https://github.com/Assault-Consulting/Palimpsests), whose PALA-1
 audit format the production journal will write.
 
