@@ -721,3 +721,73 @@ fn a_process_killed_from_elsewhere_is_not_written_down_as_ended_by_the_kernel() 
         .unwrap();
     assert_eq!(broker.how("worker"), Some(How::Signal(9)));
 }
+
+/// A program that is no actor is run to its end, or ended when it takes
+/// too long, with whatever it started; and the kernel serves on after it.
+#[test]
+fn a_program_that_is_no_actor_is_run_once_and_not_left_behind() {
+    let mut broker = Broker::new(kernel(), vec![asleep("once", "worker")]).unwrap();
+    broker.start().unwrap();
+    let (mut quick, answers) = stub("once", "quick", json!([{"stub": "env", "name": "PATH"}]));
+    quick.actor = "@convert".into();
+    assert_eq!(broker.run_once(&quick, LIMIT), Ok(Some(0)));
+    assert_eq!(
+        fs::read_to_string(&answers).unwrap(),
+        "[null]",
+        "it is given no environment"
+    );
+    // What one that ended well started and left is ended after it.
+    let left_file = file("once", "leaving", "pid");
+    let (mut leaving, _) = stub(
+        "once",
+        "leaving",
+        json!([{"stub": "child", "pid_file": left_file}]),
+    );
+    leaving.actor = "@convert".into();
+    assert_eq!(broker.run_once(&leaving, LIMIT), Ok(Some(0)));
+    let left = fs::read_to_string(&left_file).unwrap();
+    assert!(
+        !left.is_empty() && gone(&left),
+        "left behind: process {left}"
+    );
+    // One that ends badly says so by its code.
+    let mut failing = quick.clone();
+    failing.args.truncate(1);
+    assert_eq!(broker.run_once(&failing, LIMIT), Ok(Some(2)));
+    // One that does not end in time is ended, and what it started with it.
+    let pid_file = file("once", "slow", "pid");
+    let steps = json!([{"stub": "child", "pid_file": pid_file}, {"stub": "sleep", "ms": 60000}]);
+    let (mut slow, _) = stub("once", "slow", steps);
+    slow.actor = "@convert".into();
+    let began = std::time::Instant::now();
+    assert_eq!(
+        broker.run_once(&slow, Duration::from_millis(1500)),
+        Ok(None)
+    );
+    assert!(began.elapsed() < Duration::from_secs(20));
+    let child = fs::read_to_string(&pid_file).unwrap();
+    assert!(
+        !child.is_empty() && gone(&child),
+        "left behind: process {child}"
+    );
+    // One that cannot be started, and one that is to be confined where nothing can confine it.
+    let mut missing = quick.clone();
+    missing.program = "/nonexistent/pscript-no-such-program".into();
+    assert!(broker
+        .run_once(&missing, LIMIT)
+        .unwrap_err()
+        .contains("cannot start"));
+    let mut confined = quick.clone();
+    confined.confine = Some(pscript_confine::Spec {
+        reads: Vec::new(),
+        writes: Vec::new(),
+        apart: "@convert".into(),
+    });
+    let refused = broker.run_once(&confined, LIMIT).unwrap_err();
+    assert!(refused.contains("takes a watchdog"), "{refused}");
+    // The actors are served as before.
+    assert!(matches!(
+        broker.step(Duration::from_millis(50)),
+        Step::Quiet
+    ));
+}
