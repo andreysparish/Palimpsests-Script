@@ -64,6 +64,19 @@ def test_what_an_actor_may_reach_is_passed_on(run_dir: Path, capsys: pytest.Capt
     packed = json.loads(capsys.readouterr().out)
     assert packed["confine"] == "required"
     assert (packed["actors"][0]["reads"], packed["actors"][0]["writes"]) == (["actor.py"], ["own"])
+    assert "limits" not in packed["actors"][0]
+    # What an actor's processes are held to, where the run says: passed on as said, and refused if it is no limit.
+    limited = text.replace(
+        'writes = ["own"]', 'writes = ["own"]\nlimits = { memory_mb = 4096, cpu_s = 600, file_mb = 1 }'
+    )
+    run.write_text(limited, encoding="utf-8")
+    assert main(["pack", str(run)]) == 0
+    assert json.loads(capsys.readouterr().out)["actors"][0]["limits"] == {"memory_mb": 4096, "cpu_s": 600, "file_mb": 1}
+    bad_ones = ("7", "{ processes = 4 }", "{ memory_mb = 15 }", "{ cpu_s = true }", "{ file_mb = 0 }")
+    for bad in (*bad_ones, "{ cpu_s = 31622401 }", "{ memory_mb = 4194305 }"):
+        run.write_text(text.replace('writes = ["own"]', f'writes = ["own"]\nlimits = {bad}'), encoding="utf-8")
+        assert main(["pack", str(run)]) == 2, bad
+        assert "an actor's 'limits' is a table of 'memory_mb' (16 to 4194304)" in capsys.readouterr().err, bad
 
 
 def test_what_every_actor_may_read_is_added_to_each(run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
