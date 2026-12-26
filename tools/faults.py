@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 from faults_files import FILES
+from faults_held import HELD
 from faults_labels import LABELS
 from faults_library import LIBRARY
 from faults_limits import LIMITS
@@ -1038,6 +1039,7 @@ FAULTS = [
     *LIBRARY,
     *LIMITS,
     *LABELS,
+    *HELD,
 ]
 
 
@@ -1051,6 +1053,8 @@ NEAREST = {
     "broker": ["--test", "broker", "--test", "fallback", "--test", "files"],
     "watch": ["--test", "watch"],
     "run": [
+        "--test",
+        "held",
         "--test",
         "run",
         "--test",
@@ -1072,6 +1076,8 @@ NEAREST = {
     "bin/pscript-journal-text": ["--test", "telling", "--test", "files"],
     "model": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
     "kernel/files": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
+    "held": ["--lib", "--test", "held"],
+    "place": ["--lib", "--test", "held", "--test", "run"],
     "kernel/labels": ["--test", "vectors", "--test", "api"],
     "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
     "bin/pscript-launch": ["--test", "run", "--test", "limits"],
