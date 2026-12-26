@@ -26,8 +26,23 @@ against version 1.
   that is there is not written over. Two events more in the profile
   (`thing_entered`, `thing_left`) and a budget on `files_out`. A policy
   without rules for files has the digest it had.
-- The vectors' file of checks is two files: `kernel-checks.json` and
-  `kernel-refused.json`.
+- Files made into something else before they come in
+  (`docs/adr/0009-converters.md`). A rule for files may name a converter
+  (`by`, with `makes` and `max_made_bytes`); the run is given a program
+  under that name (`[converters.<name>]`), and runs it once for each such
+  file: confined to the file and the one it writes, with no network, for
+  no longer than it is given. What it made is what comes in, and
+  `thing_entered` says by what and from what. A converter that fails,
+  takes too long or makes too much is a file not taken, on the record,
+  as told (`file_told`). A kind of file that one rule has made into
+  something else, no other rule takes as it is (`unconverted`). A policy
+  without converters has the digest it had.
+- `pscript-journal-text`: a journal, of a run or of the Palimpsests
+  library, told as Markdown. The first converter, and a program a person
+  can run by hand.
+- The vectors' one file of checks and refusals is several: the checks
+  spread over files as the scripts are (`kernel-checks-NN.json`), and
+  what must be refused or read in `kernel-refused.json`.
 
 ## 0.1.0 (26 December 2026)
 
