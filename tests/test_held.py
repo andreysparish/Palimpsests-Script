@@ -1,0 +1,109 @@
+"""What a run holds for an operator, from the operator's side: shown, and answered with a file."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from palimpsests_script import held
+from palimpsests_script.cli import main
+from palimpsests_script.errors import ScriptError
+
+
+def shown(directory: Path, hold: int, digest: str = "ab12cd34", **more) -> None:
+    message = {"hold": hold, "from": "writer", "to": "reader", "schema": "report/1", "labels": ["secret"]}
+    message |= {"digest": digest + "0" * 56, "body": {"text": "it\x1b[2J\nsays"}} | more
+    (directory / f"{hold}-{digest}.json").write_text(json.dumps(message), encoding="utf-8")
+
+
+def test_what_is_held_is_told_with_nothing_in_it_that_is_not_printed(tmp_path: Path, capsys) -> None:
+    assert main(["held", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == "nothing is held\n"
+    shown(tmp_path, 12)
+    shown(tmp_path, 3, body={"text": "x" * 2000})
+    # Not the run's: a file that is not JSON, one that is no table, one not named by a hold.
+    (tmp_path / "4-00000000.json").write_text("{", encoding="utf-8")
+    (tmp_path / "5-00000000.json").write_text("[1]", encoding="utf-8")
+    (tmp_path / "notes.json").write_text("{}", encoding="utf-8")
+    assert main(["held", str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == '3-ab12cd34: from "writer" to "reader" ("report/1"), carrying ["secret"]'
+    assert lines[1].endswith(" ... (more in its file)") and len(lines[1]) < 700
+    assert lines[2].startswith("12-ab12cd34: ") and lines[3] == '    {"text": "it\\u001b[2J\\nsays"}'
+    assert len(lines) == 4
+    # What says who sent it is printed as plainly as what it holds.
+    shown(tmp_path, 13, **{"from": "w\x9b2J\u202e", "schema": "s\n9-00000000: from"})
+    assert main(["held", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert out.isascii() and len(out.splitlines()) == 6 and '"w\\u009b2J\\u202e"' in out
+    (tmp_path / "13-ab12cd34.json").unlink()
+    assert main(["held", str(tmp_path / "none")]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+def test_an_answer_is_a_file_of_the_messages_name_that_holds_who_answers(tmp_path: Path, capsys) -> None:
+    shown(tmp_path, 7)
+    shown(tmp_path, 8, "ffffffff")
+    assert main(["held", str(tmp_path), "--approve", "7-ab12cd34", "--as", "andrii"]) == 0
+    assert "7-ab12cd34.approve: the run takes it" in capsys.readouterr().out
+    assert (tmp_path / "7-ab12cd34.approve").read_bytes() == b"andrii\n"
+    assert main(["held", str(tmp_path), "--reject", "8-ffffffff", "--as", "op-2@desk"]) == 0
+    assert (tmp_path / "8-ffffffff.reject").read_text(encoding="utf-8") == "op-2@desk\n"
+    # Nothing is left of the writing but the answers.
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.name.endswith(".json")) == [
+        "7-ab12cd34.approve",
+        "8-ffffffff.reject",
+    ]
+    capsys.readouterr()
+    for args, why in [
+        (["--approve", "7-ab12cd34", "--as", "andrii"], "has an answer already"),
+        (["--reject", "7-ab12cd34", "--as", "andrii"], "has an answer already"),
+        (["--approve", "9-ab12cd34", "--as", "andrii"], "no message is held there as 9-ab12cd34"),
+        # The number alone names no message: the numbers begin again with every run.
+        (["--approve", "8", "--as", "andrii"], "named as its file is"),
+        (["--approve", "8-eeeeeeee", "--as", "andrii"], "no message is held there as 8-eeeeeeee"),
+        (["--approve", "../8-ffffffff", "--as", "andrii"], "named as its file is"),
+        (["--approve", "8-ffffffff"], "needs --as"),
+        (["--as", "andrii"], "--as goes with"),
+    ]:
+        assert main(["held", str(tmp_path), *args]) == 2, args
+        assert why in capsys.readouterr().err, args
+    (tmp_path / "7-ab12cd34.approve").unlink()
+    for name in ["", " ", "a b", "a/b", "x" * 65, "a\nb", "a:b", "andrii\n", "Оператор", "\u3164", "ope\u0301"]:
+        with pytest.raises(ScriptError, match="a name to answer under"):
+            held.answer(tmp_path, "7-ab12cd34", "approve", name)
+    with pytest.raises(ScriptError, match="an answer is one of"):
+        held.answer(tmp_path, "7-ab12cd34", "replace", "andrii")
+    assert held.is_operator_name("a.b@c_d-1") and held.is_operator_name("x" * 64) and not held.is_operator_name(7)
+    assert not list(tmp_path.glob("*.approve")) and not list(tmp_path.glob(".*"))
+
+
+def test_a_file_the_run_removes_while_it_is_listed_is_passed_over(tmp_path: Path, monkeypatch) -> None:
+    shown(tmp_path, 1)
+    shown(tmp_path, 2)
+    stat = Path.stat
+
+    def gone(self: Path, **more):
+        if self.name.startswith("1-") and self.suffix == ".json":
+            raise FileNotFoundError(self)
+        return stat(self, **more)
+
+    monkeypatch.setattr(Path, "stat", gone)
+    assert [stem for _, stem, _ in held.held(tmp_path)] == ["2-ab12cd34"]
+
+
+def test_a_run_packed_from_toml_names_where_what_is_held_is_shown(tmp_path: Path, capsys) -> None:
+    (tmp_path / "policy.toml").write_text("version = 1\n", encoding="utf-8")
+    (tmp_path / "a.toml").write_text('[actor]\nid = "a"\nclass = "tool"\n', encoding="utf-8")
+    run = 'policy = "policy.toml"\njournal = "j.pala"\n{held}\n[watchdog]\ndir = "watch"\nsilence_ms = 2000\n'
+    run += '[[actor]]\nmanifest = "a.toml"\nprogram = "x"\n'
+    (tmp_path / "run.toml").write_text(run.format(held='held = "held"'), encoding="utf-8")
+    assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "run.json")]) == 0
+    assert json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))["held"] == "held"
+    capsys.readouterr()
+    for wrong in ("held = 5", 'held = ""', "held = true"):
+        (tmp_path / "run.toml").write_text(run.format(held=wrong), encoding="utf-8")
+        assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "again.json")]) == 2
+        assert "'held' is a directory" in capsys.readouterr().err
