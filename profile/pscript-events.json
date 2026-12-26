@@ -128,8 +128,9 @@
       "fields": {"actor": "text", "digest": "digest"}
     },
     "thing_entered": {
-      "says": "A file came into the run from outside it and is for an actor: its name, the SHA-256 of its bytes, what it was taken for, its size, the rule that let it in, and \"message\", the digest of the body of the message from \"@in\" that hands it over.",
-      "fields": {"digest": "digest", "message": "digest", "name": "text", "rule": "count", "size": "count", "to": "text", "type": "text"}
+      "says": "A file came into the run from outside it and is for an actor: its name, the SHA-256 of its bytes, what it was taken for, its size, the rule that let it in, and \"message\", the digest of the body of the message from \"@in\" that hands it over. If the rule names a converter, what came in is what that made of the file: \"by\" is the converter's name, and \"from_digest\", \"from_type\" and \"from_size\" are the file as it was.",
+      "fields": {"digest": "digest", "message": "digest", "name": "text", "rule": "count", "size": "count", "to": "text", "type": "text"},
+      "may": {"by": "text", "from_digest": "digest", "from_size": "count", "from_type": "text"}
     },
     "thing_left": {
       "says": "A thing an actor holds was written out of the run as a file: the name asked for, the name it was written under (\"as\"), what the actor was marked with at the time, and the rule that allowed it.",
