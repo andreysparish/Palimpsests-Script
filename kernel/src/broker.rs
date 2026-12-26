@@ -95,6 +95,9 @@ pub struct Spawn {
     /// its user has if `None`. Only a broker with a watchdog can confine:
     /// it is the launcher that does it.
     pub confine: Option<pscript_confine::Spec>,
+    /// How much of the machine each process of it may take; as much as the
+    /// system lets it if none is said. The launcher holds it to them too.
+    pub limits: pscript_confine::Limits,
 }
 
 /// How an actor's process ended.
@@ -250,6 +253,9 @@ fn command(spawn: &Spawn, launcher: Option<&PathBuf>) -> Command {
     let mut command = match launcher {
         Some(launcher) => {
             let mut command = Command::new(launcher);
+            for limit in spawn.limits.words() {
+                command.arg("--limit").arg(limit);
+            }
             if let Some(spec) = &spawn.confine {
                 command.arg("--confine");
                 if !spec.apart.is_empty() {
@@ -402,9 +408,9 @@ impl<J: Journal> Broker<J> {
         let spawn = &self.spawns[index];
         let actor = &spawn.actor;
         let launcher = self.watch.as_ref().map(|watch| &watch.launcher);
-        if launcher.is_none() && spawn.confine.is_some() {
+        if launcher.is_none() && (spawn.confine.is_some() || !spawn.limits.is_none()) {
             return Err(format!(
-                "the process of {:?} is to be confined, and that takes a watchdog",
+                "the process of {:?} is to be confined, or limited, and that takes a watchdog",
                 spawn.actor
             ));
         }
@@ -674,9 +680,9 @@ impl<J: Journal> Broker<J> {
     pub fn run_once(&mut self, spawn: &Spawn, wait: Duration) -> Result<Option<i32>, String> {
         let name = spawn.actor.as_str();
         let launcher = self.watch.as_ref().map(|watch| &watch.launcher);
-        if spawn.confine.is_some() && launcher.is_none() {
+        if (spawn.confine.is_some() || !spawn.limits.is_none()) && launcher.is_none() {
             return Err(format!(
-                "{name:?} is to be confined, and that takes a watchdog"
+                "{name:?} is to be confined, or limited, and that takes a watchdog"
             ));
         }
         // What it prints goes nowhere: nothing reads it, and it must not wait to be read.
