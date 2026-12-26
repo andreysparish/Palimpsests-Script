@@ -276,11 +276,11 @@ MADE = [
     ),
     (
         "telling",
-        '        &printed(&format!("{} +{time:.3}s {what}", record.seq)),\n        LINE_AT_MOST,',
-        '        &printed(&format!("{} +{time:.3}s {what}", record.seq)),\n        usize::MAX,',
+        "        LINE_AT_MOST - marks.len(),",
+        "        usize::MAX,",
     ),
     ("telling", '    let _ = writeln!(text, "```text");\n', ""),
-    ("telling", '", BUT not every event is as its profile says (see Events)"', '""'),
+    ("telling", "if events.off > 0 || beside.unnamed(report) > 0 {", "if false {"),
     (
         "bin/pscript-journal-text",
         '    if let Some(at) = args.iter().position(|arg| arg == "--at-most") {',
