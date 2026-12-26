@@ -1,8 +1,8 @@
 # 0013. What an actor carries, and what that keeps it from
 
 Status: accepted, 26 December 2026. The first step: marks on files that
-come in, and rules that pass over one who carries a mark. How an
-operator approves what is held while a run goes on is the second.
+come in, and rules that pass over one who carries a mark. The second:
+an operator approves or rejects what is held while a run goes on.
 
 ## What was wanted
 
@@ -56,12 +56,46 @@ and rules for messages and for files written out that go by marks.
 - **A policy that says nothing of marks is the policy it was**: its
   digest does not change, and neither do the records of its runs.
 
+## An operator's answer, while a run goes on
+
+A held message waits in the kernel. A run that names a directory for it
+(`held = "held"`) shows each one there as a file and takes an answer as
+a file:
+
+- `7-3fa9c2d1.json` is the message: who sent it, to whom, its schema,
+  the marks it carries, and last what it holds, in plain ASCII with all
+  else escaped, so that what a model wrote stands after what the kernel
+  says of it and moves no terminal. The name is the hold's number and
+  the beginning of the message's digest.
+- An answer is a file of the same name ending in `.approve` or
+  `.reject` that holds the operator's name. The digest in the name makes
+  it an answer to that message: a file left from a run before, or made
+  for another message, answers nothing. `pscript held <dir>` shows what
+  is held, and `--approve <name of the message> --as <name>` writes the
+  answer whole; the number alone names no message, since the numbers
+  begin again with every run. Both answers at once are neither.
+- The kernel records the answer with the name
+  (`message_released`, `message_rejected`). The name is what the file
+  says, of plain letters only so that it reads as what it is: whoever
+  can write in the directory can answer, under any name. The directory
+  is the operator's, as the `stop` file is: no actor is given it, and a
+  run that would give it to one does not begin. Nor does a run whose
+  actors are confined begin with it, or with the journal, its key, the
+  bodies or the things, in a place every confined process reads (where
+  the system keeps its programs). Actors that are not confined can write
+  there as anyone can: the run says so.
+- Only files of the names it gives are removed by a run, at its
+  beginning and at its end.
+- A file was chosen, as for a full stop, because it needs nothing but
+  what every system has, can be read before it is answered, and leaves
+  the kernel with no port to listen on.
+
 ## What this does not give
 
-- A way for an operator to take a mark off, or to approve what is held
-  while `pscript-run` goes on: the kernel has approve, reject and
-  replace, and the program that runs a run does not offer them yet. The
-  second step.
+- A way for an operator to take a mark off what was read and vouched
+  for, or to put another message in a held one's place while a run goes
+  on (the kernel has `replace`; the run does not offer it).
+- Proof of who answered: a name in a file is a word, not a signature.
 - A thing written out held for an operator: `file_out` has no `hold`.
 - Marks on a thing an actor made (`put`) other than its maker's own, or
   marks that wear off.
