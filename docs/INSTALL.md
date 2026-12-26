@@ -397,8 +397,8 @@ not check the head file or a key (`pscript-run --verify` does).
 
 ## How much of the machine a process may take
 
-On Linux and macOS a process of a run can be held to limits: in
-`run.toml`, for an actor or a converter,
+A process of a run can be held to limits: in `run.toml`, for an actor or
+a converter,
 
 ```
 limits = { memory_mb = 4096, cpu_s = 600, file_mb = 100 }
@@ -416,8 +416,13 @@ limits = { memory_mb = 4096, cpu_s = 600, file_mb = 100 }
 - `file_mb`: how long a file it writes can be. Past it the system ends
   the process, or refuses the writing. A file it was started with as
   its output counts too; a pipe does not.
-- Each is on each process, not on all that a program starts, and how
-  many it starts is not limited.
+- On Linux and macOS each is on each process, not on all that a program
+  starts. How many it starts is not limited on any system.
+- On Windows the limits are on a process and all it starts, together:
+  `memory_mb` is the memory they have been promised by the system, all
+  of them; `cpu_s` is their seconds on a processor in their own code,
+  all of them, and at the limit all are ended. `file_mb` cannot be held
+  there.
 
 An actor is held to what is said, and to nothing if nothing is said. A
 converter is always held to limits, unless its `limits` say other
@@ -432,8 +437,10 @@ system's administrator can lift them. The run says who is held to what when it b
 limits, on each process and not on all that one starts: analyst: NOT limited; the converter pdf: memory 1024 MiB, processor 480 s, files of 64 MiB
 ```
 
-A limit that is said and cannot be held on this system (any on Windows
-or on a 32-bit system, memory on macOS) keeps the run from beginning.
+On Windows the line begins `limits, on all that each starts, together:`.
+A limit that is said and cannot be held on this system (the length of a
+file on Windows, memory on macOS, any on a 32-bit Linux) keeps the run
+from beginning.
 The unsaid limits of a converter are left out where they cannot be
 held, and the line says what cannot be limited there. An actor that comes to
 a limit ends badly, and the run ends with 5; a converter that does has
