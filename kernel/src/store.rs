@@ -17,6 +17,12 @@
 //! <things>/in/taken/<name>        where a file is moved once it was taken in
 //! <things>/out/<name>             things written out of the run as files
 //! <things>/leaving/<digest>       a thing being made ready to be written out
+//! <things>/convert/<once>/in/<digest>   a file a converter is given to read
+//! <things>/convert/<once>/out/made      what the converter makes of it
+//!
+//! `<once>` is a name made for one conversion and not used again, which
+//! nothing that ran before can have known: what an earlier converter left
+//! behind, a file or a process, has no part in a later one.
 //! <things>/lock                    held by the run that is using the directory
 //! ```
 //!
@@ -70,6 +76,8 @@ pub struct Things {
     /// Where a thing is made ready to be written out, and the one that is
     /// ready and not yet let be seen: the name it will have, and its digest.
     leaving: (PathBuf, Mutex<Option<(String, String)>>),
+    /// Where converters are given a place each.
+    convert: PathBuf,
     /// What each thing's file in the store was when it was last read whole.
     seen: Mutex<BTreeMap<String, Stamp>>,
     /// Held while this is in use: one run to a directory.
@@ -113,6 +121,90 @@ pub enum Taken {
 }
 
 static MAKING: AtomicU64 = AtomicU64::new(0);
+
+/// The place of one conversion: its directory, the two in it that the
+/// converter reads and writes, the file it is given and the file it makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Converting {
+    pub dir: PathBuf,
+    pub reads: PathBuf,
+    pub writes: PathBuf,
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+/// How many files and directories of a conversion's place are cleared in one go.
+const CLEARED_AT_MOST: u64 = 20_000;
+/// How many places that earlier runs left are cleared as a run begins.
+const CLEARED_PLACES: usize = 16;
+
+/// A name for one conversion's place: not used before, and not to be known
+/// beforehand. The time, the process and a count go into it, and a number
+/// the standard library keys with what it drew from the system's randomness.
+fn once() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let mut hash = Sha256::new();
+    hash.update(b"pscript conversion");
+    hash.update(std::process::id().to_le_bytes());
+    hash.update(MAKING.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    hash.update(now.map_or(0, |now| now.as_nanos()).to_le_bytes());
+    hash.update(RandomState::new().hash_one(0_u8).to_le_bytes());
+    hash.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Remove a directory and what is in it, following no link, at most so
+/// many files and directories of it, and saying that the kernel is alive
+/// as it goes. Says whether all of it went.
+fn cleared(dir: &Path, at_most: u64, beat: &mut dyn FnMut()) -> bool {
+    let mut done = 0u64;
+    // Directories still to be emptied; one that was looked into is removed when it comes up again.
+    let mut open = vec![(dir.to_path_buf(), false)];
+    while let Some((path, looked)) = open.pop() {
+        if looked {
+            if fs::remove_dir(&path).is_err() {
+                return false;
+            }
+            continue;
+        }
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return false,
+            Ok(found) if !found.is_dir() => {
+                if release(&path).is_err() {
+                    return false;
+                }
+                continue;
+            }
+            Ok(_) => {}
+        }
+        let Ok(entries) = fs::read_dir(&path) else {
+            return false;
+        };
+        open.push((path, true));
+        for entry in entries {
+            done += 1;
+            if done.is_multiple_of(256) {
+                beat();
+            }
+            let Ok(entry) = entry else { return false };
+            if done > at_most {
+                return false;
+            }
+            let inner = entry.path();
+            // What is said to be a directory is looked into; a link to one is removed as the link it is.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                open.push((inner, false));
+            } else if release(&inner).is_err() {
+                return false;
+            }
+        }
+    }
+    true
+}
 
 fn failed(path: &Path, error: impl std::fmt::Display) -> String {
     format!("{}: {error}", path.display())
@@ -250,6 +342,19 @@ impl Things {
         // What a run that was cut off left half made is not left there:
         // what was being made ready to leave, and what was being read in.
         let leaving = within(root.join("leaving"))?;
+        // What conversions that were cut off left is cleared as far as it
+        // can be; what cannot be is in no one's way.
+        let convert = within(root.join("convert"))?;
+        // No more of it than a set number of files: a run is not kept from
+        // beginning by how much was left.
+        for entry in fs::read_dir(&convert)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .take(CLEARED_PLACES)
+        {
+            cleared(&entry.path(), CLEARED_AT_MOST, &mut || ());
+        }
         for (dir, all) in [(&leaving, true), (&store, false)] {
             for entry in fs::read_dir(dir).map_err(|error| failed(dir, error))? {
                 let path = entry.map_err(|error| failed(dir, error))?.path();
@@ -281,6 +386,7 @@ impl Things {
             boxes,
             files,
             leaving: (leaving, Mutex::default()),
+            convert,
             seen: Mutex::default(),
             _lock: held,
         })
@@ -397,6 +503,59 @@ impl Things {
             };
         }
         Err(failed(&from, "no name is free for it"))
+    }
+
+    /// Make a place for one conversion and put a thing there for the
+    /// converter to read: a copy of its own, read from the store and held
+    /// against its digest.
+    pub fn to_convert(&self, digest: &str, beat: &mut dyn FnMut()) -> Result<Converting, String> {
+        let gone = || format!("{digest}: not in the store, or not what its name says");
+        if !is_digest(digest) {
+            return Err(gone());
+        }
+        let mut file = open_file(&self.path(digest), false)?.ok_or_else(gone)?;
+        let dir = self.convert.join(once());
+        let (reads, writes) = (dir.join("in"), dir.join("out"));
+        // New, each of them: not a place that something has stood in before.
+        for made in [&dir, &reads, &writes] {
+            fs::create_dir(made).map_err(|error| failed(made, error))?;
+        }
+        let place = Converting {
+            from: reads.join(digest),
+            to: writes.join("made"),
+            dir,
+            reads,
+            writes,
+        };
+        match copy_hashed(&mut file, &place.from, u64::MAX, beat) {
+            Ok(Some((found, _))) if found == digest => Ok(place),
+            other => {
+                self.converted(&place, beat);
+                Err(match other {
+                    Err(Some(why)) => why,
+                    _ => gone(),
+                })
+            }
+        }
+    }
+
+    /// Read what a converter made into the store, at most `limit` bytes of
+    /// it: a file, and no other name for a file that is somewhere else.
+    pub fn take_made(
+        &self,
+        place: &Converting,
+        limit: u64,
+        beat: &mut dyn FnMut(),
+    ) -> Result<Taken, String> {
+        self.take_at(&place.writes, true, "made", limit, beat)
+    }
+
+    /// Clear a conversion's place away. Says whether all of it went: a
+    /// converter can leave more than is cleared in one go, or what cannot
+    /// be removed, and that is left where it is, in a place no later
+    /// conversion uses.
+    pub fn converted(&self, place: &Converting, beat: &mut dyn FnMut()) -> bool {
+        cleared(&place.dir, CLEARED_AT_MOST, beat)
     }
 
     /// Where a thing stands while it is made ready to be written out.
