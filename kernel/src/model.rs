@@ -311,7 +311,7 @@ pub fn is_file_name(name: &str) -> bool {
 /// Characters that are not seen in a name, or change the order it is read
 /// in: a name with one can look like another name. The list is fixed here,
 /// so that it is the same whatever the system knows of characters.
-fn is_unseen(c: char) -> bool {
+pub fn is_unseen(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
@@ -326,6 +326,17 @@ fn is_unseen(c: char) -> bool {
             | '\u{feff}'
             | '\u{fff9}'..='\u{fffb}'
     )
+}
+
+/// Whether a text names a converter: lowercase letters, digits, `-` and
+/// `_`, beginning with a letter or a digit, at most 64 of them.
+pub fn is_converter_name(name: &str) -> bool {
+    let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    (1..=64).contains(&name.len())
+        && name.bytes().next().is_some_and(plain)
+        && name
+            .bytes()
+            .all(|byte| plain(byte) || byte == b'-' || byte == b'_')
 }
 
 /// Whether an actor may ask for a file to be written out under this name:
