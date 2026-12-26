@@ -19,7 +19,8 @@ from pathlib import Path
 
 from gen_vectors import ACTORS, HELD, POLICY, actor, changed
 from palimpsests_script.script import run_script  # found through gen_vectors, with or without an install
-from vectors_things import d, file_parts
+from vectors_made import made_parts
+from vectors_things import d
 
 ROOT = Path(__file__).resolve().parent.parent
 REPLAY = ROOT / "kernel" / "target" / "release" / "pscript-replay"
@@ -187,7 +188,7 @@ def budgeted(rng: random.Random) -> dict:
     return changed(stop=stops)
 
 
-THING_POLICY, THING_ACTORS = file_parts(POLICY, actor)
+THING_POLICY, THING_ACTORS = made_parts(POLICY, actor)
 FILE_NAMES = ["a.txt"] * 4 + ["b.md"] * 3 + ["c", "a.2.txt", "ю.pdf", "x" * 200]
 FILE_NAMES += [".d", "", "a/b", "nul", "e.", "x" * 201, "-x", "~x", "com\u00b9", "a\u202eb", "NUL .md"]
 THING_TYPES = ["image/png", "image/png", "image/jpeg", "text/plain", "application/pdf", "image/*", "x"]
@@ -229,13 +230,31 @@ def thing_op(rng: random.Random) -> dict:
         digest = a_thing(rng)
         size = pick([0, 2, 5, 10, 10, 50, 51, 100, 101, 200, 201, (1 << 40) + 1])
         kind = pick(["text/plain", "text/plain", "text/markdown", "text/csv", "image/png", "application/pdf", "x"])
-        return {
+        came = {
             "op": "arrive",
             "name": pick(FILE_NAMES),
             "digest": digest if isinstance(digest, str) else "x",
-            "type": kind,
+            "type": pick([kind, kind, "application/vnd.pala"]),
             "size": size,
         }
+        turn = rng.random()
+        if turn < 0.12:
+            reasons = ["its converter failed"] * 3 + ["its converter took too long", "", "x" * 200, "x" * 201]
+            reasons += ["a\x00b", "a\nb", "a\u202eb", "x" * 1025, "no rule allows it"]
+            return {"op": "refuse_file", "name": came["name"], "type": came["type"], "reason": pick(reasons)}
+        if turn < 0.5:
+            # As whoever ran a converter would tell it, and as it would not.
+            source = a_thing(rng)
+            came["op"] = "arrive_made"
+            came["type"] = pick(["text/markdown"] * 5 + [kind, "a/" + "x" * 1023])
+            came["from"] = source if isinstance(source, str) else pick(["x", "x" * 1025])
+            came["from_type"] = pick(["application/vnd.pala"] * 6 + ["text/plain", "x", "a/" + "x" * 1023])
+            came["from_size"] = pick([0, 900, 900, 900, 1000, 1001, 5000, 5001, (1 << 40) + 1])
+            # Mostly as a converter that did its work would tell it: a name a file can have, no more than may be made.
+            if rng.random() < 0.7:
+                came["name"] = pick(["a.txt", "b.md", "run.pala", "c"])
+                came["size"] = pick([0, 2, 5, 10, 50])
+        return came
     if roll < 0.83:
         digest = a_thing(rng)
         return {
@@ -286,6 +305,17 @@ def thing_script(rng: random.Random, number: int) -> dict:
             rng.shuffle(rules)
         if rng.random() < 0.3:
             rng.choice(rules)["max_bytes"] = rng.choice([1, 5, 10, 50, 1000])
+    for rule in policy["allow"]["file_in"]:
+        if "by" in rule and rng.random() < 0.2:
+            rule["max_made_bytes"] = rng.choice([1, 10, 200])
+        if "by" in rule and rng.random() < 0.1:
+            rule["makes"] = rng.choice(["text/plain", "text/csv"])
+        # Now and then a kind is both made into something else and taken as it is: found before a run, and
+        # which rule a file meets then goes by their order and by its size.
+        if rng.random() < 0.08:
+            rule["types"] = rng.choice(
+                ["text/plain", "application/vnd.pala", "*/*", ["text/markdown", "application/vnd.pala"]]
+            )
     ops, now = [{"op": "start", "t": 0}], 0
     for _ in range(rng.randrange(5, 80)):
         now += rng.choice([0, 1, 1_000, 1_000_000, 1_000_000, 700_000_000])
