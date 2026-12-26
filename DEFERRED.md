@@ -303,6 +303,20 @@ after the fact.
   (it was run with the toy model, and with a network of random weights
   for the path alone), and on Windows and macOS. Not held by a test:
   the kernel pausing an actor while it has a thing kept or written out.
+- Documents as text, not done: spreadsheets (after limits on a process);
+  pictures of text (no OCR); the headers, footers, notes and comments of
+  a Word document; older Word files (`.doc`), OpenDocument, RTF, HTML,
+  e-mail; telling text that cannot be seen on a page from text that can,
+  text hidden by a style of a Word document among it; a `|` in a cell
+  told from the edge of one; a letter of a font of signs (shown as
+  `\ufffd`);
+  the order of a PDF's text as the eye reads it, and its tables; why a
+  converter failed kept anywhere by the run; a bound on the memory and
+  the processor's time a converter uses; `pscript-pdf-text` tried with
+  files made to break `pypdf` (it was tried with files written by hand,
+  and with a page the library was made to fail on); the `documents`
+  profile run with a model that has learned weights, and on Windows and
+  macOS under confinement.
 - A journal of the Palimpsests library in parts: a later part read by
   itself is said to be one and its chain is not sound from its
   beginning; the parts are not read as one journal.
