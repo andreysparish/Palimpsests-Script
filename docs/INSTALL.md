@@ -217,6 +217,64 @@ max_bytes = 20000000
 
 The actor's manifest needs an input port for the schema of the rule.
 
+### Files an actor cannot read as they are
+
+A rule can have a file made into something else before it comes in, by a
+program of its own: a converter. A journal, for one, is binary; this has
+it reach the actor as text:
+
+```
+[[allow.file_in]]
+to = "reader"
+schema = "file/1"
+types = "application/vnd.pala"
+max_bytes = 50000000
+by = "journal"
+makes = "text/markdown"
+max_made_bytes = 2000000
+```
+
+and in `run.toml`:
+
+```
+[converters.journal]
+program = "pscript-journal-text"
+args = ["--at-most", "2000000"]
+wait_ms = 60000
+```
+
+- The names are the same in both: a run with a converter the policy does
+  not name, or without one it does, does not begin. A name is small
+  letters, digits, `-` and `_`. `wait_ms` is from 100 to 600000.
+- A kind of file that a rule has made into something else is not also
+  taken as it is by another rule, `*/*` included: `pscript check` finds
+  such a policy (`unconverted`), and it does not run.
+- Put `old.pala` into `things/in`. The converter is run on a copy of it,
+  as `pscript-journal-text --at-most 2000000 <file> <made>`, and what it
+  wrote is what the actor gets, under the name the file had. The journal
+  says what it was made from and by what.
+- `--at-most` and `max_made_bytes` can be the same number: the text is
+  never longer than `--at-most`, and says how many records it left out.
+- In a confined run the converter reads the directory that one file is
+  in, writes the directory that one file goes to, and has no network. If
+  its program needs more to start (an interpreter, libraries), name the
+  directories in `reads`: the run says them when it begins. They are not
+  where the journal, the keys or the things are.
+- In a run that is not confined a converter is a program like any other,
+  with whatever the person who runs it can reach. The run says `NOT
+  confined`.
+- A converter that ends with an error, takes longer than `wait_ms` (30
+  seconds unless said), writes nothing or writes more than
+  `max_made_bytes` leaves the file where it is: `not taken in: <name>:
+  its converter failed`. No actor is answered while a converter runs,
+  and one file is converted at each look, twice a second.
+- Any program that takes `<file> <made>` as its last two words and ends
+  with 0 can be a converter.
+
+`pscript-journal-text <journal> <text file>` can also be run by hand. It
+says whether the chain is sound and prints each record on a line; it does
+not check the head file or a key (`pscript-run --verify` does).
+
 ## The key of a journal
 
 A run made by `pscript init` has a key in `keys/journal.key`, named in
