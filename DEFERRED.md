@@ -273,9 +273,11 @@ after the fact.
 - Converters (`docs/adr/0009-converters.md`), not done: a bound on the
   memory a converter uses and on what it writes while it writes it (the
   file is read up to the limit after the converter ended); converters for
-  PDF and documents, and for spreadsheets once there are such bounds; the
-  events inside a journal of the Palimpsests library, which
-  `pscript-journal-text` counts and does not read; more than one file
+  PDF and documents, and for spreadsheets once there are such bounds; a
+  journal of the Palimpsests library held to the library's profile and
+  not only read by its names (`pscript-journal-text` reads what its
+  records say, knows the names as of the library at 0.16.1, checks
+  nothing of them, and does not read a sealed body); more than one file
   converted at a time, or actors answered meanwhile; a converter on the
   way out; a record that a conversion began, or was cut off by a full
   stop; a converter collected only after the watchdog has forgotten it,
@@ -287,6 +289,31 @@ after the fact.
   (more than a pipe holds); that one file is converted at a look; that a
   converter's program does not lie where an actor writes; a converter on
   Windows or macOS run by hand.
+- A language actor and things (the `investigation` profile), not done:
+  a thing that is longer than the actor is told to read is read from its
+  beginning and no further (no reading in parts, of its end as well as
+  its beginning, no summary of the rest); how much is read is counted in
+  letters and tried, not counted in the model's tokens; a thing is read
+  as text whatever its type is; a thing kept and then refused on its way
+  out stays held by the actor; an actor that could not answer ends, and
+  those that wait for its answer are not told: they wait their time out
+  (a run does not end because one actor has); more than one journal a
+  run; a reply the model was cut off in is written out with no mark that
+  it was; the profile run by hand with a model that has learned weights
+  (it was run with the toy model, and with a network of random weights
+  for the path alone), and on Windows and macOS. Not held by a test:
+  the kernel pausing an actor while it has a thing kept or written out.
+- A journal of the Palimpsests library in parts: a later part read by
+  itself is said to be one and its chain is not sound from its
+  beginning; the parts are not read as one journal.
+- `pscript-journal-text`, small things left: how wide the items of a
+  WITNESS are is not laid down, and they are read at any width; a line
+  cut at its limit can end inside a `\uXXXX`; where a header alone fills
+  what is shown of a record, the items of the body are counted with no
+  word that they are the body's; an event of more than 1 MiB is not
+  shown and its line does not say what it is to its profile; a record
+  the chain counts as defective is not marked on its own line; the
+  header items of an opening record are not shown.
 
 ## Not started on purpose
 
