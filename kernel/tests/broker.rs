@@ -69,6 +69,7 @@ fn stub(test: &str, actor: &str, steps: Value) -> (Spawn, PathBuf) {
         env: Vec::new(),
         dir: None,
         confine: None,
+        limits: Default::default(),
     };
     (spawn, answers)
 }
@@ -704,6 +705,7 @@ fn a_process_killed_from_elsewhere_is_not_written_down_as_ended_by_the_kernel() 
             env: Vec::new(),
             dir: None,
             confine: None,
+            limits: Default::default(),
         };
         let mut broker = Broker::new(kernel, vec![ends_itself]).unwrap();
         broker.start().unwrap();
@@ -787,6 +789,24 @@ fn a_program_that_is_no_actor_is_run_once_and_not_left_behind() {
     });
     let refused = broker.run_once(&confined, LIMIT).unwrap_err();
     assert!(refused.contains("takes a watchdog"), "{refused}");
+    // Nor is one held to limits without a watchdog: it is the launcher that holds it.
+    let mut limited = quick.clone();
+    limited.limits.cpu = Some(5);
+    let refused = broker.run_once(&limited, LIMIT).unwrap_err();
+    assert!(
+        refused.contains("or limited, and that takes a watchdog"),
+        "{refused}"
+    );
+    // The same of an actor: a broker with none does not start one that is to be limited.
+    let mut actor = asleep("once-limited", "planner");
+    actor.limits.file = Some(5);
+    let Err(refused) = Broker::new(kernel(), vec![actor, asleep("once-limited", "worker")]) else {
+        panic!("an actor that is to be limited was started without a watchdog");
+    };
+    assert!(
+        refused.contains("or limited, and that takes a watchdog"),
+        "{refused}"
+    );
     // The actors are served as before.
     assert!(matches!(
         broker.step(Duration::from_millis(50)),
