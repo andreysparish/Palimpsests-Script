@@ -407,6 +407,17 @@ def test_a_packed_run_carries_its_converters(tmp_path, capsys):
         ('things = "kept"\nconverters = 7\n', "", "has 'program'"),
         ("", good, "need 'things'"),
     ]
+    # What a converter is held to, where the run says: some of the three, each within its bounds.
+    for bad in (
+        "7",
+        "{ threads = 4 }",
+        "{ memory_mb = 15 }",
+        '{ memory_mb = "64" }',
+        "{ cpu_s = 0 }",
+        "{ cpu_s = 1.5 }",
+    ):
+        refused.append(('things = "kept"\n', good + f"limits = {bad}\n", "'limits' (a table of 'memory_mb'"))
+    refused.append(('things = "kept"\n', good + "limits = { file_mb = 4194305 }\n", "'file_mb' (1 to 4194304)"))
     for top, tables, why in refused:
         file.write_text(run.format(top, tables), encoding="utf-8")
         assert main(["pack", str(file)]) == 2, tables
@@ -415,6 +426,12 @@ def test_a_packed_run_carries_its_converters(tmp_path, capsys):
     assert main(["pack", str(file), "-o", str(tmp_path / "run.json")]) == 0
     packed = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
     assert packed["converters"] == {"journal": {"program": "pscript-journal-text", "wait_ms": 2000}}
+    file.write_text(
+        run.format('things = "kept"\n', good + "limits = { memory_mb = 2048, cpu_s = 5 }\n"), encoding="utf-8"
+    )
+    assert main(["pack", str(file), "-o", str(tmp_path / "run.json")]) == 0
+    packed = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
+    assert packed["converters"]["journal"]["limits"] == {"memory_mb": 2048, "cpu_s": 5}
 
 
 def test_a_kind_of_file_is_made_into_something_else_or_taken_as_it_is_and_not_both():
