@@ -26,6 +26,31 @@ against version 1.
   that is there is not written over. Two events more in the profile
   (`thing_entered`, `thing_left`) and a budget on `files_out`. A policy
   without rules for files has the digest it had.
+- `pscript-journal-text` reads what the records of a journal of the
+  Palimpsests library say, by the names of the library's profile for
+  inference: sessions, model loads, tool calls and their outcomes, counts
+  over a window, incidents and what was done about them, keys destroyed.
+  What it does not know is shown by its number, what is not as long as
+  the profile has it is said to be so, the items of a header and of a
+  body are told apart, and an item that is there twice is marked; a
+  sealed body is not read. What stands in a journal beside a run's own
+  events is counted record by record and said in the line read first:
+  the library's events, sealed ones, records of kinds a run does not
+  write, records of a format not known, and a run's events mixed with
+  any of these.
+- A language actor in a run that keeps things reads the things a
+  message names in the fields it is told name them (`things`), as text,
+  up to `read_at_most` letters and less if the model holds less, and
+  can have what it wrote leave the run as a file (`writes_out`). An
+  actor that could write no reply to a message now ends there, and does
+  not take the next; one whose reply did not leave as a file ends with
+  5.
+- The `investigation` profile for `pscript init`: a journal put into
+  `things/in` is made into text, an analyst reads it and writes what it
+  finds, a reviewer who has not seen the journal says what in the
+  finding is not clear, and both are written into `things/out`.
+  `pscript init` looks for the programs a profile needs beside the one
+  named with `--program`.
 - Files made into something else before they come in
   (`docs/adr/0009-converters.md`). A rule for files may name a converter
   (`by`, with `makes` and `max_made_bytes`); the run is given a program
