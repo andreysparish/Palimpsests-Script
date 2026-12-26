@@ -18,6 +18,7 @@ kernel/src/bodies.rs
 kernel/src/store.rs
 kernel/src/intake.rs
 kernel/src/telling.rs
+kernel/src/library.rs
 kernel/src/bin/pscript-journal-text.rs
 kernel/src/canon.rs
 kernel/src/wire.rs
