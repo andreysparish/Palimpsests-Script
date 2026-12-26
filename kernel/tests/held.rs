@@ -1,0 +1,332 @@
+//! What a rule holds for an operator is shown in a directory while the run
+//! goes on, and answered there with a file.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+const RUN: &str = env!("CARGO_BIN_EXE_pscript-run");
+const STUB: &str = env!("CARGO_BIN_EXE_pscript-stub-actor");
+
+fn dir(test: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("pscript-held-{}-{test}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    if cfg!(windows) {
+        path
+    } else {
+        path.canonicalize().unwrap()
+    }
+}
+
+/// A writer whose reports are held, and a reader that waits for one.
+fn described(dir: &Path, held: Option<&str>) -> Value {
+    let actor = |id: &str, steps: Value, ports: Value| {
+        let own = dir.join(format!("{id}-own"));
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("steps.json"), steps.to_string()).unwrap();
+        json!({
+            "manifest": {"actor": {"id": id, "class": "deliberative"}, "ports": ports},
+            "program": STUB,
+            "args": [format!("{id}-own/steps.json"), format!("{id}-own/answers.json")],
+            "writes": [format!("{id}-own")],
+        })
+    };
+    let report = |text: &str| json!({"op": "send", "to": "reader", "schema": "report/1", "body": {"text": text}});
+    let mut run = json!({
+        "policy": {
+            "version": 1,
+            "schema": {"report/1": {"text": "str"}},
+            "allow": {"message": [{"from": "writer", "to": "reader", "schema": "report/1", "hold": true}]},
+        },
+        "actors": [
+            actor("writer", json!([
+                    report("one"),
+                    report("two\u{1b}[2J\nthree\u{9b}\u{202e}"),
+                    report("four"),
+                    report("five"),
+                    report("six")
+                ]), json!({"out": {"r": "report/1"}})),
+            actor("reader", json!([{"stub": "until", "request": {"op": "recv"}}]), json!({"in": {"r": "report/1"}})),
+        ],
+        "journal": "journal.pala",
+        "confine": "none",
+        "watchdog": {"dir": "watch", "silence_ms": 5000},
+    });
+    if let Some(held) = held {
+        run["held"] = json!(held);
+    }
+    run
+}
+
+fn begin(dir: &Path, run: &Value) -> std::process::Child {
+    let file = dir.join("run.json");
+    fs::write(&file, run.to_string()).unwrap();
+    Command::new(RUN)
+        .arg(&file)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// The files of held messages that are shown, in the order of their holds.
+fn shown(held: &Path) -> Vec<String> {
+    let mut stems: Vec<String> = fs::read_dir(held)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|end| end == "json"))
+                .filter(|path| {
+                    let name = path.file_name().and_then(|name| name.to_str());
+                    name.is_some_and(|name| name.starts_with(|c: char| c.is_ascii_digit()))
+                })
+                .filter_map(|path| {
+                    path.file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    stems.sort_by_key(|stem| stem.split('-').next().and_then(|n| n.parse::<i64>().ok()));
+    stems
+}
+
+fn wait_for(what: impl Fn() -> bool, said: &str) {
+    let began = Instant::now();
+    while !what() {
+        assert!(
+            began.elapsed() < Duration::from_secs(30),
+            "waited in vain for {said}"
+        );
+        sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn an_operator_answers_what_is_held_with_a_file_while_the_run_goes_on() {
+    let dir = dir("answers");
+    let held = dir.join("held");
+    // Left from a run before: an answer that would answer nothing rightly now, and a message's file.
+    fs::create_dir_all(&held).unwrap();
+    fs::write(held.join("0-00000000.approve"), "someone\n").unwrap();
+    fs::write(held.join("7-12345678.json"), "{}").unwrap();
+    // What is not of this program's naming is the operator's own, whatever its ending.
+    let own = [
+        "notes.txt",
+        "package.json",
+        "keep.tmp",
+        "x.approve",
+        "n-1234567.json",
+    ];
+    for name in own {
+        fs::write(held.join(name), "the operator's own").unwrap();
+    }
+    let run = begin(&dir, &described(&dir, Some("held")));
+    wait_for(|| shown(&held).len() == 5, "five held messages");
+    let stems = shown(&held);
+    assert!(!held.join("0-00000000.approve").exists() && !held.join("7-12345678.json").exists());
+    assert!(own.iter().all(|name| held.join(name).exists()));
+    // What is shown is the message: who, to whom, and what it holds, with nothing in it that is a line of its own.
+    let text = fs::read_to_string(held.join(format!("{}.json", stems[1]))).unwrap();
+    let first: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        (
+            &first["from"],
+            &first["to"],
+            &first["schema"],
+            &first["body"]["text"]
+        ),
+        (
+            &json!("writer"),
+            &json!("reader"),
+            &json!("report/1"),
+            &json!("two\u{1b}[2J\nthree\u{9b}\u{202e}")
+        )
+    );
+    assert!(
+        stems[1].ends_with(&first["digest"].as_str().unwrap()[..8]),
+        "{stems:?}"
+    );
+    assert!(text.ends_with("}\n"), "{text}");
+    // Plain letters only, and who sent it before what the sender wrote.
+    assert!(
+        text.bytes()
+            .all(|b| b == b'\n' || (b' '..=b'~').contains(&b)),
+        "{text}"
+    );
+    assert!(
+        text.find("\"from\"").unwrap() < text.find("\"body\"").unwrap(),
+        "{text}"
+    );
+    // The second is rejected, by a file as Windows writes text; the third is answered wrongly, and stays.
+    let wide: Vec<u8> = [0xff, 0xfe]
+        .into_iter()
+        .chain("op-2\r\n".encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    fs::write(held.join(format!("{}.reject", stems[1])), wide).unwrap();
+    // A name with more after it than an answer can be long is not read as one.
+    let long = format!("andrii\n{}", " ".repeat(2000));
+    fs::write(held.join(format!("{}.approve", stems[2])), long).unwrap();
+    // Answered both ways at once, a message is answered neither way; and what is no file answers nothing.
+    fs::write(held.join(format!("{}.approve", stems[3])), "andrii\n").unwrap();
+    fs::write(held.join(format!("{}.reject", stems[3])), "op-2\n").unwrap();
+    fs::create_dir(held.join(format!("{}.reject", stems[4]))).unwrap();
+    // An answer to a message of another digest, or to none, answers nothing.
+    let other = format!("{}-ffffffff.approve", stems[0].split('-').next().unwrap());
+    fs::write(held.join(&other), "andrii\n").unwrap();
+    wait_for(
+        || !held.join(format!("{}.json", stems[1])).exists(),
+        "the rejection",
+    );
+    assert!(held.join(format!("{}.json", stems[0])).exists());
+    assert!(held.join(&other).exists() && held.join(format!("{}.approve", stems[2])).exists());
+    // The first is approved: the reader has it, and with that the run ends.
+    // An answer is not read while it is being written: empty for a while, it is no answer yet, and
+    // nothing is said of it.
+    let answer = held.join(format!("{}.approve", stems[0]));
+    fs::write(&answer, "").unwrap();
+    sleep(Duration::from_millis(100));
+    fs::write(&answer, "andrii").unwrap();
+    // Its time is not asked of the clock, which may have gone back since it was written.
+    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(&answer)
+        .and_then(|file| file.set_modified(ahead))
+        .unwrap();
+    let done = run.wait_with_output().unwrap();
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert_eq!(done.status.code(), Some(0), "{said}");
+    let hold = |stem: &str| stem.split('-').next().unwrap().to_string();
+    for line in [
+        "held: 2 file(s) of a run before removed from ".to_string(),
+        "held: what a rule holds for an operator is shown in ".to_string(),
+        format!(
+            "held: {}.json, a message from \"writer\" to \"reader\" (report/1), carrying []",
+            stems[0]
+        ),
+        format!("held: {} rejected by \"op-2\"", stems[1]),
+        format!("held: {} approved by \"andrii\"", stems[0]),
+        format!("held: {other} answers no message that is held: left as it is"),
+        format!(
+            "held: {}.approve does not hold a name to answer under",
+            stems[2]
+        ),
+        format!(
+            "held: {} is answered both ways at once: neither is taken",
+            stems[3]
+        ),
+        format!("held: {}.reject is not a file", stems[4]),
+        "held: the actors' processes are not confined: one that writes there answers as an operator would".to_string(),
+        "held: 3 message(s) were held and not answered when the run ended".to_string(),
+        format!(
+            "message_released {{\"hold\":{},\"operator\":\"andrii\"",
+            hold(&stems[0])
+        ),
+        format!(
+            "message_rejected {{\"hold\":{},\"operator\":\"op-2\"",
+            hold(&stems[1])
+        ),
+    ] {
+        assert!(said.contains(&line), "{line}: {said}");
+    }
+    assert!(
+        !said.contains(&format!("{}.approve does not hold a name", stems[0])),
+        "{said}"
+    );
+    // Each said once, however often the directory was looked at.
+    assert_eq!(said.matches("answers no message").count(), 2, "{said}");
+    assert_eq!(said.matches("does not hold a name").count(), 1, "{said}");
+    assert_eq!(said.matches("both ways at once").count(), 1, "{said}");
+    assert_eq!(said.matches("is not a file").count(), 1, "{said}");
+    assert!(!said.contains(&format!("{} approved", stems[3])), "{said}");
+    // The reader was handed the one that was approved, and no other.
+    let answers: Value =
+        serde_json::from_slice(&fs::read(dir.join("reader-own").join("answers.json")).unwrap())
+            .unwrap();
+    assert_eq!(answers[0]["v"]["body"]["text"], json!("one"), "{answers}");
+    // Nothing of the held messages is left; what the operator wrote and was not taken is.
+    assert!(shown(&held).is_empty());
+    assert!(held.join(&other).exists() && own.iter().all(|name| held.join(name).exists()));
+    assert!(held.join(format!("{}.reject", stems[3])).exists());
+}
+
+#[test]
+fn a_run_that_names_no_place_for_it_shows_nothing_and_one_that_names_a_wrong_place_does_not_begin()
+{
+    let dir = dir("places");
+    // The reader waits for what nobody can approve: the run is ended by being asked to.
+    let mut plain = described(&dir, None);
+    plain["actors"][1]["args"][0] = json!("reader-own/none.json");
+    fs::write(dir.join("reader-own").join("none.json"), "[]").unwrap();
+    let done = begin(&dir, &plain).wait_with_output().unwrap();
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(
+        !said.contains("held: ") && said.contains("message_held "),
+        "{said}"
+    );
+    assert!(!dir.join("held").exists());
+    // The operator's directory is no place an actor is given, nor one named with a way up in it.
+    for (place, why) in [
+        ("writer-own/held", "is given to an actor"),
+        (
+            "watch",
+            "\"held\" is a directory of its own: the watchdog's directory",
+        ),
+        (
+            "journal.pala.bodies/held",
+            "\"held\" is a directory of its own",
+        ),
+        ("a/../held", "\"..\""),
+    ] {
+        let _ = fs::remove_file(dir.join("journal.pala"));
+        let _ = fs::remove_file(dir.join("journal.pala.head"));
+        let done = begin(&dir, &described(&dir, Some(place)))
+            .wait_with_output()
+            .unwrap();
+        let said = String::from_utf8(done.stdout).unwrap();
+        assert_ne!(done.status.code(), Some(0), "{place}: {said}");
+        assert!(
+            said.contains("refused: ") && said.contains(why),
+            "{place}: {said}"
+        );
+        assert!(!said.contains("actor_started"), "{place}: {said}");
+    }
+    // Where its actors are confined, a run does not keep it where every confined process reads.
+    if let Some(root) = pscript_confine::read_by_all()
+        .into_iter()
+        .next()
+        .filter(|_| pscript_confine::probe().files)
+    {
+        let place = root.join("pscript-held-of-a-test").join("held");
+        let mut run = described(&dir, Some(place.to_str().unwrap()));
+        run.as_object_mut().unwrap().remove("confine");
+        let done = begin(&dir, &run).wait_with_output().unwrap();
+        let said = String::from_utf8(done.stdout).unwrap();
+        assert!(
+            said.contains("refused: \"held\" is in ")
+                && said.contains("which every actor's process can read"),
+            "{said}"
+        );
+        // Nothing is made there; and what a run that did begin would have made is not left behind.
+        let made = place.exists();
+        let _ = fs::remove_dir_all(root.join("pscript-held-of-a-test"));
+        assert!(!said.contains("actor_started") && !made, "{said}");
+    }
+    let done = begin(&dir, &{
+        let mut run = described(&dir, Some("held"));
+        run["held"] = json!(5);
+        run
+    })
+    .wait_with_output()
+    .unwrap();
+    assert!(String::from_utf8(done.stdout)
+        .unwrap()
+        .contains("refused: "));
+}
