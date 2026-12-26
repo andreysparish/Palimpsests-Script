@@ -27,11 +27,13 @@
 //! could not be started so counts as not confined.
 //!
 //! With `--limit` the process is held to that much of the machine before
-//! the program begins, and so is every process the program starts, each
-//! by itself: `memory=<bytes>` of address space, `cpu=<seconds>` on a
+//! the program begins, and so is every process the program starts: each
+//! by itself on Linux and macOS, all of them together, this one among
+//! them, on Windows. `memory=<bytes>` of memory, `cpu=<seconds>` on a
 //! processor, `file=<bytes>` a file it writes can be long (see
 //! `pscript_confine::limits`). Where the system cannot hold a process to
-//! one of them, the program is not started.
+//! one of them, the program is not started. On Windows a program that
+//! comes to its seconds is ended by the system together with this one.
 //!
 //! It ends with 124 when it could not be confined or limited, 125 when it was not told
 //! to start, 126 when the program could not be started, and 2 when it was
