@@ -15,11 +15,16 @@ dependencies = []
 [project.optional-dependencies]
 # A model in a file, through the Palimpsests library's backend over llama.cpp.
 native = ["palimpsests[native]>=0.16"]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "bandit>=1.7"]
+# The text layer of PDF files, for `pscript-pdf-text`.
+pdf = ["pypdf>=7.4"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "bandit>=1.7", "pypdf>=7.4"]
 
 [project.scripts]
 pscript = "palimpsests_script.cli:main"
 pscript-language-actor = "palimpsests_script.language.actor:main"
+pscript-docx-text = "palimpsests_script.convert.docx:main"
+pscript-pdf-text = "palimpsests_script.convert.pdf:main"
+pscript-plain-text = "palimpsests_script.convert.plain:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/palimpsests_script"]
