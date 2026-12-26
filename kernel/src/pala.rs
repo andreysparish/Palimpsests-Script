@@ -66,7 +66,7 @@ pub const ORIGIN_ROLE: u16 = 0x0001;
 pub const ROLE: &str = "script.kernel";
 
 /// An event's body is read against its profile if it is no longer than this.
-const JUDGED: u64 = 1 << 24;
+pub const JUDGED: u64 = 1 << 24;
 
 pub type Hash = [u8; 32];
 pub type BootId = [u8; 16];
