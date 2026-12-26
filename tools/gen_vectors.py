@@ -23,6 +23,7 @@ from palimpsests_script.script import load_scripts, run_script
 from vectors_exit import exit_scripts
 from vectors_keep import keep_scripts
 from vectors_loops import loop_checks
+from vectors_things import file_checks, file_malformed, file_scripts, thing_checks, thing_malformed, thing_scripts
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
 
@@ -1207,6 +1208,7 @@ SCRIPTS += [
 
 SCRIPTS += exit_scripts(START, TASK, REPORT, POLICY, changed)
 SCRIPTS += keep_scripts(START, TASK, REPORT, POLICY, changed)
+SCRIPTS += thing_scripts(START, POLICY, actor) + file_scripts(START, POLICY, actor)
 
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
@@ -1257,6 +1259,7 @@ READABLE = [
 ]
 
 CHECKS += loop_checks(POLICY, changed)
+CHECKS += thing_checks(actor) + file_checks(actor)
 
 CHECKS += [
     {
@@ -1372,6 +1375,8 @@ MALFORMED += [
 ]
 
 # Scripts that are not scripts.
+MALFORMED += thing_malformed() + file_malformed()
+
 MALFORMED_SCRIPTS: list = [
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start"}]},
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start", "t": 1.5}]},
@@ -1485,7 +1490,8 @@ def files() -> dict[str, str]:
             batch = []
         batch.append(script)
     out[f"kernel-scripts-{len(out) + 1:02}.json"] = a_file({"scripts": batch})
-    out["kernel-checks.json"] = a_file({key: data[key] for key in data if key not in ("format", "scripts")})
+    out["kernel-checks.json"] = a_file({"checks": data["checks"]})
+    out["kernel-refused.json"] = a_file({key: data[key] for key in data if key not in ("format", "scripts", "checks")})
     return out
 
 
