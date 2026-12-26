@@ -69,8 +69,9 @@
 //! Not here yet:
 //!
 //! - no limit on how long a run may take;
-//! - no way for an operator to approve, reject or replace a held message, to
-//!   stop or resume one actor, or to repair the journal, while the run goes on.
+//! - no way for an operator to put another message in a held one's place, to
+//!   stop or resume one actor, or to repair the journal, while the run goes
+//!   on. (A held message is approved or rejected with a file: `held`.)
 //!
 //! Where the system has a way to confine a process (Linux, macOS and
 //! Windows, see the `pscript-confine` crate), every actor's process is confined before its
@@ -304,6 +305,8 @@ struct Plan {
     confinement: String,
     /// The programs that make of a file something else before it comes in.
     converters: crate::intake::Converters,
+    /// Where what is held for an operator is shown and answered; `None` if nowhere.
+    held: Option<PathBuf>,
 }
 
 fn table<'a>(
@@ -362,16 +365,7 @@ fn program(base: &Path, name: &str) -> Result<PathBuf, String> {
     found.ok_or_else(|| format!("the program {name:?} is not found"))
 }
 
-/// Where a path really is: through links, as far as it is there.
-fn really(path: &Path) -> PathBuf {
-    if let Ok(real) = path.canonicalize() {
-        return real;
-    }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => really(parent).join(name),
-        _ => path.to_path_buf(),
-    }
-}
+use crate::place::really;
 
 /// Whether two paths are names of one file: a file given under another of
 /// its names is that file all the same.
@@ -411,6 +405,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "watchdog",
             "confine",
             "converters",
+            "held",
         ],
     )?;
     // Whether the operating system is to confine every actor's process.
@@ -648,16 +643,18 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     named.extend(bodies.as_ref().map(|dir| (dir, "\"bodies\"")));
     named.extend(key.as_ref().map(|key| (key, "the journal's key")));
     named.extend(things.as_ref().map(|dir| (dir, "\"things\"")));
-    // The directory for things is a directory of its own: nothing else of the run is in it or around it.
-    if let Some(dir) = things.as_ref().map(|dir| really(dir)) {
-        if let Some((_, what)) = named.iter().find(|(path, what)| {
-            let other = really(path);
-            *what != "\"things\"" && (other.starts_with(&dir) || dir.starts_with(&other))
-        }) {
-            return Err(format!(
-                "\"things\" is a directory of its own: {what} is in it or around it"
-            ));
-        }
+    let held = match run.get("held") {
+        Some(_) => Some(placed(base, text(run, "the run", "held")?)),
+        None => None,
+    };
+    named.extend(held.as_ref().map(|dir| (dir, "\"held\"")));
+    // The directories for things and for the operator are each one of its own; and what is kept
+    // from the actors is not where every confined process reads.
+    let real: Vec<(PathBuf, &str)> = named.iter().map(|(p, w)| (really(p), *w)).collect();
+    crate::place::own("\"things\"", &real)?;
+    crate::place::own("\"held\"", &real)?;
+    if confined {
+        crate::place::apart(&real)?;
     }
     if let Some((path, what)) = named.into_iter().find(|(path, _)| up(path)) {
         return Err(format!(
@@ -707,6 +704,9 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         if let Some(things) = &things {
             kept.push((things, "things are kept", true));
         }
+        if let Some(held) = &held {
+            kept.push((held, "what is held for an operator is shown", true));
+        }
         for (own, what, within) in kept {
             let own = really(own);
             if own.starts_with(&path)
@@ -738,6 +738,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         watch,
         confined,
         converters,
+        held,
         confinement: if confined {
             able.told()
         } else {
@@ -1054,11 +1055,28 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         return not_started(why.to_string());
     }
     let mut ended = Ended::Done;
+    // Where what is held for an operator is shown: made ready once the run has begun.
+    let mut held = match plan
+        .held
+        .as_deref()
+        .map(|dir| crate::held::Held::open(dir, plan.confined, &say))
+    {
+        Some(Err(why)) => {
+            say(format!(
+                "held: nothing can be shown ({why}): what is held stays held"
+            ));
+            None
+        }
+        other => other.and_then(Result::ok),
+    };
     let mut intake = crate::intake::Intake::with(plan.converters);
     while actors.iter().any(|actor| broker.is_open(actor)) {
         broker.step(Duration::from_millis(100));
         if let Some(things) = &things {
             intake.look(&mut broker, things, &say);
+        }
+        if let Some(held) = held.as_mut() {
+            held.look(&mut broker, &say);
         }
         match broker.kernel().system() {
             SystemState::FullStop => {
@@ -1109,6 +1127,9 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             ),
         });
         break;
+    }
+    if let Some(held) = held.take() {
+        held.close(&say);
     }
     broker.close();
     // A full stop made while a run asked to end was being closed is the
