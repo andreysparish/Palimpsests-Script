@@ -334,23 +334,44 @@ fn without_a_rule_nothing_is_taken_in_or_asked_about() {
 /// refused, and nothing of it stays in the store.
 #[test]
 fn a_file_for_an_actor_that_has_ended_is_refused_and_not_kept() {
+    use pscript_kernel::journal::Journal;
     let dir = dir("ended");
     let things = dir.join("things");
     fs::write(things.join("in").join("notes.md"), "notes").unwrap();
+    // And one that is made into something else first: what was made of it is not kept either.
+    let old = things.join("in").join("old.pala");
+    let mut journal = pscript_kernel::pala::PalaJournal::create(&old, [3; 16]).unwrap();
+    let ended = json!({"ended_with_it": [], "how": "done", "run": 1});
+    journal
+        .append(5, "run_ended", ended.as_object().unwrap().clone())
+        .unwrap();
+    drop(journal);
     let actors = vec![
         ("worker", json!([])),
-        ("other", json!([{"stub": "sleep", "ms": 1500}])),
+        ("other", json!([{"stub": "sleep", "ms": 2500}])),
     ];
-    let file = described_as(&dir, policy(), actors, "none");
+    let mut policy = policy();
+    policy["allow"]["file_in"].as_array_mut().unwrap().push(json!({
+        "to": "worker", "schema": "file/1", "types": "application/vnd.pala", "max_bytes": 100000,
+        "by": "journal", "makes": "text/markdown", "max_made_bytes": 100000,
+    }));
+    let file = described_as(&dir, policy, actors, "none");
+    let mut run: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    run["converters"] = json!({"journal": {"program": env!("CARGO_BIN_EXE_pscript-journal-text")}});
+    fs::write(&file, run.to_string()).unwrap();
     let (_, said) = pscript_run(&[path(&file).as_str()]);
-    assert_eq!(
-        said.matches("not taken in: notes.md: receiver is").count(),
-        1,
-        "{said}"
-    );
+    for name in ["notes.md", "old.pala"] {
+        let why = if name == "old.pala" {
+            "the actor it is for is not there to take it"
+        } else {
+            "receiver is"
+        };
+        let refused = format!("not taken in: {name}: {why}");
+        assert_eq!(said.matches(&refused).count(), 1, "{said}");
+    }
     assert!(said_of(&said, "thing_entered").is_empty(), "{said}");
     assert!(names(&things.join("store")).is_empty());
-    assert_eq!(names(&things.join("in")), ["notes.md", "taken"]);
+    assert_eq!(names(&things.join("in")), ["notes.md", "old.pala", "taken"]);
 }
 
 /// A thing that is gone from the store is not written out, and that ends
@@ -393,6 +414,93 @@ fn the_store_writes_out_only_what_it_holds_and_over_nothing() {
         let mut beats = 0;
         things.ready(&of("whole"), &mut || beats += 1).unwrap();
         assert!(beats > 0);
+        // What a converter is given is what its digest says, in a place made for that once; and
+        // what it made is read in only as far as it may be, and only if it is a file of its own.
+        let convert = root.join("convert");
+        let place = things.to_convert(&of("whole"), &mut || ()).unwrap();
+        assert_eq!(names(&convert).len(), 1);
+        assert_eq!(
+            (place.reads.clone(), place.writes.clone()),
+            (place.dir.join("in"), place.dir.join("out"))
+        );
+        assert_eq!(
+            (place.from.clone(), place.to.clone()),
+            (place.reads.join(of("whole")), place.writes.join("made"))
+        );
+        assert_eq!(fs::read_to_string(&place.from).unwrap(), "whole");
+        let other = things.to_convert(&of("whole"), &mut || ()).unwrap();
+        assert_ne!(other.dir, place.dir, "a place is not used twice");
+        assert!(things.converted(&other, &mut || ()));
+        assert!(things.to_convert(&of("spoilt"), &mut || ()).is_err());
+        assert!(things.to_convert(&of("absent"), &mut || ()).is_err());
+        assert!(things.to_convert("../store/x", &mut || ()).is_err());
+        assert_eq!(
+            names(&convert).len(),
+            1,
+            "nothing is left for a converter that is not to run"
+        );
+        use pscript_kernel::store::Taken;
+        assert!(matches!(
+            things.take_made(&place, 9, &mut || ()),
+            Ok(Taken::NotAFile)
+        ));
+        fs::write(&place.to, "made of it").unwrap();
+        assert!(matches!(
+            things.take_made(&place, 9, &mut || ()),
+            Ok(Taken::TooLarge)
+        ));
+        assert!(!root.join("store").join(of("made of it")).exists());
+        match things.take_made(&place, 10, &mut || ()) {
+            Ok(Taken::Kept {
+                digest,
+                size: 10,
+                new: true,
+            }) => assert_eq!(digest, of("made of it")),
+            other => panic!("{other:?}"),
+        }
+        things.forget(&of("made of it"));
+        // A second name for a file that is somewhere else is not what a converter made.
+        #[cfg(unix)]
+        {
+            fs::remove_file(&place.to).unwrap();
+            fs::hard_link(root.join("store").join(of("whole")), &place.to).unwrap();
+            assert!(matches!(
+                things.take_made(&place, 10, &mut || ()),
+                Ok(Taken::NotAFile)
+            ));
+            fs::remove_file(&place.to).unwrap();
+            std::os::unix::fs::symlink(root.join("store").join(of("whole")), &place.to).unwrap();
+            assert!(matches!(
+                things.take_made(&place, 10, &mut || ()),
+                Ok(Taken::NotAFile)
+            ));
+        }
+        // Whatever was left there goes with the place, a link as the link it is; the kernel says
+        // it is alive as it clears, and clears no more at once than a set number.
+        fs::create_dir_all(place.writes.join("a/b")).unwrap();
+        for n in 0..600 {
+            fs::write(place.writes.join("a/b").join(format!("f{n}")), "x").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("store"), place.writes.join("a/out")).unwrap();
+        let mut beats = 0;
+        assert!(things.converted(&place, &mut || beats += 1));
+        assert!(beats >= 2, "{beats}");
+        assert!(names(&convert).is_empty());
+        assert!(root.join("store").join(of("whole")).exists());
+        let large = things.to_convert(&of("whole"), &mut || ()).unwrap();
+        for n in 0..20_100 {
+            fs::write(large.writes.join(format!("f{n}")), "").unwrap();
+        }
+        assert!(
+            !things.converted(&large, &mut || ()),
+            "more than is cleared in one go"
+        );
+        assert_eq!(names(&convert).len(), 1);
+        drop(things);
+        // What was left is cleared as the next run begins.
+        let things = Things::open(&root, &["worker"]).unwrap();
+        assert!(names(&convert).is_empty());
         assert_eq!(things.leave(&of("whole"), "a.txt").unwrap(), "a.txt");
         // Made ready, in a place of its own, and not to be seen yet.
         assert!(names(&out).is_empty());
@@ -557,4 +665,371 @@ fn a_thing_is_made_ready_only_if_it_may_leave() {
     // Everything stopped.
     kernel.full_stop("op", "test");
     assert_eq!(ask(&mut kernel, "b.txt", &of(small)).1, 0);
+}
+
+/// A file whose rule names a converter comes in as what the converter made
+/// of it: here a journal, told as text. A converter that fails, takes too
+/// long or makes too much is a file not taken, on the record; and one that
+/// is confined writes nowhere but where what it makes goes.
+#[test]
+fn a_file_is_made_into_something_else_by_its_converter_before_it_comes_in() {
+    use pscript_kernel::journal::Journal;
+    use pscript_kernel::pala::PalaJournal;
+    const TEXT: &str = env!("CARGO_BIN_EXE_pscript-journal-text");
+    for confine in ["none", "as the system can"] {
+        let dir = dir(if confine == "none" {
+            "made"
+        } else {
+            "made-confined"
+        });
+        let things = dir.join("things");
+        // A journal of an earlier run, put in to be looked into.
+        let old = dir.join("old.pala");
+        let mut journal = PalaJournal::create(&old, [3; 16]).unwrap().under_profile();
+        let ended = json!({"ended_with_it": [], "how": "done", "run": 1});
+        journal
+            .append(5, "run_ended", ended.as_object().unwrap().clone())
+            .unwrap();
+        drop(journal);
+        fs::copy(&old, things.join("in").join("old.pala")).unwrap();
+        // What a run before this one, cut off as it converted, left in the store: the journal as it came.
+        let came_before = things
+            .join("store")
+            .join(canon::digest_of(&fs::read(&old).unwrap()));
+        fs::create_dir_all(things.join("store")).unwrap();
+        fs::copy(&old, &came_before).unwrap();
+        for (name, text) in [
+            ("data.json", "{}"),
+            ("paper.pdf", "not a journal"),
+            ("big.txt", "to be made large"),
+            ("table.csv", "a,b"),
+        ] {
+            fs::write(things.join("in").join(name), text).unwrap();
+        }
+        // What the converters that are told what to do are told lies apart, and they are let read it.
+        // One is slow. One writes more than its rule allows. One writes what it should, and
+        // also tries to leave a file where it has no business.
+        let told = dir.join("told");
+        fs::create_dir_all(&told).unwrap();
+        // A converter is started in the place it writes to, which no one knows beforehand.
+        let made_at = "made";
+        fs::write(told.join("elsewhere.txt"), "not what a converter made").unwrap();
+        fs::write(things.join("in").join("picture.png"), "to be linked").unwrap();
+        let noted = "noted";
+        let pried = dir.join("pried.txt");
+        let tell = |name: &str, steps: Value| {
+            fs::write(told.join(name), steps.to_string()).unwrap();
+            path(&told.join(name))
+        };
+        let slow = tell("slow.json", json!([{"stub": "sleep", "ms": 20000}]));
+        let much = tell(
+            "much.json",
+            json!([{"stub": "make", "path": made_at, "text": "x", "times": 2001}]),
+        );
+        let prying = tell(
+            "prying.json",
+            json!([
+                {"stub": "try", "write": path(&pried)},
+                {"stub": "make", "path": "left-1", "text": "left behind"},
+                {"stub": "make", "path": made_at, "text": "what was made of it"},
+            ]),
+        );
+        // One gives a second name to a file that lies elsewhere, in place of making one.
+        let elsewhere = path(&told.join("elsewhere.txt"));
+        // (Where a file's other names are not counted it makes nothing at all, and that is refused alike.)
+        let link = json!([{"stub": "try", "link": [elsewhere, made_at]}]);
+        let linking = tell("linking.json", if cfg!(unix) { link } else { json!([]) });
+
+        let mut policy = policy();
+        let made = |kind: &str, by: &str| {
+            json!({
+                "to": "worker", "schema": "file/1", "types": kind, "max_bytes": 100000,
+                "by": by, "makes": "text/markdown", "max_made_bytes": 2000,
+            })
+        };
+        policy["allow"]["file_in"] = json!([
+            made("application/vnd.pala", "journal"),
+            made("application/json", "slow"),
+            made("application/pdf", "broken"),
+            made("text/plain", "much"),
+            made("text/csv", "prying"),
+            made("image/png", "linking"),
+        ]);
+        let inbox = things.join("box/worker/in");
+        let steps = json!([
+            {"stub": "until", "request": {"op": "recv"}},
+            {"stub": "until", "request": {"op": "recv"}},
+            {"stub": "sleep", "ms": 2500},
+        ]);
+        let file = described_as(&dir, policy, vec![("worker", steps)], "none");
+        let mut run: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        if confine != "none" {
+            run.as_object_mut().unwrap().remove("confine");
+        }
+        let reads = json!([path(&told)]);
+        run["converters"] = json!({
+            // As the notes on installing have it: what it is told first, the two files last.
+            "journal": {"program": TEXT, "args": ["--at-most", "2000"]},
+            "slow": {"program": STUB, "args": [slow, noted], "wait_ms": 300, "reads": reads},
+            // Given one word too many, it takes the word for the journal and fails.
+            "broken": {"program": TEXT, "args": ["none"]},
+            "much": {"program": STUB, "args": [much, noted], "reads": reads},
+            "prying": {"program": STUB, "args": [prying, noted], "reads": reads},
+            "linking": {"program": STUB, "args": [linking, noted], "reads": reads},
+        });
+        fs::write(&file, run.to_string()).unwrap();
+        let (code, said) = pscript_run(&[path(&file).as_str()]);
+        if confine != "none" && said.contains("refused: the actors' processes are to be confined") {
+            continue; // a system with no way to confine: said, and nothing run
+        }
+        assert_eq!(code, 0, "{said}");
+        assert!(
+            said.contains("converters: broken, journal, linking, much, prying, slow"),
+            "{said}"
+        );
+        assert_eq!(pried.exists(), confine == "none", "{said}");
+
+        // What came in is what was made, named as the file was; the record says what it was made from, and by what.
+        let got = answers(&dir);
+        let bodies = [got[0]["v"]["body"].clone(), got[1]["v"]["body"].clone()];
+        let named = |name: &str| {
+            bodies
+                .iter()
+                .find(|body| body["name"] == name)
+                .expect(name)
+                .clone()
+        };
+        let table = named("table.csv")["file"].as_str().unwrap().to_string();
+        assert_eq!(
+            fs::read_to_string(inbox.join(&table)).unwrap(),
+            "what was made of it"
+        );
+        let text = named("old.pala")["file"].as_str().unwrap().to_string();
+        let told = fs::read_to_string(inbox.join(&text)).unwrap();
+        assert!(told.starts_with("# Journal "), "{told}");
+        assert!(
+            told.contains("Verdict: the chain is sound: 2 record(s)"),
+            "{told}"
+        );
+        assert_eq!(said_of(&said, "thing_entered").len(), 2, "{said}");
+        let entered: Vec<&str> = said_of(&said, "thing_entered")
+            .into_iter()
+            .filter(|line| line.contains("old.pala"))
+            .collect();
+        assert_eq!(entered.len(), 1, "{said}");
+        let came = canon::digest_of(&fs::read(&old).unwrap());
+        for part in [
+            "\"by\":\"journal\"".to_string(),
+            format!("\"from_digest\":\"{came}\""),
+            "\"from_type\":\"application/vnd.pala\"".to_string(),
+            "\"type\":\"text/markdown\"".to_string(),
+        ] {
+            assert!(entered[0].contains(&part), "{part}: {}", entered[0]);
+        }
+
+        // Those that were not made: each refused once, on the record, and left where it was.
+        // More than the rule allows is not read in to be refused: it is refused unread.
+        for why in [
+            "data.json: its converter took too long",
+            "paper.pdf: its converter failed",
+            "picture.png: its converter made nothing",
+            "big.txt: its converter made more than its rule allows",
+        ] {
+            assert_eq!(
+                said.matches(&format!("not taken in: {why}")).count(),
+                1,
+                "{why}: {said}"
+            );
+        }
+        let denied = said_of(&said, "denied");
+        assert!(
+            denied
+                .iter()
+                .any(|line| line.contains("data.json") && line.contains("took too long")),
+            "{said}"
+        );
+        // Told, not judged: the kernel's own refusals of a file say `file`.
+        assert_eq!(denied.len(), 4, "{said}");
+        assert!(
+            denied
+                .iter()
+                .all(|line| line.contains("\"what\":\"file_told\"")),
+            "{said}"
+        );
+        assert_eq!(
+            names(&things.join("in")),
+            ["big.txt", "data.json", "paper.pdf", "picture.png", "taken"]
+        );
+        assert_eq!(
+            names(&things.join("in").join("taken")),
+            ["old.pala", "table.csv"]
+        );
+        // Nothing is left where a converter reads and writes, and of the files
+        // only what was made of two is kept.
+        assert!(names(&things.join("convert")).is_empty());
+        let mut kept = vec![text, table];
+        kept.sort();
+        assert_eq!(names(&things.join("store")), kept);
+        let (code, said) = pscript_run(&["--verify", path(&dir.join("journal.pala")).as_str()]);
+        assert_eq!(code, 0, "{said}");
+    }
+}
+
+/// The converters of a run and those its policy names are the same ones.
+#[test]
+fn a_run_and_its_policy_name_the_same_converters() {
+    const TEXT: &str = env!("CARGO_BIN_EXE_pscript-journal-text");
+    let dir = dir("named");
+    let mut policy = policy();
+    policy["allow"]["file_in"][0]["by"] = json!("journal");
+    policy["allow"]["file_in"][0]["makes"] = json!("text/markdown");
+    policy["allow"]["file_in"][0]["max_made_bytes"] = json!(100);
+    let file = described_as(&dir, policy, vec![("worker", json!([]))], "none");
+    let run: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let with = |converters: Value| {
+        let mut run = run.clone();
+        run["converters"] = converters;
+        fs::write(&file, run.to_string()).unwrap();
+        pscript_run(&[path(&file).as_str()])
+    };
+    for (converters, why) in [
+        (Value::Null, "names no such converter"),
+        (
+            json!({"other": {"program": TEXT}}),
+            "names no such converter",
+        ),
+        (
+            json!({"journal": {"program": TEXT}, "more": {"program": TEXT}}),
+            "no rule of the policy",
+        ),
+        (
+            json!({"journal": {"program": "no-such-program-here"}}),
+            "is not found",
+        ),
+        (
+            json!({"journal": {"program": TEXT, "wait_ms": 5}}),
+            "wait_ms",
+        ),
+        (
+            json!({"journal": {"program": TEXT, "args": "x"}}),
+            "list of texts",
+        ),
+        (
+            json!({"journal": {"program": TEXT, "args": ["a\u{0}b"]}}),
+            "holds no NUL",
+        ),
+        (
+            json!({"journal": {"program": TEXT, "reads": [""]}}),
+            "names none",
+        ),
+        // What a converter is let read is held to what an actor is: not where the run's own files lie.
+        (
+            json!({"journal": {"program": TEXT, "reads": ["."]}}),
+            "lies there",
+        ),
+        (
+            json!({"journal": {"program": TEXT, "reads": ["things"]}}),
+            "lies there",
+        ),
+        (
+            json!({"journal": {"program": TEXT, "reads": ["no-such-place"]}}),
+            "is not there",
+        ),
+        (
+            json!({"journal": {"program": TEXT, "other": 1}}),
+            "must be a table",
+        ),
+        (json!({"Journal": {"program": TEXT}}), "must be a table"),
+        (json!(["journal"]), "must be a table"),
+    ] {
+        let (code, said) = with(converters.clone());
+        assert_ne!(code, 0, "{converters}: {said}");
+        assert!(said.contains(why), "{converters}: {said}");
+        assert!(!dir.join("journal.pala").exists(), "{converters}");
+    }
+    let (code, said) = with(json!({"journal": {"program": TEXT, "wait_ms": 1000, "args": []}}));
+    assert_eq!(code, 0, "{said}");
+}
+
+/// A conversion that takes long is not a kernel gone silent, and a
+/// converter that is still at work when everything is stopped is ended
+/// with everything else.
+#[test]
+fn a_long_conversion_is_not_taken_for_silence_and_is_ended_by_a_full_stop() {
+    for stopped in [false, true] {
+        let dir = dir(if stopped { "long-stopped" } else { "long" });
+        let things = dir.join("things");
+        fs::write(things.join("in").join("table.csv"), "a,b").unwrap();
+        fs::create_dir_all(dir.join("told")).unwrap();
+        let pid_file = dir.join("told").join("pid");
+        let slow = dir.join("told").join("slow.json");
+        let steps = json!([
+            {"stub": "child", "pid_file": path(&pid_file)},
+            {"stub": "sleep", "ms": if stopped { 60000 } else { 3000 }},
+            {"stub": "make", "path": "made", "text": "made at length"},
+        ]);
+        fs::write(&slow, steps.to_string()).unwrap();
+        let mut policy = policy();
+        policy["allow"]["file_in"] = json!([{
+            "to": "worker", "schema": "file/1", "types": "text/csv", "max_bytes": 100,
+            "by": "slow", "makes": "text/markdown", "max_made_bytes": 100,
+        }]);
+        let steps =
+            json!([{"stub": "until", "request": {"op": "recv"}}, {"stub": "sleep", "ms": 300}]);
+        let file = described_as(&dir, policy, vec![("worker", steps)], "none");
+        let mut run: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        run["watchdog"]["silence_ms"] = json!(1000);
+        run["converters"] =
+            json!({"slow": {"program": STUB, "args": [path(&slow), "noted"], "wait_ms": 30000}});
+        fs::write(&file, run.to_string()).unwrap();
+        let stop = dir.join("watch").join("stop");
+        let stopper = stopped.then(|| {
+            let pid_file = pid_file.clone();
+            std::thread::spawn(move || {
+                // Once the converter is at work: the file a person stops everything with.
+                for _ in 0..600 {
+                    if fs::read_to_string(&pid_file).is_ok_and(|pid| !pid.is_empty()) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                fs::write(&stop, "").unwrap();
+            })
+        });
+        let began = std::time::Instant::now();
+        let (code, said) = pscript_run(&[path(&file).as_str()]);
+        if let Some(stopper) = stopper {
+            stopper.join().unwrap();
+        }
+        if stopped {
+            assert_ne!(code, 0, "{said}");
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(40),
+                "{said}"
+            );
+            assert!(said_of(&said, "thing_entered").is_empty(), "{said}");
+            // Not a converter that failed: nothing of the kind is on the record.
+            assert!(!said.contains("its converter"), "{said}");
+        } else {
+            assert_eq!(code, 0, "{said}");
+            assert!(said.contains("taken in: table.csv"), "{said}");
+            assert_eq!(said_of(&said, "thing_entered").len(), 1, "{said}");
+            assert!(names(&things.join("convert")).is_empty());
+        }
+        // What the converter started is gone with it, either way.
+        #[cfg(unix)]
+        {
+            let child = fs::read_to_string(&pid_file).unwrap();
+            let gone = (0..100).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                !Path::new(&format!("/proc/{child}")).exists()
+                    || fs::read_to_string(format!("/proc/{child}/stat"))
+                        .is_ok_and(|stat| stat.contains(") Z "))
+            });
+            assert!(
+                !child.is_empty() && (gone || !Path::new("/proc/self").exists()),
+                "left behind: {child}"
+            );
+        }
+    }
 }
