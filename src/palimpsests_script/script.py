@@ -113,6 +113,11 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "kept": ({"actor": "s", "digest": "s", "type": "s", "size": "i"}, {}),
     "drop": ({"actor": "s", "digest": "s"}, {}),
     "arrive": ({"name": "s", "digest": "s", "type": "s", "size": "i"}, {}),
+    "arrive_made": (
+        {"name": "s", "digest": "s", "type": "s", "size": "i", "from": "s", "from_type": "s", "from_size": "i"},
+        {},
+    ),
+    "refuse_file": ({"name": "s", "type": "s", "reason": "s"}, {}),
     "emit": ({"actor": "s", "name": "s", "digest": "s"}, {}),
     "refuse_thing": ({"actor": "s", "reason": "s"}, {}),
     "approve": ({"hold": "i", "operator": "s"}, {}),
@@ -226,6 +231,11 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.drop_thing(op["actor"], op["digest"])
     if name == "arrive":
         return kernel.arrive(op["name"], op["digest"], op["type"], op["size"])
+    if name == "arrive_made":
+        came = (op["from"], op["from_type"], op["from_size"])
+        return kernel.arrive_made(op["name"], op["digest"], op["type"], op["size"], came)
+    if name == "refuse_file":
+        return kernel.refuse_file(op["name"], op["type"], op["reason"])
     if name == "emit":
         return kernel.emit(op["actor"], op["name"], op["digest"])
     if name == "refuse_thing":
