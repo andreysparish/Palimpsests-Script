@@ -244,6 +244,11 @@ fn an_operator_answers_what_is_held_with_a_file_while_the_run_goes_on() {
     assert_eq!(said.matches("answers no message").count(), 2, "{said}");
     assert_eq!(said.matches("does not hold a name").count(), 1, "{said}");
     assert_eq!(said.matches("both ways at once").count(), 1, "{said}");
+    // A message is shown once, not anew each time the directory is looked at.
+    for stem in &stems {
+        let shown = format!("held: {stem}.json, a message from");
+        assert_eq!(said.matches(&shown).count(), 1, "{said}");
+    }
     assert_eq!(said.matches("is not a file").count(), 1, "{said}");
     assert!(!said.contains(&format!("{} approved", stems[3])), "{said}");
     // The reader was handed the one that was approved, and no other.
