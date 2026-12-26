@@ -31,6 +31,10 @@ SAID = {
 }
 
 
+# Every profile there is: those above, whose actors only write to each other, and one that is given a file.
+PROFILES = sorted([*SAID, "investigation"])
+
+
 def read(profile: str) -> tuple[dict, list[dict], dict[str, dict]]:
     """A profile's policy, its manifests, and what each actor is told, as they are kept."""
     kept = starter.profiles()[profile]
@@ -42,12 +46,14 @@ def read(profile: str) -> tuple[dict, list[dict], dict[str, dict]]:
 
 def test_there_are_the_profiles_that_are_said_to_be() -> None:
     known = starter.profiles()
-    assert sorted(known) == sorted(SAID)
+    assert sorted(known) == PROFILES
     # Nothing else is kept with them.
-    assert sorted(file.name for file in ROOT.iterdir()) == [f"{name}.toml" for name in sorted(SAID)]
+    assert sorted(file.name for file in ROOT.iterdir()) == [f"{name}.toml" for name in PROFILES]
     for name, kept in known.items():
         assert kept["about"] and not kept["about"].endswith("."), name
-        assert set(kept) == {"about", "policy", "actor"}, name
+        # What a run has besides its actors, and what is said once it is made, only where there is such.
+        assert {"about", "policy", "actor"} <= set(kept) <= {"about", "policy", "actor", "run", "then"}, name
+        assert ("run" in kept) == ("then" in kept) == (name == "investigation"), name
         for actor in kept["actor"]:
             # A manifest is the manifest of the actor it is kept under, and ends as a file does.
             assert set(actor) == {"id", "manifest", "told"}, name
@@ -55,7 +61,7 @@ def test_there_are_the_profiles_that_are_said_to_be() -> None:
             assert actor["manifest"].endswith("\n") and kept["policy"].endswith("\n")
 
 
-@pytest.mark.parametrize("profile", sorted(SAID))
+@pytest.mark.parametrize("profile", PROFILES)
 def test_a_profile_passes_the_check_and_its_actors_are_told_what_its_policy_allows(profile: str) -> None:
     policy, manifests, told = read(profile)
     parsed = parse_policy(policy)
@@ -208,11 +214,11 @@ def test_what_cannot_be_made_is_refused_and_nothing_is_left(tmp_path: Path, monk
 
 
 def test_whoever_is_there_is_asked_which_profile_and_which_model() -> None:
-    names = sorted(SAID)
+    names = PROFILES
     shown: list[str] = []
-    answers = iter(["2", "  ~/models/m.gguf "])
+    answers = iter([str(names.index("pair") + 1), "  ~/models/m.gguf "])
     profile, model = starter.choose(lambda _: next(answers), shown.append)
-    assert profile == names[1] and model == Path("~/models/m.gguf").expanduser()
+    assert profile == "pair" and model == Path("~/models/m.gguf").expanduser()
     assert shown[0] == "Profiles:" and [line.split(". ")[1].split(":")[0] for line in shown[1:]] == names
     # By name as well, and no model is the toy model.
     answers = iter(["pair", ""])
@@ -220,7 +226,7 @@ def test_whoever_is_there_is_asked_which_profile_and_which_model() -> None:
     # With a model given already, only the profile is asked for.
     answers = iter(["pair"])
     assert starter.choose(lambda _: next(answers), shown.append, model_given=True) == ("pair", None)
-    for bad in ("0", "4", "", "council", "²"):
+    for bad in ("0", "5", "", "council", "²"):
         with pytest.raises(ScriptError, match="not one of them"):
             starter.choose(lambda _, bad=bad: bad, shown.append)
 
@@ -272,3 +278,75 @@ def test_begun_at_once_the_command_ends_with_what_the_run_ended_with(tmp_path: P
     where = tmp_path / "site"
     assert main(["init", str(where), "--profile", "pair", "--start", "--program", str(program)]) == 7
     assert (tmp_path / "given").read_text(encoding="utf-8").strip() == str(where.resolve() / "run.json")
+
+
+def test_a_profile_that_needs_things_and_a_converter_is_made_with_them(tmp_path, monkeypatch, capsys) -> None:
+    # The program its converter is, looked for where programs are found: here it is found.
+    program = tmp_path / "bin" / "pscript-journal-text"
+    program.parent.mkdir()
+    program.write_text("", encoding="utf-8")
+    found = {"pscript-journal-text": str(program)}
+    monkeypatch.setattr(starter.shutil, "which", lambda name, path=None: None if path else found.get(name))
+    packed = starter.make(tmp_path / "site", "investigation")
+    where = packed.parent
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    assert run["things"] == "things"
+    assert run["converters"] == {
+        "journal": {"program": str(program.resolve()), "args": ["--at-most", "24000"], "wait_ms": 60000}
+    }
+    # Where a journal is put is there before the run begins.
+    assert (where / "things" / "in").is_dir()
+    # The analyst is told which field of what it is handed names a thing, and each what of its own leaves the run.
+    # (Where its things are, the kernel tells each actor's process.)
+    analyst = read_config((where / "analyst.json").read_text(encoding="utf-8"))
+    reviewer = read_config((where / "reviewer.json").read_text(encoding="utf-8"))
+    assert analyst["things"] == ["file"] and analyst["writes_out"]["name"] == "finding-{n}.md"
+    assert reviewer["things"] == [] and reviewer["writes_out"]["name"] == "verdict-{n}.md"
+    # The analyst answers the journal once and hears what is said of that: it is not asked to write of a
+    # journal it no longer holds. The reviewer waits longer than the analyst does for a journal.
+    assert (analyst["turns"], analyst["then_hears"], reviewer["turns"]) == (1, 1, 1)
+    assert reviewer["wait_s"] > analyst["wait_s"]
+    # The converter is the policy's and makes no more than its rule allows; the analyst reads the beginning of
+    # that, a letter being a byte or more.
+    policy = parse_policy(tomllib.loads((where / "policy.toml").read_text(encoding="utf-8")))
+    assert [rule.made for rule in policy.files_in] == [("journal", "text/markdown", 24000)]
+    assert run["converters"]["journal"]["args"] == ["--at-most", str(policy.files_in[0].made[2])]
+    assert analyst["read_at_most"] <= policy.files_in[0].made[2]
+    # The run's file says the same, and packs again by hand.
+    text = (where / "run.toml").read_text(encoding="utf-8")
+    assert 'things = "things"' in text and "[converters.journal]" in text
+    reads = [x for r in starter._everyone_reads() for x in ("--reads", r)]
+    assert main(["pack", str(where / "run.toml"), *reads]) == 0
+    capsys.readouterr()
+    # And `init` says what to do with it.
+    assert main(["init", str(tmp_path / "said"), "--profile", "investigation"]) == 0
+    assert "put one journal (a .pala file) into things/in" in capsys.readouterr().out
+
+    # Beside the program that is to begin the run, the converter is looked for first.
+    other = tmp_path / "built" / "pscript-journal-text"
+    other.parent.mkdir()
+    other.write_text("", encoding="utf-8")
+    monkeypatch.setattr(starter.shutil, "which", lambda name, path=None: str(other) if path else found.get(name))
+    packed = starter.make(tmp_path / "beside", "investigation", beside=other.parent)
+    assert json.loads(packed.read_text(encoding="utf-8"))["converters"]["journal"]["program"] == str(other.resolve())
+    run_program = other.parent / "pscript-run"
+    assert main(["init", str(tmp_path / "begun"), "--profile", "investigation", "--program", str(run_program)]) == 0
+    capsys.readouterr()
+    begun = json.loads((tmp_path / "begun" / "run.json").read_text(encoding="utf-8"))
+    assert begun["converters"]["journal"]["program"] == str(other.resolve())
+    monkeypatch.setattr(starter.shutil, "which", lambda name, path=None: None if path else found.get(name))
+    # Where the program is not found the run is not made, and that is said; nothing is left.
+    found.clear()
+    with pytest.raises(ScriptError, match="needs the program 'pscript-journal-text'"):
+        starter.make(tmp_path / "none", "investigation")
+    assert not (tmp_path / "none").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["begun", "beside", "bin", "built", "said", "site"]
+    # A profile whose run has what a run does not have is not made either.
+    odd = starter.profiles()["investigation"]
+    for spoilt in ({"things": "things", "more": 1}, {"things": 7}, {"converters": {"journal": {"reads": ["/"]}}}):
+        monkeypatch.setattr(starter, "profiles", lambda spoilt=spoilt: {"investigation": {**odd, "run": spoilt}})
+        with pytest.raises(ScriptError, match="and no more"):
+            starter.make(tmp_path / "odd", "investigation")
+    monkeypatch.undo()
+    # A profile that needs none is made as before.
+    assert "things" not in json.loads(starter.make(tmp_path / "pair", "pair").read_text(encoding="utf-8"))
