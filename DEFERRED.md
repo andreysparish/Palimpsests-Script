@@ -155,7 +155,7 @@ after the fact.
   been read whole (a SentencePiece tokenizer puts a space before each
   part).
 - For a run: what an operator can do while it goes on, beyond stopping
-  everything; a limit on how long a run may take; seeing that an actor's
+  everything and answering what is held; a limit on how long a run may take; seeing that an actor's
   process has ended before a fallback's exit is told, on systems other
   than Linux, and on Linux in the moment between its pipes closing and
   its process being seen to have ended.
@@ -301,9 +301,21 @@ after the fact.
   for the path alone), and on Windows and macOS. Not held by a test:
   the kernel pausing an actor while it has a thing kept or written out.
 - What an actor carries (`docs/adr/0013-what-an-actor-carries.md`), not
-  done: an operator approving, rejecting or replacing what is held
-  while `pscript-run` goes on, and taking a mark off what was read and
-  vouched for; a thing written out held for an operator; a check before
+  done: an operator putting another message in a held one's place while
+  `pscript-run` goes on, and taking a mark off what was read and vouched
+  for; an answer that proves who gave it (a name in a file is a word);
+  what is held shown anywhere but in files; a held message's file tried
+  on Windows and macOS other than by the tests of the build; a bound on
+  how much is shown at once (each look writes what is newly held in the
+  run's own loop, which a slow disk makes long); what was shown put back
+  when the directory was removed under a run; one directory kept from
+  two runs at once; two names of one directory on a system that does
+  not tell capitals from small letters; places an administrator of
+  Windows has opened to every program; the name of a held message's
+  file made of all the message and not of its body alone; an answer's
+  file opened so that nothing put in its place a moment before is read
+  instead (who can write in the directory can do that); a name written
+  by hand in parts more than a moment apart being taken whole; a thing written out held for an operator; a check before
   a run of which actors will come to carry what; marks in a profile for
   `pscript init`.
 - Limits on a process, not done: on Linux and macOS the whole of what a
