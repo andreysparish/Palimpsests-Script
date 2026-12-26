@@ -28,7 +28,9 @@ from .model import (
     is_media_type,
     is_out_name,
     is_unseen,
+    type_matches,
 )
+from .policy import kept_back
 
 if TYPE_CHECKING:
     from .kernel import Kernel
@@ -131,7 +133,9 @@ class Files:
             raise self._deny(INTAKE, "file", "held with another size", **about)
         body = {"name": name, "file": digest}
         # What comes from outside the run is marked as that.
-        message = Message(INTAKE, to, schema, body, frozenset({UNTRUSTED_PREFIX + INTAKE}))
+        # And as what its rule says besides.
+        labels = self.policy.files_in[rule].labels | {UNTRUSTED_PREFIX + INTAKE}
+        message = Message(INTAKE, to, schema, body, frozenset(labels))
         named = message.digest()
         self._keep(named, body)
         entered = {"digest": digest, "type": kind, "size": size, "name": name, "to": to, "rule": rule}
@@ -153,9 +157,20 @@ class Files:
         if known is None or not known[2]:
             raise self._deny(actor_id, "file", "not held by the actor", digest=digest)
         kind, size, _ = known
-        rule = self.policy.file_out_rule(actor_id, kind, size)
+        carried = self._taint[actor_id]
+        rule = self.policy.file_out_rule_with(actor_id, kind, size, carried)
         if rule is None:
-            # Said apart: no rule for the kind at all, or none that takes one so large.
+            # Said apart: no rule for the kind at all, none that takes one so large, or rules that
+            # what the actor carries keeps it from.
+            if self.policy.file_out_rule(actor_id, kind, size) is not None:
+                kept = {
+                    label
+                    for r in self.policy.files_out
+                    if actor_id in r.actors and size <= r.max_bytes and any(type_matches(p, kind) for p in r.types)
+                    for label in kept_back(r.not_with, carried)
+                }
+                reason = "what the actor carries is let out by no rule"
+                raise self._deny(actor_id, "file", reason, digest=digest, type=kind, labels=sorted(kept))
             some = self.policy.file_out_rule(actor_id, kind, 0) is not None
             reason = "larger than its rule allows" if some else "no rule allows it"
             raise self._deny(actor_id, "file", reason, digest=digest, type=kind)
