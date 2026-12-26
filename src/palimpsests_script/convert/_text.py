@@ -64,6 +64,7 @@ _MARKS = (
     (0xF7, 0xF7),
     (0x2010, 0x2027),
     (0x2030, 0x205E),
+    (0x2116, 0x2116),
     (0x20A0, 0x20BF),
     (0x2190, 0x21FF),
     (0x2200, 0x22FF),
@@ -78,6 +79,10 @@ _BROKEN = re.compile(r"\\(u[0-9a-f]{0,3})?\Z")
 
 class CannotConvert(Exception):
     """The file is not one this converter makes text of; why, in a line."""
+
+
+class TooLong(CannotConvert):
+    """More of it than is read."""
 
 
 def plain(c: str) -> bool:
@@ -118,6 +123,36 @@ def line(text: str) -> str:
     return said
 
 
+# Marks that part cells, or look as the one that does.
+_BARS = frozenset("|\u00a6\u01c0\u01c1\u1175\u2016\u205e\u2223\u2224\u2225\u2226\u22ee\u3163\u4e28\uffdc")
+# What the converter says of a cell in the cell's place begins with a backslash, as nothing a cell holds can.
+CELL_CUT = " \\(cut)"
+
+
+def _written(c: str) -> str:
+    """A character written the way JSON writes it, whatever it is."""
+    units = c.encode("utf-16-le", errors="surrogatepass")
+    return "".join(f"\\u{int.from_bytes(units[at : at + 2], 'little'):04x}" for at in range(0, len(units), 2))
+
+
+def cell(text: str, at_most: int = 2_000) -> str:
+    """What a cell of a table holds, as it stands in a row: printed, with no end of line in it and
+    no mark that parts cells or looks as if it did, so that what a cell says cannot be taken for a
+    second cell; and not beginning with a mark that is written over the letter before it."""
+    words = " ".join(text[: 2 * at_most].split())
+    cut = len(text) > 2 * at_most or len(words) > at_most
+    out = []
+    for at, c in enumerate(words[:at_most]):
+        # A mark written over what is before it, where that is the cell's beginning or a blank: it would
+        # be drawn over what is not the cell's, or make of a blank what parts cells.
+        over = unicodedata.category(c) in ("Mn", "Mc", "Me") and (at == 0 or words[at - 1] == " ")
+        if c in _BARS or over:
+            out.append(_written(c))
+        else:
+            out.append(printed(c))
+    return "".join(out) + (CELL_CUT if cut else "")
+
+
 class Text:
     """A text being written, of at most so many bytes: what it is of, then lines, then what was left out."""
 
@@ -152,6 +187,13 @@ class Text:
         for one in text.split("\n"):
             # Once it is full the rest is only counted.
             self._add("" if self.full else line(one))
+
+    def row(self, cells: Iterable[str]) -> None:
+        """A row of a table: its cells, each as `cell` wrote it, apart by ` | `. One line, cut if too long."""
+        said = " | ".join(cells)
+        if len(said) > LINE_AT_MOST:
+            said = _BROKEN.sub("", said[:LINE_AT_MOST]) + _CUT
+        self._add("" if self.full else said)
 
     def mark(self, said: str) -> None:
         """A line of the converter's own, among the document's: it begins with `[`."""
