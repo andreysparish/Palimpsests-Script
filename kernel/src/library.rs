@@ -301,15 +301,15 @@ fn value(kind: Kind, bytes: &[u8]) -> Option<String> {
             }
         }
         Kind::Numbers => {
-            let each = bytes.chunks_exact(8);
-            if !each.remainder().is_empty() {
+            let (each, rest) = bytes.as_chunks::<8>();
+            if !rest.is_empty() {
                 return None;
             }
             let all = each.len();
             let numbers: Vec<String> = each
+                .iter()
                 .take(NUMBERS_AT_MOST)
-                .filter_map(|bytes| number(bytes, 8))
-                .map(|n| n.to_string())
+                .map(|bytes| u64::from_le_bytes(*bytes).to_string())
                 .collect();
             let more = match all.saturating_sub(NUMBERS_AT_MOST) {
                 0 => String::new(),
