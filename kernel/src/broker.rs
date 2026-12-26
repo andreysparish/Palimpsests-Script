@@ -646,6 +646,97 @@ impl<J: Journal> Broker<J> {
         self.kernel.arrive(name, digest, kind, size)
     }
 
+    /// A file was made into something else before it came in: see `Kernel::arrive_made`.
+    pub fn arrive_made(
+        &mut self,
+        name: &str,
+        made: (&str, &str, i64),
+        from: (&str, &str, i64),
+    ) -> Result<String, Error> {
+        self.pulse();
+        self.kernel.arrive_made(name, made.0, made.1, made.2, from)
+    }
+
+    /// A file that came in was not taken: see `Kernel::refuse_file`.
+    pub fn refuse_file(&mut self, name: &str, kind: &str, reason: &str) -> Error {
+        self.pulse();
+        self.kernel.refuse_file(name, kind, reason)
+    }
+
+    /// Run a program that is no actor to its end, or for as long as `wait`,
+    /// and give the code it ended with: `None` if it had to be ended. The
+    /// kernel serves no actor meanwhile, and says that it is alive.
+    ///
+    /// It is started as an actor's program is: through the launcher, held
+    /// back until the watchdog has its process, so that a full stop ends it
+    /// too, and confined if `spawn` says how. It is given no input, and what
+    /// it writes to its output goes nowhere.
+    pub fn run_once(&mut self, spawn: &Spawn, wait: Duration) -> Result<Option<i32>, String> {
+        let name = spawn.actor.as_str();
+        let launcher = self.watch.as_ref().map(|watch| &watch.launcher);
+        if spawn.confine.is_some() && launcher.is_none() {
+            return Err(format!(
+                "{name:?} is to be confined, and that takes a watchdog"
+            ));
+        }
+        // What it prints goes nowhere: nothing reads it, and it must not wait to be read.
+        let mut process = command(spawn, launcher)
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start {name:?}: {error}"))?;
+        let input = process.stdin.take();
+        let mut started = match self.link.as_mut() {
+            Some(link) => link
+                .register(name, process.id(), false)
+                .map_err(|why| format!("cannot give {name:?} to the watchdog: {why}")),
+            None => Ok(()),
+        };
+        if let (Ok(()), true, Some(mut input)) = (&started, self.watch.is_some(), input) {
+            use std::io::Write as _;
+            if input.write_all(&[GO]).and_then(|()| input.flush()).is_err() {
+                started = Err(format!("{name:?} would not be started"));
+            }
+        }
+        let until = Instant::now() + wait;
+        let mut code = None;
+        while started.is_ok() && code.is_none() && Instant::now() < until {
+            match process.try_wait() {
+                // Ended by something other than itself: by a signal, which has no code.
+                Ok(Some(status)) => {
+                    code = Some(status.code().unwrap_or(-1));
+                    // It is gone: the watchdog is told so before anything else is done.
+                    if let Some(link) = self.link.as_mut() {
+                        link.forget(name);
+                    }
+                }
+                Ok(None) => {
+                    if self
+                        .link
+                        .as_mut()
+                        .is_some_and(|link| link.ended() || link.lost())
+                    {
+                        break;
+                    }
+                    self.beat();
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+        // Whatever it started goes with it; and it too, if it has not ended.
+        end_tree(process.id());
+        if code.is_none() {
+            let _ = process.kill();
+            end_tree(process.id());
+        }
+        // One that ended by itself was forgotten as it was seen to end.
+        if let (None, Some(link)) = (code, self.link.as_mut()) {
+            link.forget(name);
+        }
+        let _ = process.wait();
+        started.map(|()| code)
+    }
+
     /// Say that the kernel is alive, while something long is done for it.
     pub fn beat(&mut self) {
         if let Some(link) = self.link.as_mut() {
