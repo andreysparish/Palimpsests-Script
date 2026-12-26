@@ -48,7 +48,8 @@ Both have the same parts:
 | `kernel/things` | Things: bytes the kernel knows by their digest. Who may have one kept, who holds it, and that a message names only things its sender holds |
 | `kernel/files` | Files: what may come into a run as a file and to whom, and who may have a thing written out as one |
 | `store` (Rust only) | Where things are: a store no actor is given, for each actor a directory it reads and one it writes, and the two a person uses, `in` and `out` |
-| `intake` (Rust only) | Files put in for a run, taken in once they stand still |
+| `intake` (Rust only) | Files put in for a run, taken in once they stand still; and the converters of a run, each a confined program that makes of a file something an actor can read, before it comes in |
+| `telling` (Rust only) | A journal told as text, for the program `pscript-journal-text`: the first converter |
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
 | `key` (Rust only) | The key a head file's marks are made with, so that a head file written without it is refused |
 | `profile` (Rust only) | The profile of events, with its version: what each event says, built in from `profile/pscript-events.json`, and a journal read back held against it |
@@ -102,9 +103,11 @@ Both have the same parts:
 
 ## What it does not do yet
 
-- Things are kept and handed over, files come in and go out, and nothing
-  reads them: there is no program here that turns a document or an image
-  into text, no labels on things, and nothing for what comes as a stream.
+- Things are kept and handed over, and files come in and go out. One kind
+  of file is made into text on its way in, a journal; there is no program
+  here that does it for a document or an image, no labels on things, and
+  nothing for what comes as a stream. A converter is bounded in time, and
+  in a confined run in what it may reach; not in memory.
   What a file is taken for goes by the end of its name. No actor in this repository that is a model uses things yet.
   `--kept` does not look at the store. On Windows and macOS a run with
   things has only been carried out by CI.
