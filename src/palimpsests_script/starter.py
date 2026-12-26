@@ -15,7 +15,9 @@ A profile may say what its run has besides actors (`[run]`): a directory
 for `things`, and `converters`, each a program by its name. Such a program
 is looked for beside the program that is to begin the run, if that was
 named, and then where programs are found on this machine, when the run
-is made; a run that needs one that is not there is not made.
+is made; a run that needs one that is not there is not made. A converter
+that is part of this package is named by its `module` instead: it is run
+by the Python the run is made with, and may read where that is installed.
 """
 
 from __future__ import annotations
@@ -140,8 +142,17 @@ def _fill(where: Path, profile: str, about: dict, model: Path | None, n_ctx: int
     # Found before anything is written: a run that lacks a program it needs is not made.
     converters = {}
     for name, converter in besides.get("converters", {}).items():
+        module = converter.get("module")
+        if isinstance(module, str) and set(converter) <= {"module", "args", "wait_ms"}:
+            # One of this package's own: run by this Python, which it has to be able to read.
+            args = ["-m", module, *converter.get("args", [])]
+            made = {"program": sys.executable, "args": args, "reads": _everyone_reads()}
+            converters[name] = {**made, "wait_ms": converter.get("wait_ms", 30000)}
+            continue
         if set(converter) - {"program", "args", "wait_ms"} or not isinstance(converter.get("program"), str):
-            raise ScriptError(f"the {profile} profile: a converter has `program`, `args` and `wait_ms`, and no more")
+            raise ScriptError(
+                f"the {profile} profile: a converter has `program` or `module`, `args` and `wait_ms`, and no more"
+            )
         # Beside the program that begins the run first: that is where it is built.
         found = shutil.which(converter["program"], path=str(beside)) if beside is not None else None
         found = found or shutil.which(converter["program"])
@@ -201,6 +212,7 @@ def _fill(where: Path, profile: str, about: dict, model: Path | None, n_ctx: int
             f"[converters.{name}]",
             f"program = {_quoted(converter['program'])}",
             f"args = [{', '.join(_quoted(arg) for arg in converter.get('args', []))}]",
+            *([f"reads = [{', '.join(_quoted(path) for path in converter['reads'])}]"] if "reads" in converter else []),
             f"wait_ms = {int(converter.get('wait_ms', 30000))}",
         ]
     for actor in actors:
