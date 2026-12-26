@@ -16,7 +16,7 @@ from .model import ActorClass, ActorManifest, Message, OnStop, Schema, load_mani
 from .policy import Finding, Policy, StopLevel, check, load_policy, parse_policy
 from .watchdog import FullStopReport, Watchdog
 
-__version__ = "0.1.0"
+__version__ = "0.2.0.dev0"
 
 __all__ = [
     "ActorClass",
