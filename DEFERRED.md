@@ -312,7 +312,9 @@ after the fact.
   otherwise; a profile for `pscript init` that says limits for its
   actors; a run begun by the system's administrator, whose processes
   can lift their limits (nothing takes that privilege from them);
-  memory on machines other than x86-64 and 64-bit ARM. Not held by a
+  memory on machines other than x86-64 and 64-bit ARM; on macOS, the
+  test that a process cannot lift its limits, which did not pass there
+  (the tests that a process is held to them did), and why. Not held by a
   test: that the limits are set after the launcher is told to start and
   before it confines itself, and what a run does where nothing can be
   limited, other than by the tests that run on such a system: a
