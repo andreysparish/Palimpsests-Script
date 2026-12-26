@@ -25,6 +25,7 @@ pscript-language-actor = "palimpsests_script.language.actor:main"
 pscript-docx-text = "palimpsests_script.convert.docx:main"
 pscript-pdf-text = "palimpsests_script.convert.pdf:main"
 pscript-plain-text = "palimpsests_script.convert.plain:main"
+pscript-xlsx-text = "palimpsests_script.convert.xlsx:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/palimpsests_script"]
