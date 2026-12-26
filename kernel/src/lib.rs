@@ -15,6 +15,7 @@ pub mod intake;
 pub mod journal;
 pub mod kernel;
 pub mod key;
+pub mod library;
 pub mod model;
 pub mod pala;
 pub mod policy;
