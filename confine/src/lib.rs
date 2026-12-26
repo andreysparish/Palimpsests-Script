@@ -76,7 +76,7 @@
 //!
 //! This is the only crate of the project with `unsafe` in it: the system
 //! calls have no other door. It is kept to the modules that make them:
-//! `linux::sys`, `windows::sys` and `limits::sys`.
+//! `linux::sys`, `windows::sys`, `limits::sys` and `limits::job`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
