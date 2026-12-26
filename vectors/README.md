@@ -36,8 +36,14 @@ Running a script gives:
 or `{"script": "invalid"}`, `{"policy": "invalid"}`, `{"actors": "invalid"}`.
 
 Calls that are not kernel calls: `journal` sets whether the journal refuses
-writes (`broken`) or breaks on the first event of a kind (`fail_kind`);
+writes (`broken`), breaks on the first event of a kind (`fail_kind`), or
+breaks when next asked to keep what a record names (`fail_keep`), to hand
+a thing over (`fail_give`), to make a file ready to leave (`fail_leave`) or
+to let it be seen (`fail_left`);
 `actor_exit` tells the kernel that an actor's process has ended by itself.
+`arrive`, `arrive_made` and `refuse_file` are what whoever reads files in
+tells the kernel: a file as it came, a file as its converter made it, and
+a file not taken for a reason the kernel does not judge.
 `watchdog_stop` and `watchdog_reset` act on the watchdog from outside the
 kernel.
 
@@ -45,9 +51,19 @@ kernel.
 
 - `kernel-scripts-NN.json`: scripts with `expect`, the whole result. They are
   spread over several files, in order, only to keep each file small.
-- `kernel-checks.json`:
-  - `checks`: policies and actors with the expected digest and findings
-  - `malformed`, `malformed_actors`, `malformed_scripts`: what must be refused
+- `kernel-checks-NN.json`: `checks`, policies and actors with the expected
+  digest and findings, spread over files in the same way
+- `kernel-refused.json`: `malformed`, `malformed_actors`,
+  `malformed_scripts` and `unreadable`, what must be refused, and
+  `readable`, what must not be
+
+In a script the bytes of a thing are nowhere: `put` gives the kernel a
+digest, a type and a size, as whoever read the bytes would, and
+`refuse_thing` is what that one says when there was nothing to read.
+`arrive` is a file that came in, told the same way, and `emit` is an actor
+asking for a thing to be written out as a file; the journal of a script
+gives a file the name asked for, or one beside it if a file was written
+under that name before.
 
 Each item is on one line, so a change shows as changed lines.
 

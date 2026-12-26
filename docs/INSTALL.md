@@ -46,8 +46,9 @@ pscript init my-run --profile pair --start --program kernel/target/release/pscri
 ```
 
 makes a run ready in `my-run/` from a profile (a policy to begin from,
-with its actors: `pair`, `pipeline` or `hierarchy`; with no `--profile` it
-asks) and begins it. `--model /path/to/model.gguf` makes every actor that
+with its actors: `pair`, `pipeline`, `hierarchy`, `investigation` or
+`documents`; with
+no `--profile` it asks) and begins it. `--model /path/to/model.gguf` makes every actor that
 model, after `pip install ".[native]"`. Without `--start` it says how to
 begin the run. Or, from the examples:
 
@@ -124,6 +125,276 @@ refused. `--kept` also counts the files there that the journal does not
 name, which a run that was cut off between keeping and recording leaves,
 and looks for nothing in a journal that does not hold.
 
+## Things
+
+A message is a small table. What is larger, or is not text (a page, an
+image, sound), goes as a thing: bytes the kernel knows by their SHA-256,
+by what they are said to be and by their size.
+
+A run that keeps things names a directory in its file:
+
+```
+things = "things"
+```
+
+and its policy says who may have what kept, and which messages name a
+thing:
+
+```
+[schema."page/1"]
+note = "str"
+image = "thing:image/*"
+
+[[allow.thing]]
+actor = "reader"
+types = ["image/*", "application/pdf"]
+max_bytes = 20000000
+```
+
+One run uses the directory at a time. In it the run makes `store`, where every thing kept is one
+file named by its digest, and for each actor `box/<actor>/in` and
+`box/<actor>/out`. An actor's process is told where its two are
+(`PSCRIPT_INBOX`, `PSCRIPT_OUTBOX`), may read the first and write the
+second, and is given nothing else of the directory.
+
+- To have a thing kept, an actor writes a file into its `out` directory
+  and calls `put` with the file's name and its type. The answer is the
+  digest and the size; the file is then gone from `out`.
+- To hand a thing on, an actor names its digest in a message, in a field
+  of a `thing` type. It can name only what it holds.
+- A thing an actor is handed is in its `in` directory, under its digest,
+  when the message that names it arrives: a copy of its own.
+- `drop` gives a thing up; it leaves the actor's `in` directory and stays
+  in the store.
+
+What is in the store stays there when the run ends. `--kept` does not look
+at things yet.
+
+### Files in and out
+
+The same directory has `in` and `out`, for the person who uses the run.
+The policy says what may come in, to whom, and who may write out:
+
+```
+[schema."file/1"]
+name = "str"
+file = "thing:text/*"
+
+[[allow.file_in]]
+to = "reader"
+schema = "file/1"
+types = "text/*"
+max_bytes = 1000000
+
+[[allow.file_out]]
+actor = "reader"
+types = ["text/*", "application/pdf"]
+max_bytes = 20000000
+```
+
+- Put a file into `things/in`. Once it has stood unchanged for about a
+  second it is taken in, moved to `things/in/taken`, and the actor of its
+  rule gets a message from `@in` with its name and its digest; the bytes
+  are in the actor's `in` directory like any thing handed to it. What the
+  file is taken for goes by the end of its name: `.txt`, `.md`, `.csv`,
+  `.json`, `.pdf`, `.docx`, `.xlsx`, `.png`, `.jpg` and some more; anything
+  else is `application/octet-stream`.
+- A file no rule takes stays where it is, and the run says
+  `not taken in: <name>: <why>`. It is asked about again when it changes.
+  The same holds for a file whose actor was stopped when it came, and for
+  what is not a file to take in: a link, a directory, an empty file (it
+  waits until something is in it), a name with `:` in it.
+- Write a large file somewhere else and move it into `things/in`, so that
+  it is not taken in half written.
+- A file that was taken in and could not be moved to `taken` (a program
+  holds it open, on Windows) is taken in again by the next run.
+- The actor that takes a file is marked as having read what came from
+  outside (`untrusted:@in`).
+- An actor has a thing it holds written out with `file_out`, a name and
+  the digest. The file appears in `things/out`. A file that is there is
+  not written over: a second `report.md` is `report.2.md`, and the answer
+  says which name it was. The name does not begin with a dot, a space,
+  `-` or `~`. The file is a copy, read-only.
+
+The actor's manifest needs an input port for the schema of the rule.
+
+### Files an actor cannot read as they are
+
+A rule can have a file made into something else before it comes in, by a
+program of its own: a converter. A journal, for one, is binary; this has
+it reach the actor as text:
+
+```
+[[allow.file_in]]
+to = "reader"
+schema = "file/1"
+types = "application/vnd.pala"
+max_bytes = 50000000
+by = "journal"
+makes = "text/markdown"
+max_made_bytes = 2000000
+```
+
+and in `run.toml`:
+
+```
+[converters.journal]
+program = "pscript-journal-text"
+args = ["--at-most", "2000000"]
+wait_ms = 60000
+```
+
+- The names are the same in both: a run with a converter the policy does
+  not name, or without one it does, does not begin. A name is small
+  letters, digits, `-` and `_`. `wait_ms` is from 100 to 600000.
+- A kind of file that a rule has made into something else is not also
+  taken as it is by another rule, `*/*` included: `pscript check` finds
+  such a policy (`unconverted`), and it does not run.
+- Put `old.pala` into `things/in`. The converter is run on a copy of it,
+  as `pscript-journal-text --at-most 2000000 <file> <made>`, and what it
+  wrote is what the actor gets, under the name the file had. The journal
+  says what it was made from and by what.
+- `--at-most` and `max_made_bytes` can be the same number: the text is
+  never longer than `--at-most`, and says how many records it left out.
+  It is not less than 4,000: the lines read first are never cut.
+- In a confined run the converter reads the directory that one file is
+  in, writes the directory that one file goes to, and has no network. If
+  its program needs more to start (an interpreter, libraries), name the
+  directories in `reads`: the run says them when it begins. They are not
+  where the journal, the keys or the things are.
+- In a run that is not confined a converter is a program like any other,
+  with whatever the person who runs it can reach. The run says `NOT
+  confined`.
+- A converter that ends with an error, takes longer than `wait_ms` (30
+  seconds unless said), writes nothing or writes more than
+  `max_made_bytes` leaves the file where it is: `not taken in: <name>:
+  its converter failed`. No actor is answered while a converter runs,
+  and one file is converted at each look, twice a second.
+- Any program that takes `<file> <made>` as its last two words and ends
+  with 0 can be a converter.
+
+### A run that reads a document
+
+```
+pip install ".[pdf]"        # only if PDFs are to be read
+pscript init desk --profile documents
+cp report.docx desk/things/in/
+kernel/target/release/pscript-run desk/run.json
+```
+
+The `documents` profile takes a Word document (`.docx`), a PDF or a text
+file (`.txt`, `.md`), has it made into text by a converter, and hands the
+text to a reader, which writes what the document says; a checker, who
+does not see the document, says what in that is not clear. Both are
+written into `desk/things/out`: `summary-1.md` and `check-1.md`.
+
+- The three converters are part of the Python package:
+  `pscript-docx-text`, `pscript-pdf-text` and `pscript-plain-text`, each
+  called as `<program> [--at-most <bytes>] <file> <text file>`. They can
+  be run by hand to see what a model would be given.
+- The text is nothing but itself: only letters, digits, a space and
+  common marks are written as they are; anything else, letters that are
+  printed as nothing and the backslash itself among them, is written
+  out with a backslash (`\u202e`). The document's lines stand in one
+  fenced block. Run by hand, a converter writes what a model would be
+  given.
+- What is not read is said before the document's lines; what was
+  counted (hidden runs, pages that could not be read, lines left out),
+  after them. A Word document: the part the file names as its document
+  is read; text a run marks as hidden is counted and not shown; what a
+  tracked change took out or moved away, headers, footers, notes,
+  comments and pictures are not read. A PDF: only its text layer; a page
+  that is a picture of text has none; pages stop being opened after 45
+  seconds. For both, text that is there and cannot be seen on the page
+  (white on white, too small, off the edge, hidden by a style) is shown
+  like any other: the model reads what a person looking at the page
+  does not.
+- A PDF needs the `pypdf` library. Without it, or if a converter cannot
+  read a file, the file stays in `things/in` and the run says `not taken
+  in: <name>: its converter failed`. Run the converter by hand on the
+  file to see why. The run goes on waiting for a document: put another
+  in, or stop it.
+- In `run.toml` each of these converters is the Python the run was made
+  with and `-m palimpsests_script.convert.<name>`, with `reads` naming
+  where that Python is installed: a confined converter can read nothing
+  else, and without `reads` Python itself does not start.
+- One document a run. The converters write at most 8,000 bytes and the
+  reader reads all of that, to the line that says how much was left
+  out: the beginning of a long document, and no more. The numbers are in
+  `run.toml`, `policy.toml` (`max_made_bytes`) and `reader.json`
+  (`read_at_most`), to be raised together for a model that holds more.
+  The rest is as in the run that looks into a journal.
+
+### A run that looks into a journal
+
+```
+pscript init inquiry --profile investigation --program kernel/target/release/pscript-run
+cp earlier/journal.pala inquiry/things/in/
+kernel/target/release/pscript-run inquiry/run.json
+```
+
+The `investigation` profile is a run of that kind made ready: a rule
+that has journals made into text, the converter, an analyst that is
+handed the text and writes what it finds, and a reviewer that says what
+in the finding is not clear. Both are also written into
+`inquiry/things/out`: `finding-1.md` and `verdict-1.md`. `pscript init`
+looks for `pscript-journal-text` beside the program named with
+`--program`, then where programs are found, and writes where it found
+it into `run.toml`; if it is not found, the run is not made.
+
+- **One journal a run.** The analyst answers the first journal that
+  comes, hears the reviewer, and ends. A second journal put in before
+  then is taken in, kept, and not read. The journal may be put in before the run begins or while it
+  goes; the analyst waits an hour for it, and the reviewer two.
+- **How much is read.** The converter writes at most 24,000 bytes, and
+  the analyst is told to read 6,000 letters of that (`read_at_most` in
+  `analyst.json`): the beginning of the journal, some twenty records,
+  and the model is told there is more. If that is more than the model
+  holds at once, half as much is read, and half of that, down to 64
+  letters; if that does not fit either, the journal is not answered.
+  A model that holds more can be told to read more; the numbers, and
+  the policy's `max_made_bytes`, are there to be changed.
+- **The reviewer does not see the journal.** It reads the finding and
+  nothing else, and cannot say whether the finding is true of the
+  journal: only whether it is clear.
+- **If no finding comes.** An analyst that could not answer (the text
+  did not fit however little was read, or it could not be read), or
+  whose answer the kernel refused to send, ends at once with 4, and
+  says why in `out/analyst.json`. A model that chose to write nothing
+  has answered: its empty finding is sent, and no file is written. The reviewer does not know,
+  and waits its two hours: end the run with the stop file
+  (`inquiry/watch/stop`).
+- As the profile comes its actors are the toy model, which writes
+  nothing that means anything: it shows that the run works. With
+  `--model` every actor is that model.
+- Both actors are marked as having read what came from outside
+  (`untrusted:@in`), and so is every file they write out: a journal is
+  written by actors and by what they read, and a finding about it is to
+  be read as such. What a journal holds cannot begin a line of its own
+  in the text, and the text stands between two lines that name it by
+  its digest; a model can still be told things by what it reads.
+
+A language actor in any run that keeps things can be told the same in
+its description: `things` (the fields of the messages it takes that name
+a thing), `read_at_most`, and `writes_out` (`field`, `name` with `{n}`
+for the number of the reply among those sent, `type`). The policy says
+whether it may keep the thing and have it written out; if it may not,
+the actor ends with 5. A thing is read as text whatever its type, and a
+text that is not made by a converter can hold anything, lines that look
+like the actor's own among them. The two lines around a thing carry its
+digest, which the thing itself cannot hold; a message that names
+several things is not so guarded, since one can hold the digest of
+another. A second run in the same directory does
+not write over what the first left: it writes `finding-1.2.md`.
+
+`pscript-journal-text <journal> <text file>` can also be run by hand. A
+journal as the Palimpsests library writes one is told too: its records
+are read by the names of the library's profile for inference (as the
+library had it at 0.16.1), what is not known there is shown by its
+number, and a body sealed under a key is not read. It
+says whether the chain is sound and prints each record on a line; it does
+not check the head file or a key (`pscript-run --verify` does).
+
 ## The key of a journal
 
 A run made by `pscript init` has a key in `keys/journal.key`, named in
@@ -164,12 +435,18 @@ and macOS a key that others than its owner can read is not taken (`chmod
 ## What the events say
 
 Every event in a journal names the profile it was written under,
-`pscript-events/1`: `profile/pscript-events.json` in this repository says
+`pscript-events/2-dev` as this is worked on: `profile/pscript-events.json` in this repository says
 which events there are and what each one's fields hold. `--verify` holds
 every event against it and says how many follow it; a journal with an
-event that does not, or that names no profile, is not passed. Version 1 is fixed with release 0.1.0. A journal written before it, since
-events name a profile, names version 0, which was not fixed: its events
-are counted and not judged.
+event that does not, or that names no profile, is not passed. Version 2 is what is being worked on, and is not fixed until the next
+release; its name says so until then, and a journal written under it now
+may not be read by the release. A journal a release wrote can be taken
+up again by a later build: its events then name two versions, and each
+is held against the one it names. Version 1 is fixed with release 0.1.0 and kept in
+`profile/pscript-events-1.json`: a journal that release wrote is held
+against it. A journal written before the first release, since events
+name a profile, names version 0, which was not fixed and is not kept:
+its events are counted and not judged.
 
 ## What holds a run off
 

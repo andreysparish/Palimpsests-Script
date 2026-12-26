@@ -45,13 +45,18 @@ Both have the same parts:
 | `watch` (Rust only) | The watchdog as a process of its own: the full stop made without the kernel, by a `stop` file, when the kernel goes silent or is gone |
 | `pala` (Rust only) | A journal that writes PALA-1 records to a file, and reads one back to check it |
 | `bodies` (Rust only) | What the journal names by its digest, kept beside it one file each, named by the digest |
+| `kernel/things` | Things: bytes the kernel knows by their digest. Who may have one kept, who holds it, and that a message names only things its sender holds |
+| `kernel/files` | Files: what may come into a run as a file and to whom, and who may have a thing written out as one |
+| `store` (Rust only) | Where things are: a store no actor is given, for each actor a directory it reads and one it writes, and the two a person uses, `in` and `out` |
+| `intake` (Rust only) | Files put in for a run, taken in once they stand still; and the converters of a run, each a confined program that makes of a file something an actor can read, before it comes in |
+| `telling`, `library` (Rust only) | A journal told as text, for the program `pscript-journal-text`: the first converter. A journal of a run, or one as the Palimpsests library writes it, whose records are read by the names of the library's profile for inference |
 | `head` (Rust only) | The journal's head kept in a file of its own, written after every record |
 | `key` (Rust only) | The key a head file's marks are made with, so that a head file written without it is refused |
 | `profile` (Rust only) | The profile of events, with its version: what each event says, built in from `profile/pscript-events.json`, and a journal read back held against it |
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `language` (Python only) | An actor that is a language model: it asks before every token, writes under the grammar of the message it sends, and chooses tokens by a rule with no chance in it |
-| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`), and `pscript init`, which makes a run ready from one |
+| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`, `investigation`, which is given a journal to read, and `documents`, which is given a document), and `pscript init`, which makes a run ready from one |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -97,6 +102,15 @@ Both have the same parts:
    digest is the same in every language.
 
 ## What it does not do yet
+
+- Things are kept and handed over, and files come in and go out. One kind
+  of file is made into text on its way in, a journal; there is no program
+  here that does it for a document or an image, no labels on things, and
+  nothing for what comes as a stream. A converter is bounded in time, and
+  in a confined run in what it may reach; not in memory.
+  What a file is taken for goes by the end of its name. No actor in this repository that is a model uses things yet.
+  `--kept` does not look at the store. On Windows and macOS a run with
+  things has only been carried out by CI.
 
 - One model with learned weights has been run under it, on one machine,
   on Linux: 1.5 billion weights, four short messages, confined and not,
@@ -184,10 +198,13 @@ Both have the same parts:
   that is lost leaves a journal that cannot be continued; two journals
   kept with one key can be put in each other's place. Writing the head file costs a second write to disk
   for every record.
-- The profile of events is at version 1, fixed with release 0.1.0. A
-  journal is held against the version its events name, and events of
-  another version, those written before the release among them, are
-  counted and not judged.
+- The profile of events a run writes under is version 2, which is being
+  worked on and is not fixed until the next release: until then its
+  events name it `pscript-events/2-dev`. Version 1, fixed
+  with release 0.1.0, is kept as it was, and a journal whose events name
+  it is held against it. Events of a version this program does not have,
+  those written before the first release among them, are counted and not
+  judged.
 - While a run goes on, an operator can stop everything (the `stop` file)
   or ask the run to end in order (the `end` file), and nothing else: no
   approving of a held message, no stopping or resuming of one actor, no
@@ -225,8 +242,14 @@ checks a policy against actor manifests and lists what is wrong with it.
 
 A run made ready from a profile, which is a policy to begin from with the
 actors it is for: `pair` (an author and a checker), `pipeline` (an author,
-an editor and a checker in a line) or `hierarchy` (a lead and two workers
-who cannot reach each other). Named with no profile, it asks which:
+an editor and a checker in a line), `hierarchy` (a lead and two workers
+who cannot reach each other) or `investigation` (an analyst that is given
+the journal of an earlier run as text and writes what it finds, and a
+reviewer of the finding; it needs `pscript-journal-text` beside
+`pscript-run` or where programs are found) or `documents` (a reader that
+is given a Word document, a PDF or a text file as text and writes what it
+says, and a checker; a PDF needs `pip install ".[pdf]"`).
+Named with no profile, it asks which:
 
 ```
 cargo build --release --bins --manifest-path kernel/Cargo.toml
@@ -326,7 +349,8 @@ does not begin until `pscript-run --key keys/journal.key --set-aside
 journal.pala` has set it aside.
 
 `--verify` also holds every event against the profile of events it names
-(`profile/pscript-events.json`), and does not pass a journal with an event
+(`profile/pscript-events.json`, or `profile/pscript-events-1.json` for
+version 1), and does not pass a journal with an event
 that does not follow it.
 
 ## Develop

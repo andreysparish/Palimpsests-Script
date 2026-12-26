@@ -23,9 +23,9 @@ EVENTS = [event for script in gen_vectors.build()["scripts"] for event in script
 
 
 def test_the_profile_names_itself_and_is_whole() -> None:
-    assert check_profile.name(PROFILE) == "pscript-events/1"
+    assert check_profile.name(PROFILE) == "pscript-events/2-dev"
     assert check_profile.whole(PROFILE) == []
-    assert set(PROFILE) == {"profile", "version", "status", "body", "types", "sets", "events"}
+    assert set(PROFILE) == {"profile", "version", "fixed", "status", "body", "types", "sets", "events"}
     assert check_profile.name(PROFILE) in PROFILE["body"]
 
 
@@ -102,7 +102,37 @@ def test_the_command_reads_the_vectors_and_says_what_it_found(
 ) -> None:
     monkeypatch.setattr(gen_vectors, "read_vectors", gen_vectors.build)
     assert check_profile.main() == 0
-    assert f"pscript-events/1: {len(EVENTS)} event(s) of the vectors read, 0 thing(s) wrong" in capsys.readouterr().out
+    assert (
+        f"pscript-events/2-dev: {len(EVENTS)} event(s) of the vectors read, 0 thing(s) wrong" in capsys.readouterr().out
+    )
     monkeypatch.setattr(check_profile, "read_profile", lambda: {**PROFILE, "events": {}})
     assert check_profile.main() == 1
     assert "the profile has no event 'policy_loaded'" in capsys.readouterr().out
+
+
+def test_version_1_is_kept_as_it_was_fixed_and_version_2_only_adds_to_it() -> None:
+    import hashlib
+
+    fixed_file = ROOT / "profile" / "pscript-events-1.json"
+    assert hashlib.sha256(fixed_file.read_bytes()).hexdigest() == (
+        "3ff085adfe57f6abffce6e40a62f1bffd519c608a2bc13b5cb40b06515ed9ce1"
+    )
+    fixed = check_profile.read_profile(fixed_file)
+    assert check_profile.name(fixed) == "pscript-events/1"
+    assert "fixed" not in fixed and PROFILE["fixed"] is False
+    assert check_profile.whole(fixed) == []
+    # What version 1 says of an event, version 2 says too: it has more events, and more that an event may say.
+    assert set(fixed["types"]) == set(PROFILE["types"])
+    for name, values in fixed["sets"].items():
+        assert set(values) <= set(PROFILE["sets"][name]), name
+    for kind, event in fixed["events"].items():
+        now = PROFILE["events"][kind]
+        assert event["fields"] == now["fields"], kind
+        assert event.get("may", {}).items() <= now.get("may", {}).items(), kind
+    assert set(PROFILE["events"]) - set(fixed["events"]) == {
+        "thing_kept",
+        "thing_given",
+        "thing_dropped",
+        "thing_entered",
+        "thing_left",
+    }

@@ -17,8 +17,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from gen_vectors import ACTORS, HELD, POLICY, changed
+from gen_vectors import ACTORS, HELD, POLICY, actor, changed
 from palimpsests_script.script import run_script  # found through gen_vectors, with or without an install
+from vectors_made import made_parts
+from vectors_things import d
 
 ROOT = Path(__file__).resolve().parent.parent
 REPLAY = ROOT / "kernel" / "target" / "release" / "pscript-replay"
@@ -186,7 +188,148 @@ def budgeted(rng: random.Random) -> dict:
     return changed(stop=stops)
 
 
+THING_POLICY, THING_ACTORS = made_parts(POLICY, actor)
+FILE_NAMES = ["a.txt"] * 4 + ["b.md"] * 3 + ["c", "a.2.txt", "ю.pdf", "x" * 200]
+FILE_NAMES += [".d", "", "a/b", "nul", "e.", "x" * 201, "-x", "~x", "com\u00b9", "a\u202eb", "NUL .md"]
+THING_TYPES = ["image/png", "image/png", "image/jpeg", "text/plain", "application/pdf", "image/*", "x"]
+THING_SCHEMAS = [("planner", "worker", "pic/1"), ("planner", "worker", "any/1"), ("planner", "worker", "two/1")]
+
+
+def a_thing(rng: random.Random) -> object:
+    """A digest out of a few, so that the same thing comes up again; now and then something that is not one."""
+    if rng.random() < 0.06:
+        return rng.choice(["", "no", d(1).upper(), d(1)[:63], 7, None, [d(1)]])
+    return d(rng.randrange(5))
+
+
+def thing_op(rng: random.Random) -> dict:
+    pick = rng.choice
+    who = pick(["planner", "planner", "worker", "worker", "holder", pick(NAMES)])
+    roll = rng.random()
+    if roll < 0.30:
+        digest = a_thing(rng)
+        size = pick([0, 10, 10, 10, 11, 1000, 1001, (1 << 40) + 1])
+        return {
+            "op": "put",
+            "actor": who,
+            "digest": digest if isinstance(digest, str) else "x",
+            "type": pick(THING_TYPES),
+            "size": size,
+        }
+    if roll < 0.40:
+        digest = a_thing(rng)
+        return {"op": "drop", "actor": who, "digest": digest if isinstance(digest, str) else "x"}
+    if roll < 0.70:
+        sender, to, schema = pick([*THING_SCHEMAS, ("worker", "planner", "any/1"), ("worker", "planner", "any/1")])
+        if rng.random() < 0.1:
+            sender, to = who, pick(NAMES)
+        fields = {"pic/1": {"note": "n", "image": a_thing(rng)}, "any/1": {"it": a_thing(rng)}}
+        fields["two/1"] = {"a": a_thing(rng), "b": a_thing(rng)}
+        return {"op": "send", "from": sender, "to": to, "schema": schema, "body": fields[schema]}
+    if roll < 0.76:
+        digest = a_thing(rng)
+        size = pick([0, 2, 5, 10, 10, 50, 51, 100, 101, 200, 201, (1 << 40) + 1])
+        kind = pick(["text/plain", "text/plain", "text/markdown", "text/csv", "image/png", "application/pdf", "x"])
+        came = {
+            "op": "arrive",
+            "name": pick(FILE_NAMES),
+            "digest": digest if isinstance(digest, str) else "x",
+            "type": pick([kind, kind, "application/vnd.pala"]),
+            "size": size,
+        }
+        turn = rng.random()
+        if turn < 0.12:
+            reasons = ["its converter failed"] * 3 + ["its converter took too long", "", "x" * 200, "x" * 201]
+            reasons += ["a\x00b", "a\nb", "a\u202eb", "x" * 1025, "no rule allows it"]
+            return {"op": "refuse_file", "name": came["name"], "type": came["type"], "reason": pick(reasons)}
+        if turn < 0.5:
+            # As whoever ran a converter would tell it, and as it would not.
+            source = a_thing(rng)
+            came["op"] = "arrive_made"
+            came["type"] = pick(["text/markdown"] * 5 + [kind, "a/" + "x" * 1023])
+            came["from"] = source if isinstance(source, str) else pick(["x", "x" * 1025])
+            came["from_type"] = pick(["application/vnd.pala"] * 6 + ["text/plain", "x", "a/" + "x" * 1023])
+            came["from_size"] = pick([0, 900, 900, 900, 1000, 1001, 5000, 5001, (1 << 40) + 1])
+            # Mostly as a converter that did its work would tell it: a name a file can have, no more than may be made.
+            if rng.random() < 0.7:
+                came["name"] = pick(["a.txt", "b.md", "run.pala", "c"])
+                came["size"] = pick([0, 2, 5, 10, 50])
+        return came
+    if roll < 0.83:
+        digest = a_thing(rng)
+        return {
+            "op": "emit",
+            "actor": pick(["worker", "worker", "worker", who]),
+            "name": pick(FILE_NAMES),
+            "digest": digest if isinstance(digest, str) else "x",
+        }
+    if roll < 0.90:
+        return {"op": "recv", "actor": pick(["worker", "worker", "planner", "holder", who])}
+    if roll < 0.905:
+        if rng.random() < 0.5:
+            return {"op": "journal", "fail_kind": pick(["thing_entered", "thing_left", "thing_given", "thing_kept"])}
+        return {"op": "journal", pick(["fail_give", "fail_leave", "fail_left"]): True}
+    if roll < 0.915:
+        return {"op": "refuse_thing", "actor": who, "reason": pick(["too large", "", "no file"])}
+    if roll < 0.925:
+        return {"op": "ask_put", "actor": who, "type": pick(THING_TYPES)}
+    if roll < 0.935:
+        digest = a_thing(rng)
+        kept = {"op": "kept", "actor": who, "digest": digest if isinstance(digest, str) else "x"}
+        return {**kept, "type": pick(THING_TYPES), "size": pick([0, 10, 11, 1001])}
+    if roll < 0.95:
+        which = pick(["approve", "reject", "replace", "replace"])
+        return {"op": which, "hold": rng.randrange(6), "operator": "op", "body": {"note": "r", "image": a_thing(rng)}}
+    return one_op(rng)
+
+
+def thing_script(rng: random.Random, number: int) -> dict:
+    """A script that is mostly things: kept, dropped, named in messages, handed over."""
+    policy = json.loads(json.dumps(THING_POLICY))
+    if rng.random() < 0.5:
+        policy["allow"]["message"] = [
+            {**rule, "hold": rule["schema"] == "pic/1"} for rule in policy["allow"]["message"]
+        ]
+    if rng.random() < 0.5:
+        level = rng.choice(["pause", "stop", "emergency"])
+        target = rng.choice(["planner", "worker", "@all"])
+        when = {
+            "budget": rng.choice(["things", "files_out"]),
+            "over": rng.choice([1, 2, 5]),
+            "window_ms": rng.choice([1, 1000]),
+        }
+        policy["stop"].append({"when": when, "target": target, "level": level})
+    # The rules for files in another order, and with other sizes: which rule is the first that fits.
+    for rules in (policy["allow"]["file_in"], policy["allow"]["file_out"]):
+        if rng.random() < 0.3:
+            rng.shuffle(rules)
+        if rng.random() < 0.3:
+            rng.choice(rules)["max_bytes"] = rng.choice([1, 5, 10, 50, 1000])
+    for rule in policy["allow"]["file_in"]:
+        if "by" in rule and rng.random() < 0.2:
+            rule["max_made_bytes"] = rng.choice([1, 10, 200])
+        if "by" in rule and rng.random() < 0.1:
+            rule["makes"] = rng.choice(["text/plain", "text/csv"])
+        # Now and then a kind is both made into something else and taken as it is: found before a run, and
+        # which rule a file meets then goes by their order and by its size.
+        if rng.random() < 0.08:
+            rule["types"] = rng.choice(
+                ["text/plain", "application/vnd.pala", "*/*", ["text/markdown", "application/vnd.pala"]]
+            )
+    ops, now = [{"op": "start", "t": 0}], 0
+    for _ in range(rng.randrange(5, 80)):
+        now += rng.choice([0, 1, 1_000, 1_000_000, 1_000_000, 700_000_000])
+        if rng.random() < 0.04:
+            ops.extend({**op, "t": now} for op in REPAIR[rng.randrange(3) :])
+        else:
+            ops.append({**thing_op(rng), "t": now})
+    return {"name": f"random {number} (things)", "policy": policy, "actors": THING_ACTORS, "ops": ops}
+
+
 def one_script(rng: random.Random, number: int) -> dict:
+    # One script in four is mostly things.
+    if rng.random() < 0.25:
+        return thing_script(rng, number)
     ops, now = [{"op": "start", "t": 0}], 0
     # One script in three is mostly steps, under budgets made for it.
     stepping = rng.random() < 0.34

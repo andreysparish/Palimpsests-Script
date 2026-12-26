@@ -125,6 +125,7 @@ use crate::pala::{
 };
 use crate::policy::{check, parse_policy, Policy, StopLevel, ALL};
 use crate::profile;
+use crate::store::Things;
 use crate::watch::{Watch, MAX_SILENCE, MIN_SILENCE, STOP_FILE};
 
 /// How a run ended, as the number the program ends with.
@@ -210,6 +211,8 @@ struct Told {
     journal: PalaJournal,
     /// Where what the records name by its digest is kept, if it is kept.
     bodies: Option<Bodies>,
+    /// Where things are kept, in a run that keeps them.
+    things: Option<std::sync::Arc<Things>>,
     out: Option<Lines>,
     /// Where it is said that something could not be kept, shown or not.
     told: Lines,
@@ -241,6 +244,43 @@ impl Journal for Told {
         }
         kept
     }
+
+    fn give(&mut self, actor: &str, digest: &str) -> Result<(), String> {
+        let given = match &self.things {
+            // It was put there before the kernel was asked: here it is only looked for.
+            Some(things) => things.given(actor, digest),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &given {
+            self.told
+                .say(format!("a thing could not be handed over: {why}"));
+        }
+        given
+    }
+
+    fn leave(&mut self, _actor: &str, digest: &str, name: &str) -> Result<String, String> {
+        let made = match &self.things {
+            Some(things) => things.leave(digest, name),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &made {
+            self.told
+                .say(format!("a thing could not be written out: {why}"));
+        }
+        made
+    }
+
+    fn left(&mut self, written: &str) -> Result<(), String> {
+        let seen = match &self.things {
+            Some(things) => things.left(written),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &seen {
+            self.told
+                .say(format!("a thing could not be written out: {why}"));
+        }
+        seen
+    }
 }
 
 /// What a description asks for, read and checked.
@@ -257,9 +297,13 @@ struct Plan {
     confined: bool,
     /// Where what the journal names by its digest is kept; `None` if it is not kept.
     bodies: Option<PathBuf>,
+    /// Where things are kept, and the actors' directories for them; `None` if the run keeps none.
+    things: Option<PathBuf>,
     watch: Watch,
     /// What is said of how the actors' processes are confined.
     confinement: String,
+    /// The programs that make of a file something else before it comes in.
+    converters: crate::intake::Converters,
 }
 
 fn table<'a>(
@@ -363,8 +407,10 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "journal_head",
             "journal_key",
             "bodies",
+            "things",
             "watchdog",
             "confine",
+            "converters",
         ],
     )?;
     // Whether the operating system is to confine every actor's process.
@@ -522,6 +568,20 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             );
         }
     }
+    // Things are kept only where the run says: a directory of its own, in
+    // which the run makes the store and a pair of directories for each actor.
+    let things = match run.get("things") {
+        Some(_) => Some(placed(base, text(run, "the run", "things")?)),
+        None if policy.things.is_empty() && policy.files_in.is_empty() && policy.files_out.is_empty() => {
+            None
+        }
+        None => {
+            return Err(
+                "the policy lets actors have things kept: the run needs \"things\", a directory for them"
+                    .into(),
+            )
+        }
+    };
     let watchdog = run.get("watchdog").ok_or("the run needs a \"watchdog\"")?;
     let watchdog = table(watchdog, "the watchdog", &["dir", "silence_ms", "program"])?;
     let silence = watchdog
@@ -584,16 +644,39 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     ];
     named.extend(bodies.as_ref().map(|dir| (dir, "\"bodies\"")));
     named.extend(key.as_ref().map(|key| (key, "the journal's key")));
+    named.extend(things.as_ref().map(|dir| (dir, "\"things\"")));
+    // The directory for things is a directory of its own: nothing else of the run is in it or around it.
+    if let Some(dir) = things.as_ref().map(|dir| really(dir)) {
+        if let Some((_, what)) = named.iter().find(|(path, what)| {
+            let other = really(path);
+            *what != "\"things\"" && (other.starts_with(&dir) || dir.starts_with(&other))
+        }) {
+            return Err(format!(
+                "\"things\" is a directory of its own: {what} is in it or around it"
+            ));
+        }
+    }
     if let Some((path, what)) = named.into_iter().find(|(path, _)| up(path)) {
         return Err(format!(
             "{what} is named with \"..\" in it ({}): a place is named as it is",
             path.display()
         ));
     }
+    // What a converter is let read is held to what an actor is; and its
+    // program is one of the run's, which no actor is given to write.
+    let converters = crate::intake::Converters::read(
+        run.get("converters"),
+        &policy,
+        confined,
+        &|name| program(base, name),
+        &|path| placed(base, path),
+    )?;
+    given.extend(converters.reads().map(|path| (path.clone(), false)));
     // What the run itself is kept in is given to no actor, whole or in part.
     let mut programs = vec![watch.program.clone(), watch.launcher.clone()];
     programs.extend(std::env::current_exe());
     programs.extend(spawns.iter().map(|spawn: &Spawn| spawn.program.clone()));
+    programs.extend(converters.programs().cloned());
     for (path, to_write) in given {
         if let Some(program) = programs
             .iter()
@@ -618,6 +701,9 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         if let Some(key) = &key {
             kept.push((key, "the journal's key", false));
         }
+        if let Some(things) = &things {
+            kept.push((things, "things are kept", true));
+        }
         for (own, what, within) in kept {
             let own = really(own);
             if own.starts_with(&path)
@@ -625,8 +711,13 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
                 || same_file(&own, &path)
             {
                 return Err(format!(
-                    "{} is given to an actor, and {what} lies there: {}",
+                    "{} is given to {}, and {what} lies there: {}",
                     path.display(),
+                    if converters.reads().any(|read| *read == path) {
+                        "a converter"
+                    } else {
+                        "an actor"
+                    },
                     own.display()
                 ));
             }
@@ -640,8 +731,10 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         head,
         key,
         bodies,
+        things,
         watch,
         confined,
+        converters,
         confinement: if confined {
             able.told()
         } else {
@@ -833,6 +926,9 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         }
     ));
     say(format!("confinement: {}", plan.confinement));
+    if let Some(told) = plan.converters.told() {
+        say(told);
+    }
     let bodies = match plan.bodies.as_ref().map(Bodies::open) {
         Some(Ok(bodies)) => Some(bodies),
         Some(Err(why)) => {
@@ -850,17 +946,56 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         ),
         None => "what the journal names by its digest is not kept".to_string(),
     });
+    // The store, and each actor's two directories: what it is handed to
+    // read, and where it writes what it has for the kernel to keep. They are
+    // made here, and are all of the directory for things an actor is given.
+    let mut spawns = plan.spawns;
+    let things = match &plan.things {
+        None => None,
+        Some(dir) => {
+            let ids: Vec<&str> = spawns.iter().map(|spawn| spawn.actor.as_str()).collect();
+            let things = match Things::open(dir, &ids) {
+                Ok(things) => things,
+                Err(why) => {
+                    say(format!("refused: things cannot be kept: {why}"));
+                    return Ended::Refused;
+                }
+            };
+            for spawn in &mut spawns {
+                let boxes = (things.inbox(&spawn.actor), things.outbox(&spawn.actor));
+                let (Some(Ok(inbox)), Some(Ok(outbox))) = (
+                    boxes.0.map(Path::canonicalize),
+                    boxes.1.map(Path::canonicalize),
+                ) else {
+                    say(format!(
+                        "refused: {:?} has no directories for things",
+                        spawn.actor
+                    ));
+                    return Ended::Refused;
+                };
+                spawn
+                    .env
+                    .push(("PSCRIPT_INBOX".into(), inbox.clone().into()));
+                spawn
+                    .env
+                    .push(("PSCRIPT_OUTBOX".into(), outbox.clone().into()));
+                if let Some(spec) = spawn.confine.as_mut() {
+                    spec.reads.push(inbox);
+                    spec.writes.push(outbox);
+                }
+            }
+            say(format!("things are kept in {}", dir.display()));
+            Some(std::sync::Arc::new(things))
+        }
+    };
     let told = Told {
         journal,
         bodies,
+        things: things.clone(),
         out: echo.then(|| lines.clone()),
         told: lines.clone(),
     };
-    let actors: Vec<String> = plan
-        .spawns
-        .iter()
-        .map(|spawn| spawn.actor.clone())
-        .collect();
+    let actors: Vec<String> = spawns.iter().map(|spawn| spawn.actor.clone()).collect();
     let kernel = match Kernel::new(plan.policy, plan.manifests, told, Box::new(wall_clock_ns)) {
         Ok(kernel) => kernel,
         Err(why) => {
@@ -893,8 +1028,13 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             ));
         }
     };
-    let mut broker = match Broker::watched(kernel, plan.spawns, &plan.watch) {
-        Ok(broker) => broker,
+    let mut broker = match Broker::watched(kernel, spawns, &plan.watch) {
+        Ok(mut broker) => {
+            if let Some(things) = &things {
+                broker.keep_things(things.clone());
+            }
+            broker
+        }
         Err(why) => {
             unmark(false);
             return not_started(why);
@@ -906,8 +1046,12 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         return not_started(why.to_string());
     }
     let mut ended = Ended::Done;
+    let mut intake = crate::intake::Intake::with(plan.converters);
     while actors.iter().any(|actor| broker.is_open(actor)) {
         broker.step(Duration::from_millis(100));
+        if let Some(things) = &things {
+            intake.look(&mut broker, things, &say);
+        }
         match broker.kernel().system() {
             SystemState::FullStop => {
                 // Nothing is left running: the fallback and operator actors
@@ -1283,7 +1427,7 @@ pub fn verify(path: &Path, with: With, check: Check, mut out: impl Write) -> End
         let mut told = format!(
             "events: {} follow the profile {}",
             events.follow,
-            profile::name()
+            profile::known().join(" or ")
         );
         if events.other > 0 {
             let _ = write!(

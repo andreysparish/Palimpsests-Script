@@ -16,10 +16,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 import gen_vectors  # noqa: E402
 
 FILES = gen_vectors.files()
-VECTORS: dict = {"scripts": []}
-for _name in sorted(FILES):
-    _part = json.loads(FILES[_name])
-    VECTORS["scripts"] += _part.pop("scripts", [])
+VECTORS: dict = {key: [] for key in gen_vectors.SPREAD}
+for _text in FILES.values():
+    _part = json.loads(_text)
+    for _key in gen_vectors.SPREAD:
+        VECTORS[_key] += _part.pop(_key, [])
     VECTORS.update(_part)
 
 

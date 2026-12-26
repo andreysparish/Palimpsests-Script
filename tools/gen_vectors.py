@@ -23,6 +23,7 @@ from palimpsests_script.script import load_scripts, run_script
 from vectors_exit import exit_scripts
 from vectors_keep import keep_scripts
 from vectors_loops import loop_checks
+from vectors_things import file_checks, file_malformed, file_scripts, thing_checks, thing_malformed, thing_scripts
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
 
@@ -1207,6 +1208,7 @@ SCRIPTS += [
 
 SCRIPTS += exit_scripts(START, TASK, REPORT, POLICY, changed)
 SCRIPTS += keep_scripts(START, TASK, REPORT, POLICY, changed)
+SCRIPTS += thing_scripts(START, POLICY, actor) + file_scripts(START, POLICY, actor)
 
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
@@ -1257,6 +1259,7 @@ READABLE = [
 ]
 
 CHECKS += loop_checks(POLICY, changed)
+CHECKS += thing_checks(actor) + file_checks(actor)
 
 CHECKS += [
     {
@@ -1372,6 +1375,8 @@ MALFORMED += [
 ]
 
 # Scripts that are not scripts.
+MALFORMED += thing_malformed() + file_malformed()
+
 MALFORMED_SCRIPTS: list = [
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start"}]},
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start", "t": 1.5}]},
@@ -1474,27 +1479,34 @@ def a_file(parts: dict[str, list]) -> str:
     return '{"format":1,\n' + ",\n".join(lists) + "}\n"
 
 
+# What is spread over several files, in order.
+SPREAD = ("scripts", "checks")
+
+
 def files() -> dict[str, str]:
-    """The vector files by name. Scripts are spread over several, in order, to keep each one small."""
+    """The vector files by name. Scripts and checks are spread over several, in order, to keep each one small."""
     data = build()
     out: dict[str, str] = {}
-    batch: list = []
-    for script in data["scripts"]:
-        if batch and len(a_file({"scripts": [*batch, script]}).encode("utf-8")) > MAX_FILE_BYTES:
-            out[f"kernel-scripts-{len(out) + 1:02}.json"] = a_file({"scripts": batch})
-            batch = []
-        batch.append(script)
-    out[f"kernel-scripts-{len(out) + 1:02}.json"] = a_file({"scripts": batch})
-    out["kernel-checks.json"] = a_file({key: data[key] for key in data if key not in ("format", "scripts")})
+    for key in SPREAD:
+        batch: list = []
+        count = 0
+        for item in [*data[key], None]:
+            if batch and (item is None or len(a_file({key: [*batch, item]}).encode("utf-8")) > MAX_FILE_BYTES):
+                count += 1
+                out[f"kernel-{key}-{count:02}.json"] = a_file({key: batch})
+                batch = []
+            batch.append(item)
+    out["kernel-refused.json"] = a_file({key: data[key] for key in data if key not in ("format", "scripts", "checks")})
     return out
 
 
 def read_vectors(folder: Path = OUT) -> dict:
     """Everything in the vector files, as one table."""
-    data: dict = {"format": 1, "scripts": []}
+    data: dict = {"format": 1, **{key: [] for key in SPREAD}}
     for path in sorted(folder.glob("kernel-*.json")):
         part = json.loads(path.read_text(encoding="utf-8"))
-        data["scripts"] += part.pop("scripts", [])
+        for key in SPREAD:
+            data[key] += part.pop(key, [])
         data.update(part)
     return data
 

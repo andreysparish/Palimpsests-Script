@@ -1,14 +1,15 @@
 {
   "profile": "pscript-events",
-  "version": 1,
-  "status": "Fixed at release 0.1.0: what this version says does not change. A change to what an event says is a new version, and a journal is held against the version its events name.",
-  "body": "The body of an EVENT record is one JSON table: \"kind\", one of the events below; \"fields\", what that event says; \"profile\", this profile's name and version as \"pscript-events/1\"; and \"clock_ns\" only when the kernel's clock read something other than the time in the record's header. A record's place in the run is its header's: its number and its time are not repeated in the body.",
+  "version": 2,
+  "fixed": false,
+  "status": "Not fixed yet: version 2 is what is being worked on after release 0.1.0 and may change with any change to this file. While it is not fixed, events written under it name it \"pscript-events/2-dev\", so that a journal of a build between releases is not taken for one of a release. It is fixed at the next release, and named \"pscript-events/2\" from then. Version 1, fixed, is in pscript-events-1.json.",
+  "body": "The body of an EVENT record is one JSON table: \"kind\", one of the events below; \"fields\", what that event says; \"profile\", this profile's name and version as \"pscript-events/2-dev\"; and \"clock_ns\" only when the kernel's clock read something other than the time in the record's header. A record's place in the run is its header's: its number and its time are not repeated in the body.",
   "types": {
     "text": "a JSON string",
     "int": "a JSON whole number",
     "count": "a JSON whole number that is not below zero",
     "bool": "true or false",
-    "digest": "64 lowercase hexadecimal digits: the SHA-256 of the canonical JSON of what is named",
+    "digest": "64 lowercase hexadecimal digits: the SHA-256 of the canonical JSON of what is named, or of the bytes of a thing",
     "texts": "a JSON list of strings",
     "set:NAME": "a string that is one of the set of that name below",
     "?": "after any of these: or null"
@@ -55,7 +56,7 @@
     "denied": {
       "says": "Something an actor or an operator asked for was refused: what it was, why, and what it was about.",
       "fields": {"actor": "text?", "reason": "text", "what": "text"},
-      "may": {"area": "text", "call": "count?", "hold": "count", "labels": "texts", "schema": "text", "signal": "text", "to": "text", "tool": "text"}
+      "may": {"area": "text", "call": "count?", "digest": "text", "hold": "count", "labels": "texts", "name": "text", "schema": "text", "signal": "text", "to": "text", "tool": "text", "type": "text"}
     },
     "board_patch": {
       "says": "An actor wrote to an area of the board; \"digest\" names what it wrote.",
@@ -113,6 +114,27 @@
     "run_ended": {
       "says": "The last record of a run: how it ended, and who was still there and was ended with it. A run without it was cut off.",
       "fields": {"ended_with_it": "texts", "how": "text", "run": "count"}
+    },
+    "thing_kept": {
+      "says": "An actor had a thing kept, and holds it: \"digest\" is the SHA-256 of its bytes, \"type\" what the actor says it is and holds it as, \"size\" its length in bytes, \"rule\" the rule that allowed it.",
+      "fields": {"actor": "text", "digest": "digest", "rule": "count", "size": "count", "type": "text"}
+    },
+    "thing_given": {
+      "says": "A thing named by a message that is being delivered was put where the actor the message is for can read it; \"message\" is the digest of that message's body, and \"type\" what its sender held the thing as. Once the message is recorded as delivered, that actor holds the thing as well. A delivery that failed and is tried again says this again.",
+      "fields": {"digest": "digest", "from": "text", "message": "digest", "size": "count", "to": "text", "type": "text"}
+    },
+    "thing_dropped": {
+      "says": "An actor holds a thing no longer.",
+      "fields": {"actor": "text", "digest": "digest"}
+    },
+    "thing_entered": {
+      "says": "A file came into the run from outside it and is for an actor: its name, the SHA-256 of its bytes, what it was taken for, its size, the rule that let it in, and \"message\", the digest of the body of the message from \"@in\" that hands it over. If the rule names a converter, what came in is what that made of the file: \"by\" is the converter's name, and \"from_digest\", \"from_type\" and \"from_size\" are the file as it was.",
+      "fields": {"digest": "digest", "message": "digest", "name": "text", "rule": "count", "size": "count", "to": "text", "type": "text"},
+      "may": {"by": "text", "from_digest": "digest", "from_size": "count", "from_type": "text"}
+    },
+    "thing_left": {
+      "says": "A thing an actor holds was written out of the run as a file: the name asked for, the name it was written under (\"as\"), what the actor was marked with at the time, and the rule that allowed it.",
+      "fields": {"actor": "text", "as": "text", "digest": "digest", "labels": "texts", "name": "text", "rule": "count", "size": "count", "type": "text"}
     }
   }
 }

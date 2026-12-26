@@ -10,6 +10,14 @@ files to be read and changed.
 As a profile comes, its actors are the toy model, which has no weights:
 the run is the same everywhere and needs nothing but Python. With a model
 in a file, every actor is that model.
+
+A profile may say what its run has besides actors (`[run]`): a directory
+for `things`, and `converters`, each a program by its name. Such a program
+is looked for beside the program that is to begin the run, if that was
+named, and then where programs are found on this machine, when the run
+is made; a run that needs one that is not there is not made. A converter
+that is part of this package is named by its `module` instead: it is run
+by the Python the run is made with, and may read where that is installed.
 """
 
 from __future__ import annotations
@@ -64,10 +72,14 @@ def make(
     profile: str,
     model: Path | None = None,
     n_ctx: int = 4096,
+    beside: Path | None = None,
 ) -> Path:
-    """Make the run in `where`, which is not there yet or is empty. Gives the packed run's file."""
+    """Make the run in `where`, which is not there yet or is empty. Gives the packed run's file.
+
+    `beside` is a directory in which the programs a profile needs are looked for first.
+    """
     try:
-        return _make(where, profile, model, n_ctx)
+        return _make(where, profile, model, n_ctx, beside)
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
 
@@ -77,6 +89,7 @@ def _make(
     profile: str,
     model: Path | None = None,
     n_ctx: int = 4096,
+    beside: Path | None = None,
 ) -> Path:
     known = profiles()
     if profile not in known:
@@ -102,7 +115,7 @@ def _make(
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
     try:
-        _fill(making, profile, known[profile], model, n_ctx)
+        _fill(making, profile, known[profile], model, n_ctx, beside)
         if where.exists():
             # An empty directory that is there is filled as it is: whoever stands in it stays in it.
             for made in sorted(making.iterdir()):
@@ -119,10 +132,40 @@ def _make(
     return where / "run.json"
 
 
-def _fill(where: Path, profile: str, about: dict, model: Path | None, n_ctx: int) -> None:
+def _fill(where: Path, profile: str, about: dict, model: Path | None, n_ctx: int, beside: Path | None = None) -> None:
     """Put the run's files into `where`, which is empty, and pack the run."""
     actors = [actor["id"] for actor in about["actor"]]
+    besides = about.get("run", {})
+    things = besides.get("things")
+    if set(besides) - {"things", "converters"} or not isinstance(things, str | None):
+        raise ScriptError(f"the {profile} profile: its run has `things`, a directory, and `converters`, and no more")
+    # Found before anything is written: a run that lacks a program it needs is not made.
+    converters = {}
+    for name, converter in besides.get("converters", {}).items():
+        module = converter.get("module")
+        if isinstance(module, str) and set(converter) <= {"module", "args", "wait_ms"}:
+            # One of this package's own: run by this Python, which it has to be able to read.
+            args = ["-m", module, *converter.get("args", [])]
+            made = {"program": sys.executable, "args": args, "reads": _everyone_reads()}
+            converters[name] = {**made, "wait_ms": converter.get("wait_ms", 30000)}
+            continue
+        if set(converter) - {"program", "args", "wait_ms"} or not isinstance(converter.get("program"), str):
+            raise ScriptError(
+                f"the {profile} profile: a converter has `program` or `module`, `args` and `wait_ms`, and no more"
+            )
+        # Beside the program that begins the run first: that is where it is built.
+        found = shutil.which(converter["program"], path=str(beside)) if beside is not None else None
+        found = found or shutil.which(converter["program"])
+        if found is None:
+            raise ScriptError(
+                f"the {profile} profile needs the program {converter['program']!r}, and it is not among the "
+                "programs found here: it is built with pscript-run (docs/INSTALL.md); put it where programs are found"
+            )
+        converters[name] = {**converter, "program": str(Path(found).resolve())}
     (where / OUT).mkdir()
+    if things is not None:
+        # There before the run begins, so that what it is to take in can be put there first.
+        (where / things / "in").mkdir(parents=True)
     (where / KEY).parent.mkdir(mode=0o700)
     make_key(where / KEY)
     (where / "policy.toml").write_text(about["policy"], encoding="utf-8", newline="\n")
@@ -147,11 +190,31 @@ def _fill(where: Path, profile: str, about: dict, model: Path | None, n_ctx: int
         "# The key the journal's head file is marked with. Keep it: without it the",
         "# journal is not continued, and not checked in full. No actor is given it.",
         f"journal_key = {_quoted(KEY)}",
+        *(
+            [
+                "# Where things are kept. Files put into its `in` come into the run, as the",
+                "# policy allows; what leaves the run as a file is written into its `out`.",
+                f"things = {_quoted(things)}",
+            ]
+            if things is not None
+            else []
+        ),
         "",
         "[watchdog]",
         'dir = "watch"',
         "silence_ms = 5000",
     ]
+    for name, converter in converters.items():
+        lines += [
+            "",
+            "# A program that makes of a file something an actor can read, before it comes in.",
+            "# It is run once for each file, confined to that file and the one it writes.",
+            f"[converters.{name}]",
+            f"program = {_quoted(converter['program'])}",
+            f"args = [{', '.join(_quoted(arg) for arg in converter.get('args', []))}]",
+            *([f"reads = [{', '.join(_quoted(path) for path in converter['reads'])}]"] if "reads" in converter else []),
+            f"wait_ms = {int(converter.get('wait_ms', 30000))}",
+        ]
     for actor in actors:
         reads = [f"{actor}.json", *([str(model)] if model is not None else [])]
         lines += [

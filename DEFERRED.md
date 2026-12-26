@@ -9,7 +9,7 @@ Nothing here blocks work on the code.
 |---|---|---|
 | 1 | Licence | Decided: Apache-2.0 (`LICENSE`, `NOTICE`) |
 | 2 | Terms for outside contributions | Decided: the project's licence and the Developer Certificate of Origin (`CONTRIBUTING.md`) |
-| 3 | Journal events: a profile of their own, or a revision of an existing one | Decided and built: a versioned profile kept in this repository (`profile/pscript-events.json`), named by every event and built into the kernel. Version 1, fixed with release 0.1.0 |
+| 3 | Journal events: a profile of their own, or a revision of an existing one | Decided and built: a versioned profile kept in this repository (`profile/pscript-events.json`), named by every event and built into the kernel. Version 1, fixed with release 0.1.0, is kept beside the version being worked on, and a journal is held against the one it names. Not built: `--verify` says how many events follow a profile, not how many follow each; an event that names a profile this program does not have is counted and not judged, so relabelling events in a journal with no key is a way past the profile, which the output says and the exit code does not |
 | 4 | Whether message bodies are always stored | Decided and built: digests in the journal; what they are digests of in a directory beside it, kept by default and removable |
 | 5 | What the full stop's safe state is for a software-only run | Decided and built: every actor's process ended, nothing going out, a last record in the journal, the `stop` file left for the operator |
 | 6 | What follows when a fallback actor's process ends during a run | Decided and built: a full stop, if an actor a stop reaches is still there |
@@ -29,6 +29,80 @@ Until 1 and 2 are done, changes are committed to `main` directly and CI runs
 after the fact.
 
 ## Next in the code, no decision needed
+
+- For things: `--kept` does not look at the store; nothing removes from
+  the store what nobody holds or what a run that was cut off left half
+  made there; the kernel answers nobody while it reads a large file into
+  the store, and does not hear a stop file until it has (the watchdog
+  does); a budget counts how often an actor asks, not how many bytes;
+  what a thing is said to be is not held against its bytes; a message
+  whose thing is gone from the store stops the run each time its delivery
+  is tried, until the thing is put back; the check before a run has no
+  finding for a field that takes things no rule lets its senders keep;
+  an operator who lets a held message through is not held to what its
+  sender still holds, one who replaces it is; a thing
+  is copied to each actor it is handed to, where a system that can share
+  a file's blocks between copies would not have to; a confined actor can
+  ask the system about names in the store and in other actors'
+  directories, and on Linux watch them, and so learn that a thing of a
+  digest and size is there (names that say nothing, and watching refused,
+  would close it); an actor that can make a second name for a file it
+  cannot read can, with luck, have the kernel read it: confinement keeps
+  it from making one, which is tried from inside a confined actor on
+  Linux, macOS and Windows, the last two by CI alone;
+  on Windows nothing is asked of how many names a file has; where the
+  flags to open a file without following a link are not known (Linux on
+  other processors than the five named, other Unix systems) no thing is
+  kept at all; a program of the run lying in an actor's `out` directory
+  is not looked for; the name of an actor's file is refused if it would
+  not be a file's name on every system, Windows included; an
+  actor's `out` directory is not emptied between runs; the store's
+  failing while a file is read into it is told to the actor as an error
+  and recorded as a refusal, where a journal's failing ends the run.
+  Not there at all: programs that turn one kind of thing into another,
+  labels on things, things that come as a stream, limits on the memory
+  and processor time of a process.
+- For files in and out: what a file is taken for goes by the end of its
+  name alone; `in` is looked at twice a second, not watched; a file that
+  is still being written is told from one that is done only by its
+  standing still between two looks (its length, its time of change, and
+  on Unix which file it is), so a writer that stalls for a second has its
+  file taken half written; a file refused because its actor was stopped
+  is not tried again until it changes; nothing bounds how many files wait
+  for an actor; that the kernel tells the watchdog it is alive while a
+  file is read in is shown only on a machine slow enough for the silence
+  to be seen; a file recorded as come in whose actor is stopped before
+  it takes the message is not delivered, and nothing records that;
+  `in/taken` and `out` are never emptied; a file taken in and not moved
+  out of the way is not taken again in that run, and is in the next; a
+  file replaced in `in` between its reading and its moving is moved
+  unread; while a large file is read in or made ready to go out the
+  kernel answers nobody (it tells the watchdog that it is alive); a thing
+  is made ready before the kernel says whether it may leave, if as things
+  stand it may, so the one asking that takes an actor over its budget has
+  a copy made for nothing; the name an actor asks for is the actor's to choose within
+  what may be asked, so it can end in `.exe` or be `desktop.ini`, and is
+  not held to the thing's kind; nothing but a budget on `files_out` and
+  the rules' sizes bounds how much an actor has written out, and a disk
+  that is full ends the run as a journal that cannot be written does; a
+  run cut off between the record of a thing's leaving and the file's
+  being seen has the record and not the file; the check before a run has
+  no finding for a rule for writing out that an earlier one hides, nor
+  for a file that is for a fallback or an operator; all empty files are
+  one thing, and are not taken in; on Windows a path in `out` can pass
+  260 characters, and a file kept by a cloud service as a placeholder
+  may not be read; a kernel used as a library with a journal that does
+  not write files out records a thing as left with no file; characters
+  that show as nothing or as a space and are not in the list of those a
+  name may not have (fillers, the spaces other than the space itself,
+  marks that choose how a sign looks) make names that look alike; ten
+  thousand files under one name in `out` and the next of that name ends
+  the run; on Windows a file taken in that is read-only may stay in `in`
+  beside its copy in `taken`; where a file has no second names (FAT) a
+  file is let be seen by moving it, which a file made there in that
+  instant could be replaced by; the language
+  actor in this repository does not use files yet; `pscript init` has no
+  profile with rules for files.
 
 - For the PALA-1 journal: a head that is witnessed outside the machine,
   or counted by something that cannot be turned back, so that both files
@@ -196,6 +270,64 @@ after the fact.
   that could not be recorded.
 - A look, by someone other than their author, at the fixes of review
   0024 and of rows 19 to 21 of review 0023.
+- Converters (`docs/adr/0009-converters.md`), not done: a bound on the
+  memory a converter uses and on what it writes while it writes it (the
+  file is read up to the limit after the converter ended); converters for
+  PDF and documents, and for spreadsheets once there are such bounds; a
+  journal of the Palimpsests library held to the library's profile and
+  not only read by its names (`pscript-journal-text` reads what its
+  records say, knows the names as of the library at 0.16.1, checks
+  nothing of them, and does not read a sealed body); more than one file
+  converted at a time, or actors answered meanwhile; a converter on the
+  way out; a record that a conversion began, or was cut off by a full
+  stop; a converter collected only after the watchdog has forgotten it,
+  as an actor is; the profile holding `by`, `from_digest`, `from_type`
+  and `from_size` to stand all four together or not at all; `--verify` and
+  `pscript-journal-text` saying the same of a journal in one place in
+  the code. No test shows: that each reason the intake tells
+  the kernel fits what the kernel takes; that what a converter prints goes nowhere
+  (more than a pipe holds); that one file is converted at a look; that a
+  converter's program does not lie where an actor writes; a converter on
+  Windows or macOS run by hand.
+- A language actor and things (the `investigation` profile), not done:
+  a thing that is longer than the actor is told to read is read from its
+  beginning and no further (no reading in parts, of its end as well as
+  its beginning, no summary of the rest); how much is read is counted in
+  letters and tried, not counted in the model's tokens; a thing is read
+  as text whatever its type is; a thing kept and then refused on its way
+  out stays held by the actor; an actor that could not answer ends, and
+  those that wait for its answer are not told: they wait their time out
+  (a run does not end because one actor has); more than one journal a
+  run; a reply the model was cut off in is written out with no mark that
+  it was; the profile run by hand with a model that has learned weights
+  (it was run with the toy model, and with a network of random weights
+  for the path alone), and on Windows and macOS. Not held by a test:
+  the kernel pausing an actor while it has a thing kept or written out.
+- Documents as text, not done: spreadsheets (after limits on a process);
+  pictures of text (no OCR); the headers, footers, notes and comments of
+  a Word document; older Word files (`.doc`), OpenDocument, RTF, HTML,
+  e-mail; telling text that cannot be seen on a page from text that can,
+  text hidden by a style of a Word document among it; a `|` in a cell
+  told from the edge of one; a letter of a font of signs (shown as
+  `\ufffd`);
+  the order of a PDF's text as the eye reads it, and its tables; why a
+  converter failed kept anywhere by the run; a bound on the memory and
+  the processor's time a converter uses; `pscript-pdf-text` tried with
+  files made to break `pypdf` (it was tried with files written by hand,
+  and with a page the library was made to fail on); the `documents`
+  profile run with a model that has learned weights, and on Windows and
+  macOS under confinement.
+- A journal of the Palimpsests library in parts: a later part read by
+  itself is said to be one and its chain is not sound from its
+  beginning; the parts are not read as one journal.
+- `pscript-journal-text`, small things left: how wide the items of a
+  WITNESS are is not laid down, and they are read at any width; a line
+  cut at its limit can end inside a `\uXXXX`; where a header alone fills
+  what is shown of a record, the items of the body are counted with no
+  word that they are the body's; an event of more than 1 MiB is not
+  shown and its line does not say what it is to its profile; a record
+  the chain counts as defective is not marked on its own line; the
+  header items of an opening record are not shown.
 
 ## Not started on purpose
 
