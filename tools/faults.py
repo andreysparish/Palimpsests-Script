@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 from faults_files import FILES
+from faults_library import LIBRARY
 from faults_made import MADE
 from faults_things import THINGS
 
@@ -1032,6 +1033,7 @@ FAULTS = [
     *THINGS,
     *FILES,
     *MADE,
+    *LIBRARY,
 ]
 
 
@@ -1062,6 +1064,7 @@ NEAREST = {
     "store": ["--lib", "--test", "things", "--test", "files"],
     "intake": ["--lib", "--test", "files"],
     "telling": ["--test", "telling"],
+    "library": ["--lib", "--test", "telling"],
     "bin/pscript-journal-text": ["--test", "telling", "--test", "files"],
     "model": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
     "kernel/files": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
