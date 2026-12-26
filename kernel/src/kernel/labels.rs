@@ -21,6 +21,12 @@ use crate::model::Message;
 use crate::policy::kept_back;
 
 impl<J: Journal> Kernel<J> {
+    /// The messages that are held for an operator now: each by the number of its hold.
+    pub fn waiting(&self) -> Vec<(i64, &Message)> {
+        let held = self.run.held.iter();
+        held.map(|(hold, held)| (*hold, &held.message)).collect()
+    }
+
     /// The rule that lets this message through from its sender, with what
     /// the sender carries and what it says the message carries besides.
     pub(super) fn message_rule(&mut self, from: usize, message: &Message) -> Result<usize> {
