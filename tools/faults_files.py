@@ -29,7 +29,6 @@ FILES = [
         "if false {\n            return Err(self.deny(INTAKE",
     ),
     ("kernel/files", "if !self.deliverable(at) {", "if false {"),
-    ("kernel/files", 'labels: BTreeSet::from([format!("{UNTRUSTED_PREFIX}{INTAKE}")]),', "labels: BTreeSet::new(),"),
     ("kernel/files", "        self.keep(&named, Value::Object(message.body.clone()))?;\n", ""),
     (
         "kernel/files",
@@ -91,11 +90,6 @@ FILES = [
     ("kernel/files", "        if !is_out_name(name) {", "        if !is_file_name(name) {"),
     (
         "kernel/files",
-        '                Some(_) => "larger than its rule allows",',
-        '                Some(_) => "no rule allows it",',
-    ),
-    (
-        "kernel/files",
         "        if let Err(why) = self.journal.left(&written) {\n            self.journal_down();",
         "        if let Err(why) = self.journal.left(&written) {",
     ),
@@ -106,18 +100,18 @@ FILES = [
     ),
     (
         "policy",
-        "            r.actors.contains(actor)\n                && size <= r.max_bytes",
-        "            size <= r.max_bytes",
+        "        self.files_out.iter().position(|r| {\n            r.actors.contains(actor)\n                && size <= r.max_bytes\n                && r.types.iter().any(|pattern| type_matches(pattern, kind))\n        })",
+        "        self.files_out.iter().position(|r| {\n            size <= r.max_bytes\n                && r.types.iter().any(|pattern| type_matches(pattern, kind))\n        })",
     ),
     (
         "policy",
-        "            r.actors.contains(actor)\n                && size <= r.max_bytes\n                && r.types",
-        "            r.actors.contains(actor)\n                && r.types",
+        "        self.files_out.iter().position(|r| {\n            r.actors.contains(actor)\n                && size <= r.max_bytes\n                && r.types.iter().any(|pattern| type_matches(pattern, kind))\n        })",
+        "        self.files_out.iter().position(|r| {\n            r.actors.contains(actor)\n                && r.types.iter().any(|pattern| type_matches(pattern, kind))\n        })",
     ),
     (
         "policy",
-        "                && size <= r.max_bytes\n                && r.types.iter().any(|pattern| type_matches(pattern, kind))",
-        "                && size <= r.max_bytes",
+        "        self.files_out.iter().position(|r| {\n            r.actors.contains(actor)\n                && size <= r.max_bytes\n                && r.types.iter().any(|pattern| type_matches(pattern, kind))\n        })",
+        "        self.files_out.iter().position(|r| {\n            r.actors.contains(actor)\n                && size <= r.max_bytes\n        })",
     ),
     ("policy", "        if shaped && !meets {", "        if false {"),
     (
