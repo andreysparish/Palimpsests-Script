@@ -48,7 +48,7 @@ use std::path::Path;
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// Where the system keeps its programs and what they are made of.
-const SYSTEM: [&str; 8] = [
+pub(crate) const SYSTEM: [&str; 8] = [
     "/usr",
     "/bin",
     "/sbin",
