@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sys
@@ -31,8 +32,9 @@ SAID = {
 }
 
 
-# Every profile there is: those above, whose actors only write to each other, and one that is given a file.
-PROFILES = sorted([*SAID, "investigation"])
+# Every profile there is: those above, whose actors only write to each other, and those that are given a file.
+GIVEN = ["documents", "investigation"]
+PROFILES = sorted([*SAID, *GIVEN])
 
 
 def read(profile: str) -> tuple[dict, list[dict], dict[str, dict]]:
@@ -53,7 +55,7 @@ def test_there_are_the_profiles_that_are_said_to_be() -> None:
         assert kept["about"] and not kept["about"].endswith("."), name
         # What a run has besides its actors, and what is said once it is made, only where there is such.
         assert {"about", "policy", "actor"} <= set(kept) <= {"about", "policy", "actor", "run", "then"}, name
-        assert ("run" in kept) == ("then" in kept) == (name == "investigation"), name
+        assert ("run" in kept) == ("then" in kept) == (name in GIVEN), name
         for actor in kept["actor"]:
             # A manifest is the manifest of the actor it is kept under, and ends as a file does.
             assert set(actor) == {"id", "manifest", "told"}, name
@@ -226,7 +228,7 @@ def test_whoever_is_there_is_asked_which_profile_and_which_model() -> None:
     # With a model given already, only the profile is asked for.
     answers = iter(["pair"])
     assert starter.choose(lambda _: next(answers), shown.append, model_given=True) == ("pair", None)
-    for bad in ("0", "5", "", "council", "²"):
+    for bad in ("0", str(len(names) + 1), "", "council", "²"):
         with pytest.raises(ScriptError, match="not one of them"):
             starter.choose(lambda _, bad=bad: bad, shown.append)
 
@@ -350,3 +352,42 @@ def test_a_profile_that_needs_things_and_a_converter_is_made_with_them(tmp_path,
     monkeypatch.undo()
     # A profile that needs none is made as before.
     assert "things" not in json.loads(starter.make(tmp_path / "pair", "pair").read_text(encoding="utf-8"))
+
+
+def test_a_profile_whose_converters_are_this_packages_own_runs_them_with_this_python(tmp_path, capsys) -> None:
+    packed = starter.make(tmp_path / "desk", "documents")
+    where = packed.parent
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    # Each is run by the Python the run was made with, and may read where that is installed: no more.
+    reads = starter._everyone_reads()
+    assert set(run["converters"]) == {"docx", "pdf", "plain"}
+    for name, converter in run["converters"].items():
+        assert converter["program"] == sys.executable
+        assert converter["args"] == ["-m", f"palimpsests_script.convert.{name}", "--at-most", "8000"]
+        assert converter["reads"] == reads and 100 <= converter["wait_ms"] <= 600_000
+        # And is there to be run.
+        assert importlib.util.find_spec(f"palimpsests_script.convert.{name}") is not None
+    # The policy has a rule for each, and takes no file as it is; what is made is no more than the rule allows.
+    policy = parse_policy(tomllib.loads((where / "policy.toml").read_text(encoding="utf-8")))
+    assert sorted(rule.made[0] for rule in policy.files_in) == ["docx", "pdf", "plain"]
+    assert all(rule.made[1:] == ("text/markdown", 8000) for rule in policy.files_in)
+    reader = read_config((where / "reader.json").read_text(encoding="utf-8"))
+    checker = read_config((where / "checker.json").read_text(encoding="utf-8"))
+    assert reader["things"] == ["file"] and reader["writes_out"]["name"] == "summary-{n}.md"
+    assert (reader["turns"], reader["then_hears"], checker["turns"]) == (1, 1, 1)
+    assert checker["writes_out"]["name"] == "check-{n}.md" and checker["wait_s"] > reader["wait_s"]
+    # The reader reads all a converter writes: to its end, where what was left out is said.
+    assert reader["read_at_most"] == 8000
+    # What is written can be read back and packed again as it is.
+    assert main(["pack", str(where / "run.toml"), "-o", str(where / "again.json")]) == 0
+    capsys.readouterr()
+    assert json.loads((where / "again.json").read_text(encoding="utf-8"))["converters"] == run["converters"]
+    assert main(["init", str(tmp_path / "said"), "--profile", "documents"]) == 0
+    assert "put one document (.docx, .pdf, .txt or .md) into things/in" in capsys.readouterr().out
+    # A converter is a program or a module, and not both.
+    odd = starter.profiles()["documents"]
+    spoilt = {"things": "things", "converters": {"docx": {"module": "m", "program": "p"}}}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(starter, "profiles", lambda: {"documents": {**odd, "run": spoilt}})
+        with pytest.raises(ScriptError, match="`program` or `module`"):
+            starter.make(tmp_path / "odd", "documents")
