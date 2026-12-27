@@ -216,7 +216,7 @@ max_bytes = 20000000
   must not carry: `not_with = ["secret", "untrusted:*"]`, a label or
   the beginning of labels. For one who carries it the rule is passed
   over; a later rule may let the same through with `hold = true`, for
-  an operator; with none left it is refused, and the journal says which
+  an operator (a message, or a file written out); with none left it is refused, and the journal says which
   marks kept it back (`denied`, with `labels`). A label is compared
   letter for letter; a rule that names a mark nothing is ever marked
   with, or that would let a marked sender out of being held, is found
@@ -262,7 +262,37 @@ pscript held desk/held --reject 8-0b61e4aa --as andrii
   its actors have, whether or not something still waits. Only files the
   run names are removed (`7-3fa9c2d1.json` and its answers), at its
   beginning too: keep one such directory to one run at a time.
-- Without `held` a held message waits to the run's end, as before.
+- A rule for files written out may hold too:
+
+  ```
+  [[allow.file_out]]
+  actor = "writer"
+  types = "text/*"
+  max_bytes = 1000000
+  hold = true
+  ```
+
+  The actor is told that its file waits (`{"held": 7}`), and nothing is
+  written to `things/out`. The file is shown beside the held messages,
+  `7-3fa9c2d1.json`: the name asked for, the actor, the type, the size,
+  the marks the actor carried when it asked, the digest, and where the
+  bytes can be read (`thing`, a file in the run's store: read it, do
+  not change it). It is answered as a message is. Approved, it is
+  written out as it was asked for, with the marks of that moment on the
+  record (`file_out_released`, then `thing_left`), whatever its actor
+  has read, let go of or become since; under the next free name
+  (`report.2.md`) if a file of the name asked for is there by then, and
+  the record says which. Rejected, it is never written
+  (`file_out_rejected`). Approved and not to be written (its file in
+  the store is gone or was changed, or `things/out` cannot be written
+  to), it is held no longer, the record says so, and the run goes on. After a full stop neither answer is taken. A
+  file that waits counts toward a budget on `files_out` when it is
+  asked for. Put the rule that holds after one with `not_with`, and
+  only what a marked actor writes out waits. A rule after one that
+  holds must not let the same actor's files of that kind out unheld
+  when they are larger, or when the actor carries a mark: such a policy
+  is found when the run is packed.
+- Without `held` what is held waits to the run's end, as before.
 - Give the directory to no actor: a run that would does not begin.
 - An actor has a thing it holds written out with `file_out`, a name and
   the digest. The file appears in `things/out`. A file that is there is
