@@ -266,10 +266,11 @@ fn an_operator_answers_what_is_held_with_a_file_while_the_run_goes_on() {
 fn a_run_that_names_no_place_for_it_shows_nothing_and_one_that_names_a_wrong_place_does_not_begin()
 {
     let dir = dir("places");
-    // The reader waits for what nobody can approve: the run is ended by being asked to.
+    // The reader is there while the writer writes, and then goes: what was held stays held to the end.
     let mut plain = described(&dir, None);
     plain["actors"][1]["args"][0] = json!("reader-own/none.json");
-    fs::write(dir.join("reader-own").join("none.json"), "[]").unwrap();
+    let stay = json!([{"stub": "sleep", "ms": 1500}]);
+    fs::write(dir.join("reader-own").join("none.json"), stay.to_string()).unwrap();
     let done = begin(&dir, &plain).wait_with_output().unwrap();
     let said = String::from_utf8(done.stdout).unwrap();
     assert!(
