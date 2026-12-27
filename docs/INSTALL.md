@@ -236,6 +236,7 @@ held = "held"
 pscript held desk/held                                   # what is held now
 pscript held desk/held --approve 7-3fa9c2d1 --as andrii  # let it through
 pscript held desk/held --reject 8-0b61e4aa --as andrii
+pscript held desk/held --replace 9-77c0d1e2 --as andrii --body edited.json   # let it through with another body
 ```
 
 - Each held message is a file there, `7-3fa9c2d1.json`: from, to,
@@ -247,8 +248,25 @@ pscript held desk/held --reject 8-0b61e4aa --as andrii
   that holds your name (1 to 64 of a-z, A-Z, digits and `. _ - @`);
   `pscript held` writes it, and it can be written by hand. The run takes
   it within a second or so of its last change, records it with the name,
-  and removes both files. A message answered both ways at once is
-  answered neither way until one of the two files is removed.
+  and removes both files. A message answered in more than one way at
+  once is answered in none until only one answer is left.
+- A message can be let through with another body in its place:
+  `--replace` with `--body`, a file of JSON that holds the body as the
+  message's schema has it (`{"text": "..."}`). The answer is a file
+  ending in `.replace` that holds `{"as": "andrii", "body": {...}}`.
+  The kernel looks at the body as it looked at the one it replaces
+  (its schema, the things it names), records the digest it had and the
+  one it has with your name (`message_replaced`), and delivers the
+  message with the marks it had. A body that will not do is refused
+  (on the record, where the kernel looked at it) and the message stays
+  held, to be answered again. `pscript held` writes no file the run
+  would not take: a key said twice, a number that is not whole or that
+  the kernel cannot hold, or a body larger than a message may be
+  (256 KiB as the kernel writes it) is said at once. A file written by
+  hand that does not say who and what, each once, is left as it is and
+  said once: remove it before answering again. A file that waits to be
+  written out has nothing put in its place, and such an answer to one
+  is removed.
 - The name is what the file says, not proof of who wrote it: whoever can
   write in the directory answers. Where the actors are not confined they
   can, and the run says so when it begins. A run whose actors are
@@ -257,8 +275,9 @@ pscript held desk/held --reject 8-0b61e4aa --as andrii
   directory where every confined process can read (`/usr`, `/opt` and
   the like).
 - An answer to a message that is not held (another run's, a wrong name)
-  is left as it is and said once. What was not answered when the run
-  ends is removed, and the run says how many there were: a run ends when
+  is left as it is and said once. What was shown and not answered when
+  the run ends is removed, and the run says how many there were (answers
+  that were not taken stay until a run next begins there): a run ends when
   its actors have, whether or not something still waits. Only files the
   run names are removed (`7-3fa9c2d1.json` and its answers), at its
   beginning too: keep one such directory to one run at a time.
