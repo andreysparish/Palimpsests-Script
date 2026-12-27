@@ -148,12 +148,13 @@ impl<J: Journal> Kernel<J> {
             .is_some_and(|held| held.2)
     }
 
-    /// Whether any actor holds a thing.
+    /// Whether any actor holds a thing, or it waits for an operator before
+    /// it is written out: what waits is kept, though its actor has let go of it.
     pub fn held(&self, digest: &str) -> bool {
-        self.run
-            .holds
-            .values()
+        let held = self.run.holds.values();
+        held.into_iter()
             .any(|held| held.get(digest).is_some_and(|held| held.2))
+            || (self.run.leaving.values()).any(|thing| thing.digest == digest)
     }
 
     /// The things the next message for an actor names, if the actor is one
