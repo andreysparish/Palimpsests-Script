@@ -105,6 +105,12 @@ fn shape(name: &str) -> Option<Shape> {
         "board_read" => (&[("actor", Text), ("area", Text)], &[("key", Text)]),
         "tool_call" => (&[("actor", Text), ("tool", Text), ("args", Table)], &[]),
         "tool_result" => (&[("actor", Text), ("call", Id), ("result", Any)], &[]),
+        "search" => (
+            &[("actor", Text), ("collection", Text), ("query", Text)],
+            &[],
+        ),
+        "search_answer" => (&[("ask", Id), ("passages", Any)], &[]),
+        "search_fail" => (&[("ask", Id), ("reason", Text)], &[]),
         "request_stop" => (
             &[("by", Text), ("target", Text), ("level", Text)],
             &[("why", Text)],
@@ -329,6 +335,22 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 .tool_result(text(op, "actor")?, id(op, "call")?, result)
                 .map(done)
         }
+        "search" => kernel
+            .search(
+                text(op, "actor")?,
+                text(op, "collection")?,
+                text(op, "query")?,
+            )
+            .map(|ask| json!(ask)),
+        "search_answer" => {
+            let passages = op.get("passages").ok_or_else(|| missing("passages"))?;
+            kernel
+                .search_answer(id(op, "ask")?, passages)
+                .map(|digest| json!(digest))
+        }
+        "search_fail" => kernel
+            .search_fail(id(op, "ask")?, text(op, "reason")?)
+            .map(done),
         "request_stop" => kernel
             .request_stop(
                 text(op, "by")?,
