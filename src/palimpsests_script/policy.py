@@ -12,6 +12,7 @@ when the check finds an error.
 from __future__ import annotations
 
 import enum
+import re
 import tomllib
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -28,6 +29,7 @@ from .model import (
     Schema,
     canonical_digest,
     is_converter_name,
+    is_file_name,
     is_media_type,
     is_type_pattern,
     is_unseen,
@@ -43,6 +45,7 @@ COUNTERS = frozenset(
         "messages",
         "steps",
         "tool_calls",
+        "searches",
         "board_patches",
         "board_reads",
         "signals",
@@ -90,6 +93,36 @@ class ToolRule:
     actors: frozenset[str]
     tool: str
     returns_untrusted: bool = True  # what the tool hands back counts as outside data
+
+
+# The most passages a rule can let an answer have, how many one has that does not say, and the longest a
+# collection's name is.
+MAX_PASSAGES = 64
+PASSAGES = 8
+MAX_COLLECTION = 64
+_COLLECTION = re.compile(r"[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?")
+
+
+def is_collection(name: object) -> bool:
+    """Whether a text names a collection.
+
+    1 to 64 of a-z, 0-9 and `. _ -`, beginning and ending with a letter or a digit, with no two dots
+    together, and not a name some system takes for a device: it is a directory's name on every system.
+    """
+    if not isinstance(name, str) or _COLLECTION.fullmatch(name) is None:
+        return False
+    return ".." not in name and is_file_name(name)
+
+
+@dataclass(frozen=True)
+class SearchRule:
+    """Who may search which collection of what the run keeps to be read."""
+
+    actors: frozenset[str]
+    collection: str
+    labels: frozenset[str] = frozenset()  # what one who was answered comes to carry besides
+    returns_untrusted: bool = True  # what is found counts as outside data
+    max_passages: int = PASSAGES
 
 
 @dataclass(frozen=True)
@@ -203,6 +236,8 @@ class Policy:
     files_in: tuple[FileInRule, ...] = ()
     # Who may have a thing it holds written out as a file: of which kinds, and how large.
     files_out: tuple[FileOutRule, ...] = ()
+    # Who may search which collection of what the run keeps to be read.
+    searches: tuple[SearchRule, ...] = ()
     signals: tuple[SignalRule, ...] = ()
     stop_requests: tuple[StopRequestRule, ...] = ()
     stops: tuple[StopRule, ...] = ()
@@ -232,6 +267,11 @@ class Policy:
             ]
         if self.files_out:
             rules["files_out"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.files_out]
+        if self.searches:
+            rules["searches"] = [
+                [sorted(r.actors), r.collection, sorted(r.labels), r.returns_untrusted, r.max_passages]
+                for r in self.searches
+            ]
         # A policy that says nothing of labels is the policy it was before rules could: its digest does
         # not change. One that does names the rules that do, by their place.
 
@@ -277,6 +317,13 @@ class Policy:
     def tool_rule(self, actor: str, tool: str) -> int | None:
         for index, rule in enumerate(self.tools):
             if actor in rule.actors and tool == rule.tool:
+                return index
+        return None
+
+    def search_rule(self, actor: str, collection: str) -> int | None:
+        """The first rule that lets this actor search this collection."""
+        for index, rule in enumerate(self.searches):
+            if actor in rule.actors and collection == rule.collection:
                 return index
         return None
 
@@ -416,7 +463,11 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     allow = data.get("allow", {})
     if not isinstance(allow, Mapping):
         raise PolicyError("[allow]: expected a table")
-    _only(allow, {"message", "board", "tool", "thing", "file_in", "file_out", "signal", "stop_request"}, "[allow]")
+    _only(
+        allow,
+        {"message", "board", "tool", "thing", "file_in", "file_out", "search", "signal", "stop_request"},
+        "[allow]",
+    )
 
     messages = []
     for i, rule in enumerate(_tables(allow.get("message"), "allow.message")):
@@ -574,6 +625,31 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
             )
         )
 
+    searches = []
+    for i, rule in enumerate(_tables(allow.get("search"), "allow.search")):
+        where = f"allow.search[{i}]"
+        _only(rule, {"actor", "collection", "labels", "returns_untrusted", "max_passages"}, where)
+        collection = rule.get("collection")
+        if not isinstance(collection, str):
+            raise PolicyError(f"{where}: `collection` is required")
+        if not is_collection(collection):
+            raise PolicyError(
+                f"{where}: `collection` is a name of 1 to {MAX_COLLECTION} of a-z, 0-9 and . _ -, "
+                "beginning and ending with a letter or a digit"
+            )
+        most = rule.get("max_passages", PASSAGES)
+        if type(most) is not int or not 1 <= most <= MAX_PASSAGES:
+            raise PolicyError(f"{where}: `max_passages` is a whole number from 1 to {MAX_PASSAGES}")
+        searches.append(
+            SearchRule(
+                _names(rule.get("actor"), f"{where}.actor"),
+                collection,
+                _labels(rule, "labels", False, where),
+                _flag(rule, "returns_untrusted", True, where),
+                most,
+            )
+        )
+
     return Policy(
         version=version,
         schemas=schemas,
@@ -583,6 +659,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
         things=tuple(things),
         files_in=tuple(files_in),
         files_out=tuple(files_out),
+        searches=tuple(searches),
         signals=tuple(signals),
         stop_requests=tuple(stop_requests),
         stops=tuple(stops),
@@ -753,7 +830,30 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
     # A mark a rule names that nothing is ever marked with keeps no one back: a word written wrongly
     # would let through what it was meant to keep. The kernel's own marks begin `untrusted:`; all others
     # are a file's coming in.
-    given = [label for rule in policy.files_in for label in rule.labels]
+    for i, rule in enumerate(policy.searches):
+        where = f"allow.search[{i}]"
+        known(rule.actors, where)
+        shaped = type(rule.max_passages) is int and 1 <= rule.max_passages <= MAX_PASSAGES
+        marked = len(rule.labels) <= MAX_RULE_LABELS and all(
+            isinstance(label, str)
+            and 1 <= len(label) <= MAX_LABEL
+            and is_label_text(label)
+            and "*" not in label
+            and not label.startswith(UNTRUSTED_PREFIX)
+            for label in rule.labels
+        )
+        if not is_collection(rule.collection) or not rule.actors or not shaped or not marked:
+            text = f"{where}: its collection, its labels or its passages are not ones a rule can have"
+            found.append(Finding("bad-rule", text))
+        before = [
+            k
+            for k, first in enumerate(policy.searches[:i])
+            if first.collection == rule.collection and rule.actors <= first.actors
+        ]
+        if before:
+            text = f"{where}: never applies where allow.search[{before[0]}] matches first"
+            found.append(Finding("shadowed-rule", text))
+    given = [label for rule in (*policy.files_in, *policy.searches) for label in rule.labels]
 
     def marks(pattern: str) -> bool:
         own = pattern.startswith(UNTRUSTED_PREFIX) or (
