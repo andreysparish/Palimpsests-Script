@@ -90,13 +90,66 @@ a file:
   what every system has, can be read before it is answered, and leaves
   the kernel with no port to listen on.
 
+## A thing written out, held
+
+A rule for files written out may hold as a rule for messages does
+(`hold = true` on `[[allow.file_out]]`), and by the same reasoning: the
+first rule that lets it through decides, so one that holds, put after
+one that passes a marked actor over, makes what a marked actor writes
+out wait for an operator and lets all else go.
+
+- **Nothing is written until it is let go.** The kernel records that
+  the thing is held (`file_out_held`, with the name asked for, the
+  type, the size, the rule, and what the actor carried), gives the
+  actor the hold's number, and has nothing made ready. Holds of
+  messages and of things are numbered together, and answered by the
+  same two calls.
+- **It leaves as it was asked for.** Let go, it is recorded as let go
+  and by whom (`file_out_released`) and then as having left
+  (`thing_left`), with the marks of the moment it was asked for: what
+  the actor has been handed since is not the thing's. The actor may
+  have let go of the thing, been paused or ended: an operator has
+  looked at the thing itself, and what waits is kept by the run until
+  it is answered, whoever else holds it or does not. The name is the
+  one asked for, or the next beside it if a file of that name has come
+  to stand there meanwhile; the record says which (`as`).
+  Not let go, it is recorded so (`file_out_rejected`) and never written.
+- **After a full stop nothing held leaves**, approved or not: the run
+  is over.
+- **Let go, and not to be written, it is held no longer.** If the thing
+  is not there to be written when it is let go (its file in the store
+  removed or changed), or there is nowhere to write it, the kernel
+  records that it was not let out and why (`file_out_rejected`, "could
+  not be written out"), and the run goes on: for an actor's own
+  unheld `file_out` the same is the run's failing, as it was.
+- **If the journal fails as the thing is let go**, nothing is seen in
+  the place files are written to, and in the kernel the hold stays; the
+  record may then say that it was let go, or that it left, with nothing
+  written, and the journal's failing after. A run of `pscript-run` ends
+  when its journal fails, so there the thing is not written.
+- **What is shown is what the kernel says of it, and where it is.** In
+  the directory for what is held the thing has a file like a message's:
+  the name, the actor, the type, the size, the marks, the digest, and
+  the path of its bytes in the run's store. The bytes are not copied
+  there: a thing is as large as a thing may be.
+- **A mark is not a way out here either**: a rule that lets out unheld,
+  after one that holds unless its actor carries a mark, is found before
+  a run. So is one that lets out unheld a larger thing than the rule
+  that holds takes: else what is held could be made larger and let out.
+- A policy that holds nothing written out is the policy it was: its
+  digest does not change.
+
 ## What this does not give
 
 - A way for an operator to take a mark off what was read and vouched
   for, or to put another message in a held one's place while a run goes
   on (the kernel has `replace`; the run does not offer it).
 - Proof of who answered: a name in a file is a word, not a signature.
-- A thing written out held for an operator: `file_out` has no `hold`.
+- An operator changing the name a held thing is written under, or
+  putting another thing in its place. A held thing shown otherwise than
+  by its path in the store (no view of it is made, of whatever kind it
+  is). A thing held for as long as is said and then let go or dropped:
+  what is not answered waits to the run's end and is not written.
 - Marks on a thing an actor made (`put`) other than its maker's own, or
   marks that wear off.
 - A check, before a run, of which actors will come to carry what, and
