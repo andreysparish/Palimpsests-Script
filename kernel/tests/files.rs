@@ -643,7 +643,13 @@ fn a_thing_is_made_ready_only_if_it_may_leave() {
         let mut beats = 0;
         let frame = json!({"id": 1, "op": "file_out", "name": name, "digest": digest}).to_string();
         let beat: &mut dyn FnMut() = &mut || beats += 1;
-        let answer = wire::serve_with(kernel, Some((&things, beat)), "worker", frame.as_bytes());
+        let answer = wire::serve_with(
+            kernel,
+            Some((&things, beat)),
+            None,
+            "worker",
+            frame.as_bytes(),
+        );
         let answer: Value = serde_json::from_slice(&answer).unwrap();
         (answer["r"].as_str().unwrap().to_string(), beats)
     };
