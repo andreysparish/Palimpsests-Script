@@ -116,6 +116,12 @@ impl<J: Journal> Kernel<J> {
         Ok(ask)
     }
 
+    /// How many passages an answer to an open question may have, by the rule that let it through.
+    pub fn asked_most(&self, ask: i64) -> Option<i64> {
+        let open = self.run.asks.get(&ask)?;
+        Some(self.policy.searches[open.rule].max_passages)
+    }
+
     /// The open question of that number, if the one who asked can still be answered.
     fn asked(&mut self, ask: i64) -> Result<(usize, usize)> {
         self.serving()?;
