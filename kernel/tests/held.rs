@@ -224,7 +224,7 @@ fn an_operator_answers_what_is_held_with_a_file_while_the_run_goes_on() {
         ),
         format!("held: {}.reject is not a file", stems[4]),
         "held: the actors' processes are not confined: one that writes there answers as an operator would".to_string(),
-        "held: 3 message(s) were held and not answered when the run ended".to_string(),
+        "held: 3 of what was held was not answered when the run ended".to_string(),
         format!(
             "message_released {{\"hold\":{},\"operator\":\"andrii\"",
             hold(&stems[0])
@@ -335,4 +335,115 @@ fn a_run_that_names_no_place_for_it_shows_nothing_and_one_that_names_a_wrong_pla
     assert!(String::from_utf8(done.stdout)
         .unwrap()
         .contains("refused: "));
+}
+
+/// A thing its rule holds on its way out waits in the same directory: shown
+/// with where it can be read, written out when an operator approves, and
+/// never when one rejects or none answers.
+#[test]
+fn a_file_that_is_to_leave_waits_for_an_operator_and_leaves_as_it_was_asked_for() {
+    let dir = dir("leaves");
+    let (held, things) = (dir.join("held"), dir.join("things"));
+    let outbox = things.join("box").join("writer").join("out");
+    let own = dir.join("writer-own");
+    fs::create_dir_all(&own).unwrap();
+    let text = |n: &str| format!("the report {n}\u{1b}[2J");
+    let of = |text: &str| pscript_kernel::canon::digest_of(text.as_bytes());
+    let mut steps = Vec::new();
+    for n in ["one", "two", "three"] {
+        let made = outbox.join(format!("{n}.txt"));
+        steps.push(json!({"stub": "make", "path": made.to_str().unwrap(), "text": text(n)}));
+        steps.push(json!({"op": "put", "name": format!("{n}.txt"), "type": "text/plain"}));
+        steps.push(json!({"op": "file_out", "name": "report.txt", "digest": of(&text(n))}));
+    }
+    // It lets go of the first, and goes on long enough for an answer to be taken.
+    steps.push(json!({"op": "drop", "digest": of(&text("one"))}));
+    steps.push(json!({"stub": "sleep", "ms": 5000}));
+    fs::write(own.join("steps.json"), Value::Array(steps).to_string()).unwrap();
+    let run = json!({
+        "policy": {
+            "version": 1,
+            "allow": {
+                "thing": [{"actor": "writer", "types": "text/*", "max_bytes": 1000}],
+                "file_out": [{"actor": "writer", "types": "text/*", "max_bytes": 1000, "hold": true}],
+            },
+        },
+        "actors": [{
+            "manifest": {"actor": {"id": "writer", "class": "deliberative"}},
+            "program": STUB,
+            "args": ["writer-own/steps.json", "writer-own/answers.json"],
+            "writes": ["writer-own"],
+        }],
+        "journal": "journal.pala",
+        "things": "things",
+        "held": "held",
+        "confine": "none",
+        "watchdog": {"dir": "watch", "silence_ms": 5000},
+    });
+    let run = begin(&dir, &run);
+    wait_for(|| shown(&held).len() == 3, "three held files");
+    let stems = shown(&held);
+    // Nothing has left: what is held is not written, and not made ready to be.
+    let out = things.join("out");
+    let written = |dir: &Path| fs::read_dir(dir).map_or(0, Iterator::count);
+    assert_eq!((written(&out), written(&things.join("leaving"))), (0, 0));
+    // What is shown says what would leave and where it can be read; the bytes themselves are not put there.
+    let raw = fs::read_to_string(held.join(format!("{}.json", stems[0]))).unwrap();
+    assert!(raw.is_ascii() && !raw.contains('\u{1b}'), "{raw:?}");
+    let first: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(first["file_out"], json!("report.txt"), "{first}");
+    assert_eq!(first["from"], json!("writer"));
+    assert_eq!(first["type"], json!("text/plain"));
+    assert_eq!(first["size"], json!(text("one").len()));
+    assert_eq!(first["labels"], json!([]));
+    assert_eq!(first["digest"], json!(of(&text("one"))));
+    assert!(stems[0].ends_with(&of(&text("one"))[..8]), "{stems:?}");
+    let at = first["thing"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(at).unwrap(), text("one"));
+    fs::write(held.join(format!("{}.approve", stems[0])), "andrii\n").unwrap();
+    fs::write(held.join(format!("{}.reject", stems[1])), "op-2").unwrap();
+    wait_for(|| shown(&held).len() == 1, "two answers taken");
+    // Written out when it was let go, under the name asked for, though its actor holds it no longer.
+    assert_eq!(
+        fs::read_to_string(out.join("report.txt")).unwrap(),
+        text("one")
+    );
+    let done = run.wait_with_output().unwrap();
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert_eq!(done.status.code(), Some(0), "{said}");
+    let hold = |stem: &str| stem.split('-').next().unwrap().to_string();
+    for line in [
+        format!(
+            "held: {}.json, a file \"report.txt\" (text/plain, {} bytes) that \"writer\" would have written out, carrying []: approve or reject it",
+            stems[0],
+            text("one").len()
+        ),
+        format!("held: {} approved by \"andrii\"", stems[0]),
+        format!("held: {} rejected by \"op-2\"", stems[1]),
+        "held: 1 of what was held was not answered when the run ended".to_string(),
+        format!("file_out_released {{\"hold\":{},\"operator\":\"andrii\"", hold(&stems[0])),
+        format!("file_out_rejected {{\"hold\":{},\"operator\":\"op-2\"", hold(&stems[1])),
+    ] {
+        assert!(said.contains(&line), "{line}: {said}");
+    }
+    assert_eq!(said.matches("\nfile_out_held ").count(), 3, "{said}");
+    assert_eq!(said.matches("\nthing_left ").count(), 1, "{said}");
+    // The actor was told each time that the file waits, and under which number.
+    let answers: Value =
+        serde_json::from_slice(&fs::read(own.join("answers.json")).unwrap()).unwrap();
+    let told: Vec<&Value> = [2, 5, 8].iter().map(|&at| &answers[at]["v"]).collect();
+    assert_eq!(
+        told,
+        [
+            &json!({"held": 0}),
+            &json!({"held": 1}),
+            &json!({"held": 2})
+        ],
+        "{answers}"
+    );
+    // One file left, and no other; nothing is left of what was shown or made ready.
+    assert_eq!(written(&out), 1);
+    assert_eq!(written(&things.join("leaving")), 0);
+    assert!(shown(&held).is_empty());
+    let _ = fs::remove_dir_all(&dir);
 }
