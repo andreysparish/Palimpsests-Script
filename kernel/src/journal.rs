@@ -40,6 +40,9 @@ pub const THING_GIVEN: &str = "thing_given";
 pub const THING_DROPPED: &str = "thing_dropped";
 pub const THING_ENTERED: &str = "thing_entered";
 pub const THING_LEFT: &str = "thing_left";
+pub const FILE_OUT_HELD: &str = "file_out_held";
+pub const FILE_OUT_RELEASED: &str = "file_out_released";
+pub const FILE_OUT_REJECTED: &str = "file_out_rejected";
 
 pub type Fields = Map<String, Value>;
 
@@ -126,6 +129,8 @@ pub struct MemoryJournal {
     pub leaving: Option<(String, String, String, String)>,
     /// Break when next asked to write a thing out, and stay broken.
     pub fail_leave: bool,
+    /// Refuse to write a thing out, and stay well: the thing is not there, or there is nowhere to write it.
+    pub no_leave: bool,
     /// Break when next asked to let a file made ready be seen.
     pub fail_left: bool,
 }
@@ -186,7 +191,7 @@ impl Journal for MemoryJournal {
         if self.fail_leave {
             self.broken = true;
         }
-        if self.broken {
+        if self.broken || self.no_leave {
             return Err("journal refused to write out".into());
         }
         // A file written before is not written over: the next of its name is beside it.
