@@ -33,6 +33,14 @@
 //! first and what it holds last: nothing in it is a line of its own or
 //! moves a terminal's cursor, but it is to be read as what it is.
 //!
+//! A rule may hold a thing an actor asks to have written out, too. It is
+//! shown in the same way and answered in the same way: its file says the
+//! name asked for, the actor, the type, the size, the marks the actor
+//! carried, the digest, and where in the run's store the bytes can be
+//! read; it is named by the hold's number and the beginning of the thing's
+//! digest. Nothing is written out until it is approved. One that cannot be
+//! written out when it is approved is held no longer, and that is said.
+//!
 //! Only files this names are ever removed from the directory: a number, a
 //! dash, eight letters of a digest and one of its endings.
 //!
@@ -152,6 +160,22 @@ fn shown_as(hold: i64, message: &crate::model::Message, digest: &str) -> String 
     ))
 }
 
+/// A thing held before it is written out, as its file shows it: what the kernel says of it, and
+/// where its bytes can be read. The bytes are not put here: they are as large as a thing may be.
+fn shown_out(hold: i64, thing: &crate::kernel::files::Leaving, at: Option<&Path>) -> String {
+    let at = at.map(|at| at.display().to_string());
+    plain(&format!(
+        "{{\n  \"hold\": {hold},\n  \"file_out\": {},\n  \"from\": {},\n  \"type\": {},\n  \"size\": {},\n  \"labels\": {},\n  \"digest\": {},\n  \"thing\": {}\n}}\n",
+        said(&thing.name),
+        said(&thing.actor),
+        said(&thing.kind),
+        thing.size,
+        said(&thing.labels),
+        said(&thing.digest),
+        said(&at),
+    ))
+}
+
 /// A value as JSON on one line.
 fn said<T: serde::Serialize + ?Sized>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "null".into())
@@ -179,7 +203,7 @@ impl Held {
             ));
         }
         say(format!(
-            "held: what a rule holds for an operator is shown in {}; answer a message with a file of its name ending in .approve or .reject, holding your name",
+            "held: what a rule holds for an operator is shown in {}; answer with a file of the name of what is shown, ending in .approve or .reject, holding your name",
             dir.display()
         ));
         if !confined {
@@ -229,11 +253,9 @@ impl Held {
         self.show(broker, say);
         self.answer(broker, say);
         // Held no longer: answered, or dropped by the kernel when its receiver could no longer take it.
-        let held: BTreeSet<i64> = broker
-            .kernel()
-            .waiting()
-            .into_iter()
-            .map(|(hold, _)| hold)
+        let kernel = broker.kernel();
+        let held: BTreeSet<i64> = (kernel.waiting().into_iter().map(|(hold, _)| hold))
+            .chain(kernel.leaving().into_iter().map(|(hold, _)| hold))
             .collect();
         let gone: Vec<i64> = self
             .shown
@@ -250,11 +272,34 @@ impl Held {
     }
 
     fn show<J: Journal>(&mut self, broker: &Broker<J>, say: &dyn Fn(String)) {
+        // What is newly held: the number, the digest its file is named by, what the file says,
+        // and what is said of it to whoever runs this.
+        let mut new: Vec<(i64, String, String, String)> = Vec::new();
         for (hold, message) in broker.kernel().waiting() {
-            if self.shown.contains_key(&hold) {
-                continue;
+            if !self.shown.contains_key(&hold) {
+                let digest = message.digest();
+                let told = format!(
+                    "a message from {:?} to {:?} ({}), carrying {:?}",
+                    message.sender,
+                    message.to,
+                    message.schema,
+                    message.labels.iter().collect::<Vec<_>>()
+                );
+                new.push((hold, shown_as(hold, message, &digest), digest, told));
             }
-            let digest = message.digest();
+        }
+        for (hold, thing) in broker.kernel().leaving() {
+            if !self.shown.contains_key(&hold) {
+                let at = broker.thing_at(&thing.digest);
+                let told = format!(
+                    "a file {:?} ({}, {} bytes) that {:?} would have written out, carrying {:?}",
+                    thing.name, thing.kind, thing.size, thing.actor, thing.labels
+                );
+                let shown = shown_out(hold, thing, at.as_deref());
+                new.push((hold, shown, thing.digest.clone(), told));
+            }
+        }
+        for (hold, shown, digest, told) in new {
             let stem = format!("{hold}-{}", &digest[..DIGEST_SHOWN.min(digest.len())]);
             // Written whole or not at all: under another name first, one that nothing stands under.
             let (file, partial) = (
@@ -266,20 +311,16 @@ impl Held {
                 .write(true)
                 .create_new(true)
                 .open(&partial)
-                .and_then(|mut to| to.write_all(shown_as(hold, message, &digest).as_bytes()))
+                .and_then(|mut to| to.write_all(shown.as_bytes()))
                 .and_then(|()| fs::rename(&partial, &file));
             match written {
                 Ok(()) => say(format!(
-                    "held: {stem}.{SHOWN}, a message from {:?} to {:?} ({}), carrying {:?}: approve or reject it",
-                    message.sender,
-                    message.to,
-                    message.schema,
-                    message.labels.iter().collect::<Vec<_>>()
+                    "held: {stem}.{SHOWN}, {told}: approve or reject it"
                 )),
                 Err(error) => {
                     let _ = fs::remove_file(&partial);
                     say(format!(
-                        "held: message {hold} could not be shown in {} ({error}): it stays held",
+                        "held: {hold} could not be shown in {} ({error}): it stays held",
                         self.dir.display()
                     ));
                 }
@@ -429,7 +470,7 @@ impl Held {
         }
         if !stems.is_empty() {
             say(format!(
-                "held: {} message(s) were held and not answered when the run ended",
+                "held: {} of what was held was not answered when the run ended",
                 stems.len()
             ));
         }
