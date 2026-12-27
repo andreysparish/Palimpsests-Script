@@ -69,9 +69,9 @@
 //! Not here yet:
 //!
 //! - no limit on how long a run may take;
-//! - no way for an operator to put another message in a held one's place, to
-//!   stop or resume one actor, or to repair the journal, while the run goes
-//!   on. (A held message is approved or rejected with a file: `held`.)
+//! - no way for an operator to stop or resume one actor, or to repair the
+//!   journal, while the run goes on. (What is held is answered with a
+//!   file: `held`.)
 //!
 //! Where the system has a way to confine a process (Linux, macOS and
 //! Windows, see the `pscript-confine` crate), every actor's process is confined before its
