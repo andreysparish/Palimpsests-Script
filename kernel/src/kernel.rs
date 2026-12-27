@@ -41,6 +41,7 @@ use crate::watchdog::{StopTarget, Watchdog};
 
 pub mod files;
 mod labels;
+pub mod search;
 mod things;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -137,6 +138,8 @@ struct Run {
     taint: Vec<BTreeSet<String>>,
     held: BTreeMap<i64, Held>,
     calls: BTreeMap<i64, OpenCall>,
+    /// Questions to the run's knowledge that were let through and not answered yet.
+    asks: BTreeMap<i64, search::OpenAsk>,
     next_id: i64,
     board: BTreeMap<String, BTreeMap<String, (Value, i64)>>,
     area_labels: BTreeMap<String, BTreeSet<String>>,
