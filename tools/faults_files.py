@@ -39,8 +39,8 @@ FILES = [
     ("kernel/files", "            .filter(|held| held.2)\n", ""),
     (
         "kernel/files",
-        '            Err(why) => {\n                self.journal_down();\n                return Err(Error::JournalUnavailable(format!(\n                    "could not write a thing out: {why}"',
-        '            Err(why) => {\n                return Err(Error::JournalUnavailable(format!(\n                    "could not write a thing out: {why}"',
+        '            (Err(why), None) => {\n                self.journal_down();\n                return Err(Error::JournalUnavailable(format!(\n                    "could not write a thing out: {why}"',
+        '            (Err(why), None) => {\n                return Err(Error::JournalUnavailable(format!(\n                    "could not write a thing out: {why}"',
     ),
     ("kernel/things", "super::files::INTAKE => Some(&super::files::INTAKE_AT),", "super::files::INTAKE => None,"),
     (
