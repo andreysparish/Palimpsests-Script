@@ -10,6 +10,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod search;
+pub use search::SearchRule;
+
 use serde_json::{json, Map, Value};
 
 use crate::canon;
@@ -22,7 +25,7 @@ use crate::model::{
 pub const ALL: &str = "@all";
 
 /// What a budget can count. An unknown name would be a rule that never fires.
-pub const COUNTERS: [&str; 10] = [
+pub const COUNTERS: [&str; 11] = [
     "messages",
     "steps",
     "tool_calls",
@@ -33,6 +36,7 @@ pub const COUNTERS: [&str; 10] = [
     "denials",
     "things",
     "files_out",
+    "searches",
 ];
 
 // A budget that could never fire would bound nothing, so its numbers are kept sane.
@@ -237,6 +241,8 @@ pub struct Policy {
     pub files_in: Vec<FileInRule>,
     /// Who may have a thing it holds written out as a file: of which kinds, and how large.
     pub files_out: Vec<FileOutRule>,
+    /// Who may search which collection of what the run keeps to be read.
+    pub searches: Vec<SearchRule>,
     pub signals: Vec<SignalRule>,
     pub stop_requests: Vec<StopRequestRule>,
     pub stops: Vec<StopRule>,
@@ -294,6 +300,9 @@ impl Policy {
         if !self.files_out.is_empty() {
             let rule = |r: &FileOutRule| json!([r.actors, r.types, r.max_bytes]);
             rules["files_out"] = json!(self.files_out.iter().map(rule).collect::<Vec<_>>());
+        }
+        if !self.searches.is_empty() {
+            rules["searches"] = search::digested(&self.searches);
         }
         // A policy that says nothing of labels is the policy it was before
         // rules could: its digest does not change. One that does names the
@@ -602,6 +611,7 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
             "thing",
             "file_in",
             "file_out",
+            "search",
             "signal",
             "stop_request",
         ],
@@ -882,6 +892,7 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         things,
         files_in,
         files_out,
+        searches: search::parse(allow)?,
         signals,
         stop_requests,
         stops,
@@ -1178,10 +1189,12 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
     // A mark a rule names that nothing is ever marked with keeps no one back: a
     // word written wrongly would let through what it was meant to keep. The
     // kernel's own marks begin `untrusted:`; all others are a file's coming in.
+    search::check(policy, &actors, &mut found);
     let given: Vec<&String> = policy
         .files_in
         .iter()
         .flat_map(|r| r.labels.iter())
+        .chain(policy.searches.iter().flat_map(|r| r.labels.iter()))
         .collect();
     let marks = |pattern: &String| {
         let begins = pattern.strip_suffix('*');
