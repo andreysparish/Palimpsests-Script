@@ -1,9 +1,10 @@
 # 0014. What a run keeps to be read, and who may search it
 
 Status: accepted, 27 December 2026. The first step: the rule, the
-question and the answer in the kernel. The program that searches, the
-collections on disk, and how a document comes to be in one are the next
-steps and are not here yet.
+question and the answer in the kernel. The second: the collections on
+disk, the search of them by words, and an actor's request. How a
+document of another kind comes to be in a collection, and a language
+model asking, are the next step and are not here yet.
 
 ## What was wanted
 
@@ -65,6 +66,50 @@ says afterwards what the model had before it.
   wrongly. A question that nobody comes to answer, because the run
   ended or was stopped whole, is left as asked.
 - **Asking is counted.** `searches` is a counter a budget can name.
+
+## The collections, and the search of them
+
+- **A directory the run names.** `knowledge = "knowledge"` in
+  `run.toml`. Each collection the policy has a rule for is a directory
+  of that name in it; its texts are files ending in `.txt` or `.md`, in
+  UTF-8. A run does not begin without a collection its policy names. No
+  actor is given the directory, and a run that would give it to one, or
+  that keeps it where every confined process reads, does not begin.
+- **Read once, when the run begins.** The texts are cut into passages
+  and indexed in memory; nothing is written beside them, and a text
+  changed while the run goes on is not read again. An index kept on
+  disk was weighed and left: it is one more thing to be wrong or stale,
+  and reading the most text a run keeps takes ten to thirty seconds. What is
+  held to, so that no document can take the run's memory: a text of at
+  most 16 MiB; all the collections of a run at most 64 MiB in at most
+  20,000 texts, with at most 2,000,000 different words between them.
+- **A passage** is a few paragraphs of one text, about 1,200 characters
+  and never more than 1,600. It is named by the digest of its file
+  (SHA-256 of the bytes) and the byte it begins at: what a journal says
+  was shown can be found again in the file, while the file is as it
+  was. Its text is the file's from that byte, with the ends of lines
+  made one kind and what is blank at its end left off.
+- **By words, not by meaning** (BM25). Words are compared without
+  capitals. A word of more than five letters also counts, for less,
+  towards words that begin with its first five: that finds a word in
+  another of its forms, in English and in Ukrainian alike, and now and
+  then a word that only begins the same. A question in other words than
+  the text's finds nothing. Search by meaning is a later step, beside
+  this one and not in its place. Letters are compared as they are
+  written: a letter written as a letter and a mark after it (as some
+  systems write them) is not found by the same letter written as one.
+  Of two passages as good as each other to the last digit, which comes
+  first may differ between systems.
+- **A search cannot hold the run up.** Of a question's words the 32
+  rarest are looked for, and while a search goes on the run says that
+  it is alive, as it does while a long file is read: a question made to
+  be slow does not bring a full stop.
+- **The actor's request** is `search`, with `collection` and `query`;
+  the answer is the passages and the digest they were recorded under.
+  The kernel is asked first, the search is made, the kernel records
+  what was found, and only then is the actor given it. A search that
+  cannot be made is recorded as that, and the actor is told only that
+  it failed.
 
 ## What this does not give
 
