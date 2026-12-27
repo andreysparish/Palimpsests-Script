@@ -146,8 +146,13 @@ class Files:
         self._queues[to].append(message)
         return to
 
-    def emit(self: Kernel, actor_id: str, name: str, digest: str) -> str:
-        """Have a thing an actor holds written out as a file under a name. Gives the name it was written under."""
+    def emit(self: Kernel, actor_id: str, name: str, digest: str) -> str | int:
+        """Have a thing an actor holds written out as a file under a name.
+
+        Gives the name it was written under, or the number it is held under when its rule holds
+        it for an operator: nothing is written then until an operator lets it go (`approve`),
+        and nothing ever if one does not (`reject`).
+        """
         self._running(actor_id)
         self._spend(actor_id, "files_out")
         self._texts(actor_id, "file", name=name, digest=digest)
@@ -174,16 +179,55 @@ class Files:
             some = self.policy.file_out_rule(actor_id, kind, 0) is not None
             reason = "larger than its rule allows" if some else "no rule allows it"
             raise self._deny(actor_id, "file", reason, digest=digest, type=kind)
+        # What the actor carries now: what it comes to carry while the thing waits is not the thing's.
+        thing = {"actor": actor_id, "digest": digest, "name": name, "type": kind, "size": size}
+        thing = {**thing, "labels": sorted(carried), "rule": rule}
+        if self.policy.files_out[rule].hold:
+            hold_id = self._next_id
+            self._record(j.FILE_OUT_HELD, {**thing, "hold": hold_id})
+            self._next_id += 1
+            self._leaving[hold_id] = thing
+            return hold_id
+        return self._write_out(thing, None)
+
+    def leaving(self: Kernel) -> dict[int, dict[str, object]]:
+        """The things that wait for an operator before they are written out: each by the number of its hold."""
+        return {hold: dict(thing) for hold, thing in self._leaving.items()}
+
+    def _let_leave(self: Kernel, hold_id: int, operator: str) -> None:
+        """An operator lets a held thing be written out: as it was asked for, whatever became of the actor since."""
+        self._serving()
+        self._operator(operator)
+        self._write_out(self._leaving[hold_id], (hold_id, operator))
+        self._leaving.pop(hold_id, None)
+
+    def _keep_back(self: Kernel, hold_id: int, operator: str) -> None:
+        """An operator does not let a held thing be written out."""
+        self._record(j.FILE_OUT_REJECTED, {"hold": hold_id, "operator": operator, "reason": "operator"})
+        del self._leaving[hold_id]
+
+    def _write_out(self: Kernel, thing: dict[str, object], released: tuple[int, str] | None) -> str:
+        """Write a thing out and record that it left; and before that, if it was held, who let it go."""
+        name = str(thing["name"])
         leave = getattr(self._journal, "leave", None)
         written = name
         if leave is not None:
             try:
-                written = leave(actor_id, digest, name)
+                written = leave(thing["actor"], thing["digest"], name)
             except Exception as exc:
+                if released is not None:
+                    # Let go by an operator, and not there to be written or with nowhere to be written
+                    # to: it is held no longer, and that is on the record. The run goes on.
+                    reason = "could not be written out"
+                    rejected = {"hold": released[0], "operator": released[1], "reason": reason}
+                    self._record(j.FILE_OUT_REJECTED, rejected)
+                    del self._leaving[released[0]]
+                    raise ScriptError(f"held thing {released[0]} dropped: {reason}") from exc
                 self._journal_down()
                 raise JournalUnavailable(f"could not write a thing out: {exc}") from exc
-        left = {"actor": actor_id, "digest": digest, "name": name, "as": written, "type": kind, "size": size}
-        self._record(j.THING_LEFT, {**left, "labels": sorted(self._taint[actor_id]), "rule": rule})
+        if released is not None:
+            self._record(j.FILE_OUT_RELEASED, {"hold": released[0], "operator": released[1]})
+        self._record(j.THING_LEFT, {**thing, "as": written})
         # On the record first, to be seen after.
         let_be_seen = getattr(self._journal, "left_as", None)
         if let_be_seen is not None:
