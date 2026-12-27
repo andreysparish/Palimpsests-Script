@@ -64,7 +64,11 @@ HELD = [
         "        if !confined {\n            say(",
         "        if false {\n            say(",
     ),
-    ("held", "            if self.shown.contains_key(&hold) {\n                continue;\n            }", ""),
+    (
+        "held",
+        "            if !self.shown.contains_key(&hold) {\n                let digest = message.digest();",
+        "            if true {\n                let digest = message.digest();",
+    ),
     ("held", "&digest[..DIGEST_SHOWN.min(digest.len())]", "&digest[..1]"),
     (
         "held",
