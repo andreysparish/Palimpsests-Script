@@ -57,6 +57,12 @@ against version 1.
   whose description says `searches` asks the run's knowledge with a
   field of each message before it answers, and the model is given the
   passages found.
+- Fixed, on Windows: the launchers of a run's confined actors changed
+  the access list of the same places at the same time, and one actor
+  could be left without what it was given and fail when it began. They
+  now take turns (a lock file among the user's local application data).
+  The release 0.1.0 has the fault: a run of two or more confined actors
+  on Windows can, now and then, have one of them fail at its start.
 - The project is named Palimpsests Scriptor (it was Palimpsests
   Script). The programs, the packages and the event profile keep their
   names (`pscript`, `pscript-kernel`, `pscript-events`).
