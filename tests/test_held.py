@@ -39,6 +39,18 @@ def test_what_is_held_is_told_with_nothing_in_it_that_is_not_printed(tmp_path: P
     out = capsys.readouterr().out
     assert out.isascii() and len(out.splitlines()) == 6 and '"w\\u009b2J\\u202e"' in out
     (tmp_path / "13-ab12cd34.json").unlink()
+    # A thing that waits before it is written out: what would leave, and where it can be read.
+    thing = {"hold": 14, "file_out": "re\x1bport.md", "from": "writer", "type": "text/markdown", "size": 20}
+    thing |= {"labels": ["secret"], "digest": "ab12cd34" + "0" * 56, "thing": "/run/things/ab12\n9-0: x"}
+    (tmp_path / "14-ab12cd34.json").write_text(json.dumps(thing), encoding="utf-8")
+    assert main(["held", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert out.isascii() and len(lines) == 6
+    told = '14-ab12cd34: a file "re\\u001bport.md" ("text/markdown", 20 bytes) that "writer" would write out, '
+    assert lines[4] == told + 'carrying ["secret"]'
+    assert lines[5] == '    to be read at "/run/things/ab12\\n9-0: x"'
+    (tmp_path / "14-ab12cd34.json").unlink()
     assert main(["held", str(tmp_path / "none")]) == 2
     assert "not a directory" in capsys.readouterr().err
 
