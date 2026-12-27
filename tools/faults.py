@@ -30,6 +30,7 @@ from faults_labels import LABELS
 from faults_library import LIBRARY
 from faults_limits import LIMITS
 from faults_made import MADE
+from faults_search import SEARCH
 from faults_things import THINGS
 
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
@@ -1040,6 +1041,7 @@ FAULTS = [
     *LIMITS,
     *LABELS,
     *HELD,
+    *SEARCH,
 ]
 
 
@@ -1078,6 +1080,8 @@ NEAREST = {
     "kernel/files": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
     "held": ["--lib", "--test", "held"],
     "place": ["--lib", "--test", "held", "--test", "run"],
+    "kernel/search": ["--test", "vectors"],
+    "policy/search": ["--test", "vectors"],
     "kernel/labels": ["--test", "vectors", "--test", "api"],
     "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
     "bin/pscript-launch": ["--test", "run", "--test", "limits"],
