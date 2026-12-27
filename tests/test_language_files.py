@@ -236,6 +236,15 @@ def test_what_the_model_wrote_leaves_the_run_as_a_file_when_told_to(box) -> None
         assert (actor.written_out, actor.not_written_out) == (0, 2)
         # What the kernel did not take is not left where it would be taken from.
         assert not list((box / "out").iterdir())
+    # Held for an operator: asked for, counted as waiting, and neither written nor a failure.
+    kernel = Kernel(
+        box, [journal(box, "one"), journal(box, "two")], answers={"file_out": {"r": "ok", "v": {"held": 0}}}
+    )
+    actor = actor_of(kernel, described(turns=2, writes_out=out))
+    actor.run()
+    assert kernel.ops("send", "put", "file_out") == ["send", "put", "file_out"] * 2
+    assert (actor.held_out, actor.written_out, actor.not_written_out) == (2, 0, 0)
+    assert not list((box / "out").iterdir())
     # The number in a name is the reply's among those that were sent: a refused reply has none.
     kernel = Kernel(box, [journal(box, "one")], refuse={"send"})
     actor = actor_of(kernel, described(writes_out=out))
@@ -408,6 +417,18 @@ def test_how_the_program_ends_when_a_reply_was_refused_or_did_not_leave(box, tmp
     # All went well.
     code, report, _ = ended(Kernel(box, [journal(box, "one"), reviewer]))
     assert (code, report["why"], report["written_out"], report["refused"]) == (0, None, 1, 0)
+    assert report["held_out"] == 0
+    # Its reply waits for an operator before it is written out: that is no failure, and the report says it waits.
+    code, report, _ = ended(
+        Kernel(box, [journal(box, "one"), reviewer], answers={"file_out": {"r": "ok", "v": {"held": 7}}})
+    )
+    assert (code, report["why"], report["held_out"], report["written_out"], report["not_written_out"]) == (
+        0,
+        None,
+        1,
+        0,
+        0,
+    )
     # Its reply did not leave the run as a file: 5, and the report and what is printed say so.
     code, report, said = ended(Kernel(box, [journal(box, "one"), reviewer], refuse={"file_out"}))
     assert code == 5 and (report["ended"], report["not_written_out"], report["written_out"]) == (5, 1, 0)
@@ -422,7 +443,13 @@ def test_how_the_program_ends_when_a_reply_was_refused_or_did_not_leave(box, tmp
     assert report["why"] == "no message came; 1 of its replies did not leave the run as a file"
     # An answer of the kernel's that is none: what was written for it to take is not left lying.
     file.write_text(json.dumps({**described(writes_out=out), "report": "report.json"}), encoding="utf-8")
-    for answers in ({"put": {"r": "odd"}}, {"file_out": {"r": "ok", "v": None}}, {"put": {"r": "ok", "v": {}}}):
+    odd = ({"held": True}, {"held": "0"}, {"held": 1.0}, {"as": 5})
+    for answers in (
+        {"put": {"r": "odd"}},
+        {"file_out": {"r": "ok", "v": None}},
+        {"put": {"r": "ok", "v": {}}},
+        *({"file_out": {"r": "ok", "v": value}} for value in odd),
+    ):
         code, report, _ = ended(Kernel(box, [journal(box, "one")], answers=answers))
         assert code == 1 and report["not_written_out"] == 1, answers
         assert not list((box / "out").iterdir()), answers
