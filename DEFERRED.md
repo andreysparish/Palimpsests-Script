@@ -348,8 +348,10 @@ after the fact.
   by hand in parts more than a moment apart being taken whole; the path of a held thing shown on Windows
   as the system writes it in full (`\\?\C:\...`), not tried there; a rule for files written out that is
   never come to after one that holds all the same, not said before a run; what was made ready for
-  a held thing, when its approval then fails, held by no test to be given up; a check before
-  a run of which actors will come to carry what; marks in a profile for
+  a held thing, when its approval then fails, held by no test to be given up; what
+  `pscript marks` says before a run made exact (it says what one that carries what came together
+  and no more meets: not every set of marks an actor can come to carry at once; for files written
+  out it names the rules open to it and not the one that decides, which goes by kind and size); marks in a profile for
   `pscript init`.
 - Limits on a process, not done: on Linux and macOS the whole of what a
   program starts (a control group on Linux where a user's program is
