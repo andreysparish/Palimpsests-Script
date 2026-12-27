@@ -1,0 +1,97 @@
+# 0014. What a run keeps to be read, and who may search it
+
+Status: accepted, 27 December 2026. The first step: the rule, the
+question and the answer in the kernel. The program that searches, the
+collections on disk, and how a document comes to be in one are the next
+steps and are not here yet.
+
+## What was wanted
+
+Models that work on a company's matters need what the company knows:
+its documents, its notes, what was decided before. Elsewhere a passage
+that was found reaches a model as text among text: where it came from
+is not recorded, nor that this model saw it. A few documents put where
+a search finds them are then enough to steer an answer, and nothing
+says afterwards what the model had before it.
+
+## What was decided
+
+- **Searching is not the kernel's work, and not an actor's.** A run may
+  keep collections of texts. A program of the run searches them; no
+  actor is given the texts or the index. The two kernels stay one: how
+  passages are found and ranked is not in them.
+- **An actor asks the kernel.** `search`, with a collection's name and
+  what is looked for. A rule of the policy says which actor may search
+  which collection:
+
+  ```toml
+  [[allow.search]]
+  actor = ["analyst"]
+  collection = "laws"
+  labels = ["law"]            # marks, as on a file that comes in
+  returns_untrusted = true    # as of a tool; true if left out
+  max_passages = 8            # 1 to 64; 8 if left out
+  ```
+
+  The first rule that names the actor and the collection decides. A
+  collection's name is 1 to 64 of a-z, 0-9 and `. _ -`, beginning and
+  ending with a letter or a digit, with no two dots together, and not a
+  name some system takes for a device: it is a directory's name on
+  every system and part of a label. A question is a text of at most
+  1,024 characters.
+- **The question is on the record, and marks the one who asked.**
+  `search_asked` names the actor, the collection, the rule, and the
+  question by its digest (the question itself is kept beside the
+  journal, as a message's body is). From then on the actor carries the
+  rule's marks and, unless the rule says the collection is not from
+  outside, `untrusted:search:<collection>`. It carries them from the
+  question and not from the answer, as with a tool: it may have the
+  answer before anything more is recorded. What an actor carries keeps
+  it from what the rules of record 0013 say, and one that carries
+  `untrusted:` marks calls no tool.
+- **The answer is on the record.** Whoever searched tells the kernel
+  what was found: passages, each the digest of the document it is from,
+  where in the document it begins, and its text (at most 4,000
+  characters). The kernel refuses an answer that is not written so or
+  has more passages than the rule allows, keeps the answer under its
+  digest, records `search_answered` with the documents named, and gives
+  that digest back: what is handed to the one who asked is what has
+  that digest, and only once the kernel has said so. So a journal says
+  which documents, and which passages of them, a model had before it.
+  An answer may have no passages; that nothing was found is recorded
+  too. A search that could not be made is recorded as `search_failed`;
+  so is one whose asker was stopped by the time it was to be answered,
+  and whoever searched is told that apart from an answer written
+  wrongly. A question that nobody comes to answer, because the run
+  ended or was stopped whole, is left as asked.
+- **Asking is counted.** `searches` is a counter a budget can name.
+
+## What this does not give
+
+- The kernel does not judge whether the passages are the best ones, or
+  are in the documents named: the journal names them so that it can be
+  checked against the collection.
+- Nothing here keeps what an actor asks from being what it was told to
+  ask by what it read. A search reaches nothing outside the run, so a
+  question carries nothing out; what it brings back is marked.
+- Rules that pass over an asker for what it carries (`not_with` on a
+  search) are not there: which collection one who read another may
+  search is said by naming actors.
+- A model writing into a collection.
+- A bound on how many questions of one actor are open at once: none
+  reaches the kernel but through the run, which is not there yet.
+- The check before a run does not find a rule that several rules before
+  it cover between them.
+
+## Why not otherwise
+
+- *Searching in the kernel.* Both kernels would have to rank alike to
+  the last digit, and the kernel would grow by an index and a ranking.
+  What the kernel must hold is who asked, what was shown and what that
+  marks; it holds those.
+- *Searching as a tool of the actor.* A tool is run by the actor: the
+  actor would have to be given the collection, and could read all of it
+  without a word in the journal.
+- *A passage as a message from the collection.* A message needs a
+  schema, a port and a rule for each pair; an answer to a question is a
+  reply to the one who asked and to no other.
