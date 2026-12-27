@@ -73,6 +73,9 @@ against version 1.
   <who> --body <file>`, or a file ending in `.replace` that holds the
   name and the body. The kernel checks the body as it checked the one
   it replaces and records both digests.
+- `pscript marks <policy> <actors>`: before a run, which marks each
+  actor can come to carry and by what way, and what the rules that name
+  marks then close, hold or leave open to it.
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
