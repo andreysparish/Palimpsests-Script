@@ -315,3 +315,16 @@ def test_an_answer_that_is_not_passages_ends_the_actor_and_a_description_is_held
             described(searches=wrong)
     with pytest.raises(ConfigError):
         described(searches="laws")
+
+
+def test_an_actors_description_says_what_it_searches(tmp_path: Path) -> None:
+    from palimpsests_script.language import actor as actors
+
+    path = tmp_path / "worker.json"
+    path.write_text(json.dumps(described(read_at_most=900)), encoding="utf-8")
+    # What it asks the run's knowledge, and how much of what is found it is given.
+    assert actors.describe(path)["searches"] == {"collection": "laws", "field": "text", "at_most": 900}
+    plain = described()
+    del plain["searches"]
+    path.write_text(json.dumps(plain), encoding="utf-8")
+    assert "searches" not in actors.describe(path)
