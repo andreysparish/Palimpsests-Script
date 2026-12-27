@@ -336,6 +336,8 @@ pub struct Broker<J: Journal> {
     closed: bool,
     /// Where things are kept, in a run that keeps them.
     things: Option<std::sync::Arc<crate::store::Things>>,
+    /// What the run keeps to be read, if it keeps any.
+    shelf: Option<Box<crate::shelf::Shelf>>,
 }
 
 impl<J: Journal> Broker<J> {
@@ -380,6 +382,7 @@ impl<J: Journal> Broker<J> {
             looked: Instant::now(),
             closed: false,
             things: None,
+            shelf: None,
         };
         broker.link = broker.watchdog()?;
         for index in 0..broker.spawns.len() {
@@ -561,6 +564,11 @@ impl<J: Journal> Broker<J> {
     }
 
     /// Have the actors' `put` and `drop` served: with where things are kept.
+    /// Have the run's texts to be read at hand, to answer what actors ask of them.
+    pub fn keep_shelf(&mut self, shelf: crate::shelf::Shelf) {
+        self.shelf = Some(Box::new(shelf));
+    }
+
     pub fn keep_things(&mut self, things: std::sync::Arc<crate::store::Things>) {
         self.things = Some(things);
     }
@@ -1042,17 +1050,23 @@ impl<J: Journal> Broker<J> {
         if !channel.open {
             return Step::Ended; // it was waiting when its actor was ended; nobody is there to answer
         }
-        let link = &mut self.link;
-        let mut beat = || {
-            if let Some(link) = link.as_mut() {
+        // Said from wherever something long is done for the actor: a file read, a search made.
+        let link = std::cell::RefCell::new(&mut self.link);
+        let alive = || {
+            if let Some(link) = link.borrow_mut().as_mut() {
                 link.beat();
             }
         };
+        let (mut beat, mut searching) = (alive, alive);
         let things = self
             .things
             .as_deref()
             .map(|things| (things, &mut beat as &mut dyn FnMut()));
-        let answer = wire::serve_with(&mut self.kernel, things, &channel.actor, &frame);
+        let shelf = self
+            .shelf
+            .as_deref()
+            .map(|shelf| (shelf, &mut searching as &mut dyn FnMut()));
+        let answer = wire::serve_with(&mut self.kernel, things, shelf, &channel.actor, &frame);
         let sent = channel
             .answers
             .as_ref()
