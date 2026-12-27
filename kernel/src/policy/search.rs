@@ -183,6 +183,40 @@ impl Policy {
     }
 }
 
+/// What is held for an operator unless its actor carries a mark is not written out unheld
+/// for one that does: a mark is not a way out of being held. As for messages. Nor is
+/// size: what a rule holds is not let out unheld by a later one for being made larger.
+pub(super) fn held_out(policy: &Policy, found: &mut Vec<Finding>) {
+    let meet = |a: &super::Names, b: &super::Names| {
+        a.iter().any(|one| {
+            b.iter().any(|other| {
+                crate::model::type_matches(one, other) || crate::model::type_matches(other, one)
+            })
+        })
+    };
+    for (i, first) in policy.files_out.iter().enumerate() {
+        for (k, later) in policy.files_out.iter().enumerate().skip(i + 1) {
+            let same = !first.actors.is_disjoint(&later.actors) && meet(&first.types, &later.types);
+            if same && !first.not_with.is_empty() && first.hold && !later.hold {
+                found.push(Finding {
+                    code: "weaker-after",
+                    text: format!(
+                        "allow.file_out[{k}]: lets out unheld what allow.file_out[{i}] holds, for an actor that carries what that rule names"
+                    ),
+                });
+            }
+            if same && first.hold && !later.hold && later.max_bytes > first.max_bytes {
+                found.push(Finding {
+                    code: "weaker-after",
+                    text: format!(
+                        "allow.file_out[{k}]: lets out unheld, when it is made larger, what allow.file_out[{i}] holds"
+                    ),
+                });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +231,45 @@ mod tests {
             .into_iter()
             .map(|finding| finding.code)
             .collect()
+    }
+
+    #[test]
+    fn a_rule_that_lets_out_unheld_what_one_before_it_holds_is_named_with_the_one_it_weakens() {
+        let rule = |hold: bool, not_with: &[&str]| crate::policy::FileOutRule {
+            actors: Names::from(["worker".to_string()]),
+            types: Names::from(["text/plain".to_string()]),
+            max_bytes: 9,
+            not_with: not_with.iter().map(|label| label.to_string()).collect(),
+            hold,
+        };
+        let mut policy = super::super::parse_policy(&json!({"version": 1})).unwrap();
+        // The third lets out unheld what the second holds; the first holds no one back for a mark.
+        policy.files_out = vec![
+            rule(true, &[]),
+            rule(true, &["untrusted:*"]),
+            rule(false, &[]),
+        ];
+        let mut found = Vec::new();
+        held_out(&policy, &mut found);
+        let texts: Vec<&str> = found.iter().map(|finding| finding.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["allow.file_out[2]: lets out unheld what allow.file_out[1] holds, for an actor that carries what that rule names"]
+        );
+        // Made larger, a thing would go by a later rule that takes larger ones: that is a way out too.
+        policy.files_out = vec![rule(true, &[]), rule(true, &[]), rule(false, &[])];
+        policy.files_out[2].max_bytes = 10;
+        let mut found = Vec::new();
+        held_out(&policy, &mut found);
+        let texts: Vec<&str> = found.iter().map(|finding| finding.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "allow.file_out[2]: lets out unheld, when it is made larger, what allow.file_out[0] holds",
+                "allow.file_out[2]: lets out unheld, when it is made larger, what allow.file_out[1] holds"
+            ]
+        );
+        assert_eq!(found[0].code, "weaker-after");
     }
 
     #[test]
