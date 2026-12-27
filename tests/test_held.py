@@ -107,3 +107,11 @@ def test_a_run_packed_from_toml_names_where_what_is_held_is_shown(tmp_path: Path
         (tmp_path / "run.toml").write_text(run.format(held=wrong), encoding="utf-8")
         assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "again.json")]) == 2
         assert "'held' is a directory" in capsys.readouterr().err
+    # So with where the texts a run keeps to be read are.
+    (tmp_path / "run.toml").write_text(run.format(held='knowledge = "knowledge"'), encoding="utf-8")
+    assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "run.json")]) == 0
+    assert json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))["knowledge"] == "knowledge"
+    for wrong in ("knowledge = 5", 'knowledge = ""'):
+        (tmp_path / "run.toml").write_text(run.format(held=wrong), encoding="utf-8")
+        assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "again.json")]) == 2
+        assert "'knowledge' is a directory" in capsys.readouterr().err
