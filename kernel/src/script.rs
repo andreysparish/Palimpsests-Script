@@ -134,6 +134,7 @@ fn shape(name: &str) -> Option<Shape> {
                 ("fail_give", Flag),
                 ("fail_leave", Flag),
                 ("fail_left", Flag),
+                ("no_leave", Flag),
             ],
         ),
         _ => return None,
@@ -297,7 +298,10 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
         }
         "emit" => kernel
             .emit(text(op, "actor")?, text(op, "name")?, text(op, "digest")?)
-            .map(|written| json!(written)),
+            .map(|left| match left {
+                crate::kernel::files::Left::As(written) => json!(written),
+                crate::kernel::files::Left::Held(hold) => json!(hold),
+            }),
         "refuse_thing" => Err(kernel.refuse_thing(text(op, "actor")?, text(op, "reason")?)),
         "approve" => kernel
             .approve(id(op, "hold")?, text(op, "operator")?)
@@ -415,6 +419,7 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 .get("fail_left")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            journal.no_leave = op.get("no_leave").and_then(Value::as_bool).unwrap_or(false);
             Ok(Value::Null)
         }
         "watchdog_stop" => {
