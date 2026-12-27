@@ -147,6 +147,18 @@
     "thing_left": {
       "says": "A thing an actor holds was written out of the run as a file: the name asked for, the name it was written under (\"as\"), what the actor was marked with at the time, and the rule that allowed it.",
       "fields": {"actor": "text", "as": "text", "digest": "digest", "labels": "texts", "name": "text", "rule": "count", "size": "count", "type": "text"}
+    },
+    "file_out_held": {
+      "says": "A thing an actor asked to have written out as a file was allowed and is held for an operator under that hold's number: nothing is written until it is let go. What the actor was marked with when it asked, and the rule that allowed it.",
+      "fields": {"actor": "text", "digest": "digest", "hold": "count", "labels": "texts", "name": "text", "rule": "count", "size": "count", "type": "text"}
+    },
+    "file_out_released": {
+      "says": "An operator let a held thing be written out; the event after says that it left, and under which name, unless the journal failed between.",
+      "fields": {"hold": "count", "operator": "text"}
+    },
+    "file_out_rejected": {
+      "says": "A held thing was not let be written out: by an operator, or because it could not be written when one let it go.",
+      "fields": {"hold": "count", "operator": "text", "reason": "text"}
     }
   }
 }
