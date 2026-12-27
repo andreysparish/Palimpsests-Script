@@ -760,7 +760,33 @@ impl<J: Journal> Broker<J> {
 
     pub fn approve(&mut self, hold: i64, operator: &str) -> Result<(), Error> {
         self.pulse();
-        self.kernel.approve(hold, operator)
+        // A thing that waits to be written out is made ready first: that is the long part,
+        // and the kernel is said to be alive through it. Whether it leaves is the kernel's to say.
+        let waits = self
+            .kernel
+            .leaving()
+            .into_iter()
+            .find(|held| held.0 == hold);
+        let digest = waits.map(|(_, thing)| thing.digest.clone());
+        let ready = digest.zip(self.things.clone());
+        if let Some((digest, things)) = &ready {
+            let link = &mut self.link;
+            let _ = things.ready(digest, &mut || {
+                if let Some(link) = link.as_mut() {
+                    link.beat();
+                }
+            });
+        }
+        let done = self.kernel.approve(hold, operator);
+        if let (Err(_), Some((digest, things))) = (&done, &ready) {
+            things.unready(digest);
+        }
+        done
+    }
+
+    /// Where a thing is kept, in a run that keeps things: for an operator to read it there.
+    pub fn thing_at(&self, digest: &str) -> Option<std::path::PathBuf> {
+        self.things.as_ref().map(|things| things.kept_at(digest))
     }
 
     pub fn reject(&mut self, hold: i64, operator: &str) -> Result<(), Error> {
