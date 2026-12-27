@@ -31,6 +31,7 @@ from faults_library import LIBRARY
 from faults_limits import LIMITS
 from faults_made import MADE
 from faults_search import SEARCH
+from faults_shelf import SHELF
 from faults_things import THINGS
 
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
@@ -1042,6 +1043,7 @@ FAULTS = [
     *LABELS,
     *HELD,
     *SEARCH,
+    *SHELF,
 ]
 
 
@@ -1051,12 +1053,14 @@ NEAREST = {
     "head": ["--lib", "--test", "head", "--test", "keyed"],
     "key": ["--lib", "--test", "keyed"],
     "profile": ["--lib", "--test", "profiled", "--test", "vectors"],
-    "wire": ["--lib", "--test", "wire", "--test", "things", "--test", "files"],
-    "broker": ["--test", "broker", "--test", "fallback", "--test", "files"],
+    "wire": ["--lib", "--test", "wire", "--test", "things", "--test", "files", "--test", "shelf"],
+    "broker": ["--test", "broker", "--test", "fallback", "--test", "files", "--test", "shelf"],
     "watch": ["--test", "watch"],
     "run": [
         "--test",
         "held",
+        "--test",
+        "shelf",
         "--test",
         "run",
         "--test",
@@ -1080,7 +1084,8 @@ NEAREST = {
     "kernel/files": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
     "held": ["--lib", "--test", "held"],
     "place": ["--lib", "--test", "held", "--test", "run"],
-    "kernel/search": ["--test", "vectors"],
+    "kernel/search": ["--test", "vectors", "--test", "shelf"],
+    "shelf": ["--lib", "--test", "shelf"],
     "policy/search": ["--test", "vectors"],
     "kernel/labels": ["--test", "vectors", "--test", "api"],
     "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
