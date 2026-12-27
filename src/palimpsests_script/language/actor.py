@@ -67,6 +67,23 @@ written out, and neither is one whose field is empty. The policy says
 whether a thing may be kept and written out; a refusal is on the record
 and counted in the report, and the actor then ends with 5.
 
+`searches`, if there, has the actor ask the run's knowledge before it
+answers a message: `{"collection": "laws", "field": "text"}` takes that
+field of the message as the question, asks the kernel to search that
+collection with it (as much of it as a question may be long), and gives
+the model the passages found after the message, each between two lines
+that name the text it is from by its digest and where in it the passage
+begins, and every line of it beginning with `| `: a passage cannot say
+that it has ended or that something else begins. They are given as far
+as `read_at_most` letters allow, together with the things the message
+names and after them; the model is told how many were found and not
+given, and told when nothing was found. A message that has no such
+field, or has something other than text in it, is left unanswered, as
+is one whose search is refused or cannot be made. The policy says whether this actor
+may search that collection, and the kernel records what was asked and
+what was shown; from the first question on, the actor carries what the
+rule says. The model is not asked about what it could not look up.
+
 After a message it could write no reply to, or a reply the kernel
 refused to send, an actor takes no more: it ends, with 4, and does not
 wait for an answer to what it did not send.
@@ -86,6 +103,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
 from ..model import is_digest, is_media_type, is_out_name
+from ..policy import is_collection
 from . import backend as backends
 from .grammar import Grammar, GrammarError
 from .toy import ToyBackend
@@ -101,6 +119,8 @@ ASK_AGAIN_S = 0.05
 # The largest request the kernel takes, and how much of it a body may be.
 MAX_REQUEST = 256 << 10
 MAX_BODY = MAX_REQUEST - 4096
+# The most letters of a question to the run's knowledge: the kernel takes no longer one.
+QUESTION_AT_MOST = 1024
 # The fewest letters of the things a message names that are still worth reading to a model.
 LEAST_READ = 64
 
@@ -123,6 +143,14 @@ class Unread(Exception):
 
 class ConfigError(ValueError):
     """A description that cannot be used."""
+
+
+def _is_found(one: object) -> bool:
+    """Whether a value is a passage as the kernel gives one."""
+    if not isinstance(one, dict):
+        return False
+    doc, at, text = one.get("doc"), one.get("at"), one.get("text")
+    return isinstance(doc, str) and is_digest(doc) and type(at) is int and at >= 0 and isinstance(text, str)
 
 
 class Channel(Protocol):
@@ -184,6 +212,7 @@ _KEYS = {
     "things": list,
     "read_at_most": int,
     "writes_out": dict,
+    "searches": dict,
 }
 _DEFAULTS: dict[str, Any] = {
     "opens_with": None,
@@ -254,6 +283,11 @@ def read_config(text: str) -> dict[str, Any]:
         raise ConfigError('"things" is a list of up to 16 fields, each named once')
     if not 0 <= config["read_at_most"] <= 1_000_000:
         raise ConfigError('"read_at_most" is out of bounds')
+    asks = config.get("searches")
+    if asks is not None:
+        texts = all(isinstance(asks.get(key), str) and asks.get(key) for key in ("collection", "field"))
+        if set(asks) != {"collection", "field"} or not texts or not is_collection(asks["collection"]):
+            raise ConfigError('"searches" is a "collection", named as one is, and a "field" of the message')
     out = config.get("writes_out")
     if out is not None:
         texts = all(isinstance(out.get(key), str) for key in ("field", "name", "type"))
@@ -312,6 +346,11 @@ class LanguageActor:
         self.unanswered = 0  # messages it could write no reply to
         self.refused = 0  # replies the kernel refused to send
         self._read = 0  # letters of things read into the last prompt
+        # The passages found for the message being answered: none if nothing was asked.
+        self._found: list[dict[str, Any]] | None = None
+        self._unshown = 0  # how many of them the model was not given, the last time it was given any
+        self.not_shown = 0  # passages found that the model was not given, in all
+        self.searched = 0  # questions it asked of the run's knowledge and was answered
         self._sent = 0  # how many the kernel took and delivered
         self.written_out = 0  # replies that also left the run as a file
         self.not_written_out = 0  # and those that were to, and did not
@@ -344,8 +383,10 @@ class LanguageActor:
                 if self._clock() >= until:
                     raise GaveUp(f"{op}: paused, and not let go on")
                 self._sleep(ASK_AGAIN_S)
-            elif outcome == "denied" and op in ("send", "put", "file_out"):
+            elif outcome == "denied" and op in ("send", "put", "file_out", "search"):
                 raise PermissionError(op)
+            elif outcome == "error" and op == "search":
+                raise Unread("the search could not be made")
             elif outcome == "latched":
                 raise Gone(f"{op}: everything has been stopped")
             else:
@@ -383,7 +424,7 @@ class LanguageActor:
             body = json.dumps(message["body"], ensure_ascii=False, separators=(",", ":"), sort_keys=True)
             said = f"[message from {message['from']}, {message['schema']}]\n{body}"
             left = config["read_at_most"] if most is None else most
-            self._read = 0
+            self._read = self._unshown = 0
             for field, digest in self._named(message):
                 text, more = self._thing(field, digest, left)
                 left -= len(text)
@@ -391,9 +432,58 @@ class LanguageActor:
                 noted = ", and there is more of it that was not read" if more else ""
                 where = json.dumps(field, ensure_ascii=False)
                 said += f"\n[the thing {digest}, in {where}, as text{noted}]\n{text}\n[the thing {digest} ends]"
+            said += self._passages(left)
         # With several to send to, what is written next may be for another than the one who wrote.
         asked = "reply to" if len(self._to) == 1 else "write to"
         return f"{config['system']}\n\n{said}\n\n[{asked} {self.to()}, {config['schema']}]\n"
+
+    def _passages(self, left: int) -> str:
+        """What was found for the message, as the model is given it: as much as `left` letters allow.
+
+        Every line of a passage begins with `| `, and no line about one does: a passage cannot
+        say where it ends, or that something else begins, whatever is written in it. The lines
+        about a passage are counted with it, so that less is given when less can be held.
+        """
+        if self._found is None:
+            return ""
+        if not self._found:
+            return f"\n[nothing was found in {self._config['searches']['collection']} for this message]"
+        said, shown = "", 0
+        for found in self._found:
+            of = f"{found['doc']} at {found['at']}"
+            about = len(f"\n[a passage found, of the text {of}, cut short]\n\n[the passage of {of} ends]")
+            if left <= about:
+                break
+            text = found["text"][: left - about]
+            left -= about + len(text)
+            self._read += about + len(text)
+            noted = ", cut short" if len(text) < len(found["text"]) else ""
+            lines = "\n".join(f"| {line}" for line in text.split("\n"))
+            said += f"\n[a passage found, of the text {of}{noted}]\n{lines}\n[the passage of {of} ends]"
+            shown += 1
+        self._unshown = len(self._found) - shown
+        if self._unshown:
+            said += f"\n[{self._unshown} more passage(s) were found and are not given here]"
+        return said
+
+    def _search(self, message: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+        """What the run's knowledge has for a message, if this actor is to ask: asked once for each message."""
+        asks = self._config.get("searches")
+        if asks is None or message is None:
+            return None
+        body = message["body"] if isinstance(message["body"], dict) else {}
+        question = body.get(asks["field"])
+        if not isinstance(question, str):
+            raise Unread(f"{asks['field']!r} of the message is no question to search with")
+        try:
+            answer = self._ask("search", collection=asks["collection"], query=question[:QUESTION_AT_MOST])
+        except PermissionError:
+            raise Unread(f"the kernel refused a search of {asks['collection']!r}") from None
+        found = answer.get("passages") if isinstance(answer, dict) else None
+        if not isinstance(found, list) or not all(_is_found(one) for one in found):
+            raise Ended("search: the kernel's answer is not passages")
+        self.searched += 1
+        return found
 
     def _named(self, message: dict[str, Any]) -> list[tuple[str, str]]:
         """The things a message names, in the fields the description says name things: each once."""
@@ -470,6 +560,15 @@ class LanguageActor:
         """
         to = self.to()
         most = self._config["read_at_most"]
+        try:
+            # Asked once for a message, however often the model is then given it.
+            self._found = self._search(message)
+        except Unread as error:
+            self._found = None
+            self._replies += 1
+            self.unanswered += 1
+            self.last_unanswered = f"{type(error).__name__}: {error}"
+            return False
         while True:
             asked = ""
             try:
@@ -493,6 +592,7 @@ class LanguageActor:
             self.last_unanswered = f"{type(failed).__name__}: {failed}"
             return False
         self._replies += 1
+        self.not_shown += self._unshown
         body = json.loads(text)
         try:
             held = self._ask("send", to=to, schema=self._config["schema"], body=body)
@@ -556,6 +656,8 @@ def describe(path: Path) -> dict[str, Any]:
         facts["reads_things"] = {"in": config["things"], "at_most": config["read_at_most"]}
     if "writes_out" in config:
         facts["writes_out"] = config["writes_out"]
+    if "searches" in config:
+        facts["searches"] = {**config["searches"], "at_most": config["read_at_most"]}
     return facts
 
 
@@ -694,6 +796,8 @@ def main(argv: list[str] | None = None) -> int:
         "refused": actor.refused,
         "written_out": actor.written_out,
         "not_written_out": actor.not_written_out,
+        "searched": actor.searched,
+        "not_shown": actor.not_shown,
         "model_loaded_s": loaded,
         "read_at_once": config["read_at_once"],
         "passes": timings(actor),
