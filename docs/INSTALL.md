@@ -272,6 +272,66 @@ pscript held desk/held --reject 8-0b61e4aa --as andrii
 
 The actor's manifest needs an input port for the schema of the rule.
 
+### What a run keeps to be read
+
+Texts an actor may search, and where its process is confined may not
+read otherwise: a company's rules, notes, what was decided before. In
+`run.toml`:
+
+```
+knowledge = "knowledge"
+```
+
+and in the policy, who may search which collection:
+
+```
+[[allow.search]]
+actor = ["analyst"]
+collection = "laws"
+labels = ["law"]
+max_passages = 4
+```
+
+- A collection is a directory of its name in that directory
+  (`knowledge/laws/`); its texts are the files there ending in `.txt` or
+  `.md`, in UTF-8. Anything else there is passed over, and the run says
+  what it passed over when it begins. A document of another kind is made
+  a text first (`pscript-pdf-text`, `pscript-docx-text`,
+  `pscript-xlsx-text`).
+- The run reads the texts once, when it begins, and says how many it
+  read. A text put there later is read by the next run. A run does not
+  begin if a collection the policy names is not there, or if there is
+  more than a run keeps: a text of at most 16 MiB; all the collections
+  together at most 64 MiB in at most 20,000 texts, with at most
+  2,000,000 different words. Count on three to five times the texts'
+  size in memory for texts as people write them, and on no more than
+  about 0.7 GB whatever the texts; and on ten to thirty seconds to read
+  the most a run keeps.
+  Texts are best written with each letter as one letter (the form
+  called NFC): a letter written as a letter and a mark is not found by
+  the letter written as one.
+- An actor asks with `{"op": "search", "collection": "laws", "query":
+  "..."}` and is given passages: each the digest of the file it is from,
+  the byte it begins at, and its text. The journal says who asked what
+  (`search_asked`) and which documents each was shown
+  (`search_answered`); what was asked and what was shown are kept among
+  the bodies, if the run keeps them: give an actor that searches a
+  budget of `searches`, or what it asks fills the disk. The text of a
+  passage is the file's as it is, whatever characters it holds. An
+  answer with no passages marks the one who asked all the same. If the
+  policy lets collections be searched and the run names no `knowledge`,
+  the run begins, and every search is recorded as failed.
+- The search is by words, not by meaning: the passages that have the
+  question's words, rarer words counting for more. A long word is also
+  found in its other forms.
+- One who was answered carries the rule's `labels` and
+  `untrusted:search:<collection>` from then on, and calls no tool: a
+  text put where a search finds it is a way to steer a model, and what
+  such a model then does is held to the rules for what it carries.
+  `returns_untrusted = false` on the rule is for a collection whose
+  every text an operator has read and vouches for.
+- Give the directory to no actor: a run that would does not begin.
+
 ### Files an actor cannot read as they are
 
 A rule can have a file made into something else before it comes in, by a
