@@ -96,6 +96,54 @@ def test_a_file_comes_in_and_goes_out(files):
     assert left.fields["as"] == "copy.md" and left.fields["type"] == "text/markdown"
 
 
+def test_a_file_its_rule_holds_waits_for_an_operator():
+    held = {**POLICY, "allow": {**POLICY["allow"], "file_out": [{**POLICY["allow"]["file_out"][0], "hold": True}]}}
+    kernel, journal = build(held, ACTORS)
+    kernel.start()
+    kernel.arrive("notes.md", d(1), "text/markdown", 10)
+    kernel.recv("worker")
+    # A number, and nothing written: what waits is known as it was asked for.
+    assert kernel.emit("worker", "copy.md", d(1)) == 0
+    assert kinds(journal)[-1] == j.FILE_OUT_HELD and j.THING_LEFT not in kinds(journal)
+    waits = {"actor": "worker", "digest": d(1), "name": "copy.md", "type": "text/markdown", "size": 10}
+    assert kernel.leaving() == {0: {**waits, "labels": ["untrusted:@in"], "rule": 0}}
+    # What is given is not the kernel's own: changed, it changes nothing.
+    kernel.leaving()[0]["name"] = "other.md"
+    assert kernel.emit("worker", "second.md", d(1)) == 1
+    # Its actor lets go of it: it waits all the same, and is kept for that.
+    kernel.drop_thing("worker", d(1))
+    assert not kernel.holds("worker", d(1))
+    # An operator is named in text, for a thing as for a message.
+    for answer in (kernel.approve, kernel.reject):
+        with pytest.raises(ScriptError, match="operator calls take text"):
+            answer(0, 5)
+    kernel.approve(0, "op-1")
+    assert kinds(journal)[-2:] == [j.FILE_OUT_RELEASED, j.THING_LEFT]
+    left = journal.events[-1].fields
+    assert (left["name"], left["as"], left["labels"], left["rule"]) == ("copy.md", "copy.md", ["untrusted:@in"], 0)
+    assert journal.events[-2].fields == {"hold": 0, "operator": "op-1"}
+    kernel.reject(1, "op-2")
+    assert journal.events[-1].fields == {"hold": 1, "operator": "op-2", "reason": "operator"}
+    assert kernel.leaving() == {} and kinds(journal).count(j.THING_LEFT) == 1
+    for answer in (kernel.approve, kernel.reject):
+        with pytest.raises(ScriptError, match="no held message 1"):
+            answer(1, "op-1")
+    # What waits is kept by the run, though its actor lets go of it: until it is answered.
+    keeps = {**held, "allow": {**held["allow"], "thing": [{"actor": "worker", "types": "text/*", "max_bytes": 100}]}}
+    kernel, journal = build(keeps, ACTORS)
+    kernel.start()
+    kernel.put("worker", d(2), "text/plain", 10)
+    assert kernel.emit("worker", "made.txt", d(2)) == 0
+    kernel.drop_thing("worker", d(2))
+    assert not kernel.holds("worker", d(2)) and kernel.held(d(2))
+    kernel.reject(0, "op-1")
+    assert not kernel.held(d(2))
+    # A rule that holds is another policy than one that does not, and says so only if it does.
+    assert parse_policy(held).digest() != parse_policy(POLICY).digest()
+    unheld = {**POLICY, "allow": {**POLICY["allow"], "file_out": [{**POLICY["allow"]["file_out"][0], "hold": False}]}}
+    assert parse_policy(unheld).digest() == parse_policy(POLICY).digest()
+
+
 def test_a_file_that_may_not_come_in_is_refused_on_the_record(files):
     kernel, journal = files
     refused = [
