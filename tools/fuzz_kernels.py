@@ -47,14 +47,42 @@ KINDS = [
     "journal_recovered",
     "board_read",
     "tool_call",
+    "search_asked",
+    "search_answered",
     "actor_exit",
     "run_ended",
 ]
 VALUES = [0, 1, -1, "x", "ю", True, None, [], [1, {"a": None}], {"k": "v"}, 0.5, 2**63, -(2**63), '\u0001"\\']
 
+# Who may ask what of the run's knowledge, and what an answer may be.
+SEARCH = [
+    {"actor": ["worker", "planner"], "collection": "laws", "labels": ["mark"], "max_passages": 2},
+    {"actor": ["reader", "worker"], "collection": "notes", "returns_untrusted": False},
+]
+COLLECTIONS = ["laws", "notes", "web", "Laws", ""]
+PASSAGES = [
+    {"doc": d(1), "at": 0, "text": "one"},
+    {"doc": d(2), "at": 7, "text": "ю"},
+    {"doc": d(1), "at": -1, "text": "x"},
+    {"doc": d(1)[:5], "at": 0, "text": "x"},
+    {"doc": d(1), "at": 0, "text": "x", "more": 1},
+    {"doc": d(1), "at": 0.5, "text": "x"},
+    {"doc": d(1), "at": 0},
+    "x",
+    None,
+]
+
 POLICIES = [
     POLICY,
     HELD,
+    changed(
+        allow__search=SEARCH,
+        stop=[
+            *POLICY["stop"],
+            {"when": {"budget": "searches", "over": 2, "window_ms": 1000}, "target": "worker", "level": "stop"},
+        ],
+    ),
+    changed(allow__search=SEARCH),
     changed(
         stop=[
             *POLICY["stop"],
@@ -114,6 +142,19 @@ def one_op(rng: random.Random) -> dict:
         }
     if roll < 0.50:
         return {"op": "board_read", "actor": actor, "area": pick(AREAS), "key": pick(["value", "a", "b"])}
+    if roll < 0.57 and rng.random() < 0.5:
+        how = rng.random()
+        if how < 0.5:
+            asked = {"op": "search", "actor": pick(["worker", "planner", actor]), "collection": pick(COLLECTIONS)}
+            return {**asked, "query": pick(["what", "", "ю" * 1025])}
+        if how < 0.9:
+            found = [pick(PASSAGES[:2]) if rng.random() < 0.85 else pick(PASSAGES) for _ in range(rng.randrange(4))]
+            return {
+                "op": "search_answer",
+                "ask": rng.randrange(8),
+                "passages": found if rng.random() < 0.95 else pick(VALUES),
+            }
+        return {"op": "search_fail", "ask": rng.randrange(8), "reason": pick(["not there", "", "r" * 1025])}
     if roll < 0.57:
         return {"op": "tool_call", "actor": pick(["worker", actor]), "tool": pick(TOOLS), "args": table(rng)}
     if roll < 0.62:
@@ -171,6 +212,7 @@ REPAIR = [
 
 
 COUNTERS = ["steps", "steps", "steps", "denials", "messages", "board_reads", "tool_calls", "signals", "stop_requests"]
+COUNTERS += ["searches"]
 
 
 def budgeted(rng: random.Random) -> dict:
@@ -185,7 +227,7 @@ def budgeted(rng: random.Random) -> dict:
         when = {"budget": rng.choice(COUNTERS), "over": rng.choice([1, 1, 2, 3, 5, 8]), "window_ms": window}
         stops.append({"when": when, "target": target, "level": level})
     rng.shuffle(stops)
-    return changed(stop=stops)
+    return changed(stop=stops, allow__search=SEARCH)
 
 
 THING_POLICY, THING_ACTORS = made_parts(POLICY, actor)
