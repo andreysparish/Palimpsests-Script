@@ -236,6 +236,8 @@ class Kernel(Files, Search):
             a: ({UNTRUSTED_PREFIX + a} if m.reads_untrusted else set()) for a, m in self.actors.items()
         }
         self._held: dict[int, _Held] = {}
+        # The things that wait for an operator before they are written out, each by its hold's number.
+        self._leaving: dict[int, dict[str, object]] = {}
         self._calls: dict[int, _OpenCall] = {}
         # Questions to the run's knowledge that were let through and not answered yet: who asked, by which rule.
         self._asks: dict[int, tuple[str, int]] = {}
@@ -723,8 +725,12 @@ class Kernel(Files, Search):
         return known is not None and known[2]
 
     def held(self, digest: str) -> bool:
-        """Whether a thing is held: by an actor, or by the run for the actor a file that came in is for."""
-        return any(held[digest][2] for held in self._holds.values() if digest in held)
+        """Whether a thing is held: by an actor, or by the run for the actor a file that came in is for.
+
+        Or it waits for an operator before it is written out: what waits is kept, though its actor let go of it.
+        """
+        by_an_actor = any(held[digest][2] for held in self._holds.values() if digest in held)
+        return by_an_actor or any(thing["digest"] == digest for thing in self._leaving.values())
 
     def _things_fault(self, sender: str, schema: str, body: Mapping[str, object]) -> str | None:
         """Why the things a body names cannot be sent by this actor, in fixed words; None if they can."""
@@ -789,6 +795,8 @@ class Kernel(Files, Search):
         return held
 
     def approve(self, hold_id: int, operator: str) -> None:
+        if _is_id(hold_id) and hold_id in self._leaving:
+            return self._let_leave(hold_id, operator)
         held = self._take_held(hold_id, operator)
         self._record(j.MESSAGE_RELEASED, {"hold": hold_id, "operator": operator})
         del self._held[hold_id]
@@ -797,6 +805,8 @@ class Kernel(Files, Search):
     def reject(self, hold_id: int, operator: str) -> None:
         self._serving()
         self._operator(operator)
+        if _is_id(hold_id) and hold_id in self._leaving:
+            return self._keep_back(hold_id, operator)
         if not _is_id(hold_id) or hold_id not in self._held:
             raise ScriptError(f"no held message {hold_id}")
         self._record(j.MESSAGE_REJECTED, {"hold": hold_id, "operator": operator, "reason": "operator"})
