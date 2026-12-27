@@ -299,3 +299,42 @@ fn only_what_a_rule_can_act_on_is_kept_and_only_as_long_as_it_looks_back() {
     assert_eq!(k.counted("safe", "tool_calls"), 0);
     assert_eq!(k.state_of("safe"), Some(ActorState::Running));
 }
+
+#[test]
+fn a_thing_that_waits_to_be_written_out_is_kept_though_its_actor_lets_go_of_it() {
+    use pscript_kernel::kernel::files::Left;
+    let policy = parse_policy(&json!({
+        "version": 1,
+        "allow": {
+            "thing": [{"actor": "a", "types": "text/plain", "max_bytes": 100}],
+            "file_out": [{"actor": "a", "types": "text/plain", "max_bytes": 100, "hold": true}],
+        },
+    }))
+    .unwrap();
+    let actors = [parse_manifest(&json!({"actor": {"id": "a", "class": "deliberative"}})).unwrap()];
+    let journal = MemoryJournal::default();
+    let mut k = Kernel::new(policy, actors.into(), journal, Box::new(|| 0)).unwrap();
+    k.start().unwrap();
+    let digest = "ab".repeat(32);
+    k.put("a", &digest, "text/plain", 10).unwrap();
+    assert!(k.leaving().is_empty());
+    assert_eq!(k.emit("a", "report.txt", &digest).unwrap(), Left::Held(0));
+    k.drop_thing("a", &digest).unwrap();
+    // Whoever keeps the run's things asks this before it forgets one.
+    assert!(!k.holds("a", &digest) && k.held(&digest));
+    let waits = k.leaving();
+    assert_eq!(waits.len(), 1);
+    assert_eq!((waits[0].0, waits[0].1.name.as_str()), (0, "report.txt"));
+    // An operator is named in text of a text's length, for a thing as for a message.
+    let long = "o".repeat(1025);
+    assert!(matches!(k.approve(0, &long), Err(Error::Script(_))));
+    assert!(matches!(k.reject(0, &long), Err(Error::Script(_))));
+    k.approve(0, "op-1").unwrap();
+    assert!(!k.held(&digest) && k.leaving().is_empty());
+    // Asked for again by one that holds it no longer: refused, and nothing waits.
+    assert!(matches!(
+        k.emit("a", "report.txt", &digest),
+        Err(Error::Denied { .. })
+    ));
+    assert!(matches!(k.approve(0, "op-1"), Err(Error::Script(_))));
+}
