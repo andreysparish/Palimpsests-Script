@@ -30,6 +30,7 @@ from faults_labels import LABELS
 from faults_library import LIBRARY
 from faults_limits import LIMITS
 from faults_made import MADE
+from faults_out import OUT
 from faults_search import SEARCH
 from faults_shelf import SHELF
 from faults_things import THINGS
@@ -85,8 +86,8 @@ FAULTS = [
     ),
     (
         "kernel",
-        "        self.serving()?;\n        Self::operator(&[operator])?;\n        if !self.run.held.contains_key",
-        "        self.serving()?;\n        if !self.run.held.contains_key",
+        "        self.serving()?;\n        Self::operator(&[operator])?;\n        if self.run.leaving.contains_key",
+        "        self.serving()?;\n        if self.run.leaving.contains_key",
     ),
     ("kernel", "        Self::operator(&[operator, target, why])?;", ""),
     ("kernel", "        Self::operator(&[operator, target])?;", ""),
@@ -1044,6 +1045,7 @@ FAULTS = [
     *HELD,
     *SEARCH,
     *SHELF,
+    *OUT,
 ]
 
 
@@ -1053,8 +1055,8 @@ NEAREST = {
     "head": ["--lib", "--test", "head", "--test", "keyed"],
     "key": ["--lib", "--test", "keyed"],
     "profile": ["--lib", "--test", "profiled", "--test", "vectors"],
-    "wire": ["--lib", "--test", "wire", "--test", "things", "--test", "files", "--test", "shelf"],
-    "broker": ["--test", "broker", "--test", "fallback", "--test", "files", "--test", "shelf"],
+    "wire": ["--lib", "--test", "wire", "--test", "things", "--test", "files", "--test", "shelf", "--test", "held"],
+    "broker": ["--test", "broker", "--test", "fallback", "--test", "files", "--test", "shelf", "--test", "held"],
     "watch": ["--test", "watch"],
     "run": [
         "--test",
@@ -1086,7 +1088,7 @@ NEAREST = {
     "place": ["--lib", "--test", "held", "--test", "run"],
     "kernel/search": ["--test", "vectors", "--test", "shelf"],
     "shelf": ["--lib", "--test", "shelf"],
-    "policy/search": ["--test", "vectors"],
+    "policy/search": ["--lib", "--test", "vectors"],
     "kernel/labels": ["--test", "vectors", "--test", "api"],
     "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
     "bin/pscript-launch": ["--test", "run", "--test", "limits"],
