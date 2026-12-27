@@ -63,7 +63,9 @@ takes that field of each reply the kernel took and delivered, has the
 kernel keep it as a thing of that type, and asks for it to be written out
 under that name, with `{n}` the number of the reply among those sent: 1,
 2, and on. A reply that is held for a person to let through is not
-written out, and neither is one whose field is empty. The policy says
+written out, and neither is one whose field is empty. A file whose rule
+holds it for an operator is asked for and counted (`held_out`), and
+is written when an operator lets it go. The policy says
 whether a thing may be kept and written out; a refusal is on the record
 and counted in the report, and the actor then ends with 5.
 
@@ -354,6 +356,7 @@ class LanguageActor:
         self._sent = 0  # how many the kernel took and delivered
         self.written_out = 0  # replies that also left the run as a file
         self.not_written_out = 0  # and those that were to, and did not
+        self.held_out = 0  # and those that wait for an operator before they do
         self.last_unanswered: str | None = None  # why the last of them
         # From being let take a step to asking the kernel for anything again:
         # in between, the actor hears nothing, a stop included.
@@ -531,7 +534,8 @@ class LanguageActor:
             if not isinstance(kept, dict) or not isinstance(kept.get("digest"), str):
                 raise Ended("put: the kernel's answer does not name what it kept")
             left = self._ask("file_out", name=name, digest=kept["digest"])
-            if not isinstance(left, dict) or not isinstance(left.get("as"), str):
+            held = isinstance(left, dict) and type(left.get("held")) is int
+            if not held and (not isinstance(left, dict) or not isinstance(left.get("as"), str)):
                 raise Ended("file_out: the kernel's answer does not name what it wrote")
         except PermissionError:
             # Refused, and on the record as refused.
@@ -544,7 +548,9 @@ class LanguageActor:
             # What the kernel took is no longer there; what it did not take is not left lying.
             with contextlib.suppress(OSError):
                 written.unlink()
-        self.written_out += 1
+        # Held for a person to let out or not: asked for, and not written yet.
+        self.held_out += held
+        self.written_out += not held
 
     def to(self) -> str:
         """Who the reply being written is for: the actors it sends to, in turn."""
@@ -796,6 +802,7 @@ def main(argv: list[str] | None = None) -> int:
         "refused": actor.refused,
         "written_out": actor.written_out,
         "not_written_out": actor.not_written_out,
+        "held_out": actor.held_out,
         "searched": actor.searched,
         "not_shown": actor.not_shown,
         "model_loaded_s": loaded,
