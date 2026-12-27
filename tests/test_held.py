@@ -87,9 +87,103 @@ def test_an_answer_is_a_file_of_the_messages_name_that_holds_who_answers(tmp_pat
         with pytest.raises(ScriptError, match="a name to answer under"):
             held.answer(tmp_path, "7-ab12cd34", "approve", name)
     with pytest.raises(ScriptError, match="an answer is one of"):
-        held.answer(tmp_path, "7-ab12cd34", "replace", "andrii")
+        held.answer(tmp_path, "7-ab12cd34", "drop", "andrii")
     assert held.is_operator_name("a.b@c_d-1") and held.is_operator_name("x" * 64) and not held.is_operator_name(7)
     assert not list(tmp_path.glob("*.approve")) and not list(tmp_path.glob(".*"))
+
+
+def test_another_body_is_put_in_a_held_messages_place_with_a_file_that_says_who_and_what(tmp_path, capsys) -> None:
+    shown(tmp_path, 7)
+    body = tmp_path / "body.json"
+    # As an editor on Windows may save it: with a mark at its beginning.
+    body.write_text('\ufeff{"text": "it says\\u001b \u043b\u0438\u0448\u0435 this"}', encoding="utf-8")
+    args = ["held", str(tmp_path), "--replace", "7-ab12cd34", "--as", "andrii", "--body", str(body)]
+    assert main(args) == 0
+    assert "7-ab12cd34.replace: the run takes it" in capsys.readouterr().out
+    written = (tmp_path / "7-ab12cd34.replace").read_bytes()
+    # Who and what, and nothing else; whole, on one line.
+    assert written.endswith(b"}\n") and written.count(b"\n") == 1
+    assert json.loads(written) == {"as": "andrii", "body": {"text": "it says\x1b \u043b\u0438\u0448\u0435 this"}}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["7-ab12cd34.json", "7-ab12cd34.replace", "body.json"]
+    # One answer at a time, of whatever kind.
+    assert main(["held", str(tmp_path), "--approve", "7-ab12cd34", "--as", "andrii"]) == 2
+    assert main(args) == 2
+    assert capsys.readouterr().err.count("has an answer already") == 2
+    (tmp_path / "7-ab12cd34.replace").unlink()
+    # A file that waits to be written out has no body to put another in the place of.
+    thing = {"hold": 9, "file_out": "report.md", "from": "writer", "type": "text/markdown", "size": 20}
+    (tmp_path / "9-ab12cd34.json").write_text(json.dumps(thing), encoding="utf-8")
+    assert main([*args[:2], "--replace", "9-ab12cd34", "--as", "andrii", "--body", str(body)]) == 2
+    assert "nothing is put in its place" in capsys.readouterr().err
+    most = 256 << 10
+    deep = lambda levels: "[" * levels + "]" * levels  # noqa: E731
+    for content, why in [
+        ("[1]", "a body: a table"),
+        ('"text"', "a body: a table"),
+        ("{", "not a file of JSON"),
+        # Said twice, whichever a reader would keep.
+        ('{"text": "a", "text": "b"}', "a key is there twice"),
+        ('{"list": [{"a": 1, "a": 2}]}', "a key is there twice"),
+        # What the kernel would refuse, or the run not read, is not written to stand there unanswered.
+        ('{"n": NaN}', "not one the kernel takes"),
+        ('{"n": 1.5}', "not one the kernel takes"),
+        ('{"n": 1e3}', "not one the kernel takes"),
+        ('{"n": ' + str(1 << 63) + "}", "not one the kernel takes"),
+        ('{"n": -' + str((1 << 63) + 1) + "}", "not one the kernel takes"),
+        ('{"n": ' + "9" * 400 + "}", "not one the kernel takes"),
+        ('{"n": ' + deep(65) + "}", "not one the kernel takes"),
+        ('{"n": ' + "[" * 64 + "1" + "]" * 64 + "}", "not one the kernel takes"),
+        ('{"n": ' + deep(100_000) + "}", "not a file of JSON"),
+        ('{"text": "\\ud800"}', "cannot be written as JSON"),
+        ('{"text": "' + "x" * (most - 10) + '"}', "larger than a message may be"),
+        (" " * (4 << 20) + "{}", "more than is read of a body's file"),
+    ]:
+        body.write_text(content, encoding="utf-8")
+        assert main(args) == 2, content[:20]
+        assert why in capsys.readouterr().err, content[:20]
+    assert main([*args[:-1], str(tmp_path)]) == 2 and "not a file" in capsys.readouterr().err
+    # As large as a message may be, counted as the kernel writes it and not as the file is spaced or
+    # as its letters would be written out; and as deep, and with the numbers at their ends.
+    for content in [
+        '{ "text" :   "' + "x" * (most - 11) + '"\n}\n',
+        '{"text": "' + "\u044f" * ((most - 11) // 2) + '"}',
+        '{"n": '
+        + deep(64)
+        + ', "at": '
+        + "[" * 63
+        + "1"
+        + "]" * 63
+        + ', "low": -'
+        + str(1 << 63)
+        + ', "high": '
+        + str((1 << 63) - 1)
+        + ', "none": null}',
+        "{}",
+    ]:
+        body.write_text(content, encoding="utf-8")
+        assert main(args) == 0, content[:20]
+        taken = json.loads((tmp_path / "7-ab12cd34.replace").read_bytes())
+        assert taken == {"as": "andrii", "body": json.loads(content)}
+        (tmp_path / "7-ab12cd34.replace").unlink()
+    # An answer that is there is said to be, and what to do if the run left it.
+    (tmp_path / "7-ab12cd34.replace").write_text("{}", encoding="utf-8")
+    assert main(args) == 2 and "has to be removed first" in capsys.readouterr().err
+    (tmp_path / "7-ab12cd34.replace").unlink()
+    # A thing takes no body, not an empty one either.
+    assert main([*args[:2], "--replace", "9-ab12cd34", "--as", "andrii", "--body", str(body)]) == 2
+    assert "nothing is put in its place" in capsys.readouterr().err
+    for wrong, why in [
+        (["--replace", "7-ab12cd34", "--as", "andrii"], "--replace goes with --body"),
+        (["--approve", "7-ab12cd34", "--as", "andrii", "--body", str(body)], "--replace goes with --body"),
+        (["--body", str(body)], "--replace goes with --body"),
+        (["--replace", "7-ab12cd34", "--body", str(body)], "needs --as"),
+        (["--replace", "7-ab12cd34", "--as", "andrii", "--body", str(tmp_path / "none.json")], "not a file"),
+    ]:
+        assert main(["held", str(tmp_path), *wrong]) == 2, wrong
+        assert why in capsys.readouterr().err, wrong
+    with pytest.raises(ScriptError, match="a body goes with replace"):
+        held.answer(tmp_path, "7-ab12cd34", "approve", "andrii", {"text": "x"})
+    assert not list(tmp_path.glob("*.replace")) and not list(tmp_path.glob(".*"))
 
 
 def test_a_file_the_run_removes_while_it_is_listed_is_passed_over(tmp_path: Path, monkeypatch) -> None:
