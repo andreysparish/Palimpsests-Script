@@ -21,7 +21,7 @@ HELD = [
         "        [0xff, 0xfe, rest @ ..] if rest.len() % 2 == 0 => {\n            let units",
         "        [0xff, 0xfe, rest @ ..] => {\n            let units",
     ),
-    ("held", "        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok()?,\n", ""),
+    ("held", "        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),\n", ""),
     # Only what is named as this names it is its own.
     (
         "held",
@@ -86,10 +86,10 @@ HELD = [
     ),
     (
         "held",
-        "            Ok(_) if bytes.len() as u64 <= ANSWER_AT_MOST => name_in(&bytes),",
-        "            Ok(_) => name_in(&bytes),",
+        "            .settled(file, ANSWER_AT_MOST, say)?\n            .and_then(|bytes| name_in(&bytes));",
+        "            .settled(file, REPLACEMENT_AT_MOST, say)?\n            .and_then(|bytes| name_in(&bytes));",
     ),
-    ("held", '            let done = if how == "approve" {', '            let done = if how != "approve" {'),
+    ("held", '                if how == "approve" {', '                if how != "approve" {'),
     (
         "held",
         "            // Taken or refused, it is answered: the answer is not come to again.\n            self.remove(&file, say);",
@@ -120,4 +120,104 @@ HELD = [
     ("run", '            kept.push((held, "what is held for an operator is shown", true));', ""),
     ("run", "        if let Some(held) = held.as_mut() {\n            held.look(&mut broker, &say);\n        }", ""),
     ("run", "    if let Some(held) = held.take() {\n        held.close(&say);\n    }", ""),
+    # Another body put in a held message's place.
+    (
+        "held",
+        'const ANSWERS: [&str; 3] = ["approve", "reject", "replace"];',
+        'const ANSWERS: [&str; 3] = ["approve", "reject", "replaced"];',
+    ),
+    ("held", "serde_json::Value::Object(said) if said.len() == 2 => said,", "serde_json::Value::Object(said) => said,"),
+    (
+        "held",
+        "serde_json::Value::Object(said) if said.len() == 2 => said,",
+        "serde_json::Value::Object(said) if said.len() >= 2 => said,",
+    ),
+    (
+        "held",
+        "serde_json::Value::Object(body) if is_operator_name(&name) => Some((name, body)),",
+        "serde_json::Value::Object(body) => Some((name, body)),",
+    ),
+    (
+        "held",
+        '    let name = said.get("as")?.as_str()?.to_string();\n    match said.remove("body")? {',
+        '    let name = said.get("as")?.to_string();\n    match said.remove("body")? {',
+    ),
+    (
+        "held",
+        "    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;",
+        "    let Once(said) = serde_json::from_slice(bytes).ok()?;",
+    ),
+    (
+        "held",
+        "        [0xff, 0xfe, ..] => None,\n",
+        "        [0xff, 0xfe, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),\n",
+    ),
+    ("held", "        if !(broker.kernel().waiting().iter()).any(|held| held.0 == hold) {", "        if false {"),
+    (
+        "held",
+        "        if !(broker.kernel().waiting().iter()).any(|held| held.0 == hold) {",
+        "        if (broker.kernel().waiting().iter()).any(|held| held.0 == hold) {",
+    ),
+    (
+        "held",
+        "        let Some(bytes) = self.settled(file, REPLACEMENT_AT_MOST, say)? else {",
+        "        let Some(bytes) = self.settled(file, ANSWER_AT_MOST, say)? else {",
+    ),
+    (
+        "held",
+        "        let done = broker.replace(hold, &name, body);\n        Some((name, done))",
+        "        let done = broker.approve(hold, &name);\n        Some((name, done))",
+    ),
+    (
+        "held",
+        "        let done = broker.replace(hold, &name, body);\n        Some((name, done))",
+        "        let done = broker.replace(hold + 1, &name, body);\n        Some((name, done))",
+    ),
+    (
+        "held",
+        '            let (name, done, did) = if how == "replace" {',
+        '            let (name, done, did) = if how == "replaced" {',
+    ),
+    ("held", "            Ok(_) if bytes.len() as u64 <= at_most => Some(bytes),", "            Ok(_) => Some(bytes),"),
+    (
+        "held",
+        "fs::File::open(&path).and_then(|from| from.take(at_most + 1).read_to_end(&mut bytes));",
+        "fs::File::open(&path).and_then(|from| from.take(at_most).read_to_end(&mut bytes));",
+    ),
+    # Nothing in it said twice; a stray answer to a thing removed; as much as may be, and no more.
+    (
+        "held",
+        '                    if table.insert(key, item).is_some() {\n                        return Err(Error::custom("a key given twice in one table"));\n                    }',
+        "                    table.insert(key, item);",
+    ),
+    (
+        "held",
+        "    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;",
+        "    let said: serde_json::Value = serde_json::from_str(&text_in(bytes)?).ok()?;",
+    ),
+    (
+        "held",
+        "                while let Some(Once(item)) = seq.next_element()? {",
+        "                while let Some(item) = seq.next_element::<Value>()? {",
+    ),
+    (
+        "held",
+        "            self.remove(file, say);\n            return None;\n        }\n        // One found wanting",
+        "            return None;\n        }\n        // One found wanting",
+    ),
+    (
+        "held",
+        "const REPLACEMENT_AT_MOST: u64 = 2 * (crate::wire::MAX_REQUEST as u64 + 4096);",
+        "const REPLACEMENT_AT_MOST: u64 = crate::wire::MAX_REQUEST as u64 + 4096;",
+    ),
+    (
+        "held",
+        "const REPLACEMENT_AT_MOST: u64 = 2 * (crate::wire::MAX_REQUEST as u64 + 4096);",
+        "const REPLACEMENT_AT_MOST: u64 = u64::MAX - 1;",
+    ),
+    (
+        "held",
+        "        if now.is_some() && self.judged.get(file) == now.as_ref() {",
+        "        if self.judged.contains_key(file) {",
+    ),
 ]
