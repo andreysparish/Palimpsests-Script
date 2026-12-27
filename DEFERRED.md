@@ -30,6 +30,14 @@ after the fact.
 
 ## Next in the code, no decision needed
 
+- For what a run keeps to be read (`docs/adr/0014`): the program that
+  searches, the collections on disk and what a run says of them when it
+  begins; an actor's request for a search on its channel (the kernel has
+  the calls; no run reaches them yet); how a document comes to be in a
+  collection, through the converters; a language model asking; what
+  was found held against the documents named; rules that pass over an
+  asker for what it carries; search by meaning beside search by words;
+  a model's note proposed for a collection and approved by an operator.
 - For things: `--kept` does not look at the store; nothing removes from
   the store what nobody holds or what a run that was cut off left half
   made there; the kernel answers nobody while it reads a large file into
