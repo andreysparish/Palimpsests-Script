@@ -20,9 +20,9 @@
 //!
 //! `r` is `ok`, or the fixed name of what the call failed with. The calls an
 //! actor has are `send`, `recv`, `board_patch`, `board_read`, `tool_call`,
-//! `tool_result`, `request_stop`, `signal` and `step`, and where the run keeps
-//! things, `put` and `drop`. There is no call here for anything an operator
-//! does.
+//! `tool_result`, `request_stop`, `signal`, `step` and `search`, and where the
+//! run keeps things, `put`, `drop` and `file_out`. There is no call here for
+//! anything an operator does.
 //!
 //! `put` has the kernel keep a thing: `{"op": "put", "name": "page.png",
 //! "type": "image/png"}` names a file the actor wrote into its `out`
@@ -32,6 +32,13 @@
 //! a file: `{"op": "file_out", "name": "report.md", "digest": "..."}`, and
 //! the answer says the name it was written under. The bytes never come
 //! through here: see `store`.
+//!
+//! `search` asks what the run keeps to be read: `{"op": "search",
+//! "collection": "laws", "query": "..."}`. The answer is `{"digest": "...",
+//! "passages": [{"doc": "...", "at": 0, "text": "..."}]}`: the passages
+//! found, each with the digest of the file it is from and the byte it
+//! begins at, and the digest the kernel recorded them under. From the
+//! question on, the actor carries what the rule that let it ask says.
 //!
 //! `step` is how an actor whose work comes in small steps (a language
 //! model's tokens) asks before each one whether it may go on. It is
@@ -58,6 +65,7 @@ use crate::journal::Journal;
 use crate::kernel::Kernel;
 use crate::model::Message;
 use crate::policy::StopLevel;
+use crate::shelf::Shelf;
 use crate::store::{Taken, Things};
 
 /// The largest request an actor may send.
@@ -115,6 +123,7 @@ fn keys(call: &str) -> Option<(&'static [&'static str], &'static [&'static str])
         "board_patch" => (&["area", "patch"], &[]),
         "board_read" => (&["area"], &["key"]),
         "tool_call" => (&["tool", "args"], &[]),
+        "search" => (&["collection", "query"], &[]),
         "tool_result" => (&["call", "result"], &[]),
         "request_stop" => (&["target", "level"], &["why"]),
         "signal" => (&["signal"], &["detail"]),
@@ -155,6 +164,7 @@ impl<'a> Request<'a> {
 fn call<J: Journal>(
     kernel: &mut Kernel<J>,
     things: Option<(&Things, &mut dyn FnMut())>,
+    shelf: Option<(&Shelf, &mut dyn FnMut())>,
     actor: &str,
     request: &Map<String, Value>,
 ) -> Option<Result<Value, Error>> {
@@ -211,6 +221,7 @@ fn call<J: Journal>(
             .map(|stopped| json!(stopped)),
         "signal" => kernel.signal(actor, r.text("signal")?, r.text_or("detail", "")?).map(done),
         "step" => kernel.step(actor).map(done),
+        "search" => search(kernel, shelf, actor, r.text("collection")?, r.text("query")?),
         // A run that keeps no things has no such calls.
         "put" => {
             let (things, beat) = things?;
@@ -244,6 +255,52 @@ fn call<J: Journal>(
         }
         _ => return None,
     })
+}
+
+/// Answer an actor's question from what the run keeps to be read.
+///
+/// The kernel is asked first: it says whether this actor may search this
+/// collection, records the question, and marks the actor. Then the search
+/// is made, and the kernel is told what was found before the actor is: the
+/// actor is given what the kernel recorded, under the digest it recorded
+/// it by, and nothing if it could not be recorded. A search that cannot be
+/// made is recorded as that.
+fn search<J: Journal>(
+    kernel: &mut Kernel<J>,
+    shelf: Option<(&Shelf, &mut dyn FnMut())>,
+    actor: &str,
+    collection: &str,
+    query: &str,
+) -> Result<Value, Error> {
+    let ask = kernel.search(actor, collection, query)?;
+    let most = kernel.asked_most(ask).unwrap_or(0);
+    let found = match shelf {
+        Some((shelf, beat)) => {
+            let found = shelf.search(collection, query, usize::try_from(most).unwrap_or(0), beat);
+            // Said once more before what is found is recorded and kept.
+            beat();
+            found
+        }
+        None => Err("the run keeps nothing to be read".into()),
+    };
+    // A question the kernel let through is not left open, whatever became of it.
+    let failed =
+        |kernel: &mut Kernel<J>, why: &str, error: Error| match kernel.search_fail(ask, why) {
+            // A journal that cannot be written says so itself.
+            Err(down @ Error::JournalUnavailable(_)) => down,
+            _ => error,
+        };
+    let passages = match found {
+        Ok(passages) => passages,
+        Err(why) => return Err(failed(kernel, &why, Error::Script(why.clone()))),
+    };
+    match kernel.search_answer(ask, &passages) {
+        Ok(digest) => Ok(json!({"digest": digest, "passages": passages})),
+        // Not an answer as one is written: this program's fault, recorded as a search not made.
+        Err(error @ Error::Script(_)) => Err(failed(kernel, "the search could not be made", error)),
+        // The one who asked is gone, which is recorded, or the journal cannot be written.
+        Err(error) => Err(error),
+    }
 }
 
 /// Read the file an actor named into the store and have the kernel know it.
@@ -304,15 +361,16 @@ fn put<J: Journal>(
 /// this function, who knows which channel the frame arrived on; nothing in
 /// the frame can change it.
 pub fn serve<J: Journal>(kernel: &mut Kernel<J>, actor: &str, frame: &[u8]) -> Vec<u8> {
-    serve_with(kernel, None, actor, frame)
+    serve_with(kernel, None, None, actor, frame)
 }
 
 /// As `serve`, in a run that keeps things: with where they are kept, and
 /// what to call while a long file is read so that it does not look like
-/// silence.
+/// silence; and in a run that keeps texts to be read, with those.
 pub fn serve_with<J: Journal>(
     kernel: &mut Kernel<J>,
     things: Option<(&Things, &mut dyn FnMut())>,
+    shelf: Option<(&Shelf, &mut dyn FnMut())>,
     actor: &str,
     frame: &[u8],
 ) -> Vec<u8> {
@@ -327,7 +385,7 @@ pub fn serve_with<J: Journal>(
     let outcome = match request
         .as_ref()
         .filter(|_| id.is_some())
-        .and_then(|request| call(kernel, things, actor, request))
+        .and_then(|request| call(kernel, things, shelf, actor, request))
     {
         Some(outcome) => outcome,
         None => Err(match kernel.refuse_call(actor) {
