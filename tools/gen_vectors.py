@@ -24,6 +24,7 @@ from vectors_exit import exit_scripts
 from vectors_keep import keep_scripts
 from vectors_labels import label_checks, label_malformed, label_scripts
 from vectors_loops import loop_checks
+from vectors_out import out_checks, out_malformed, out_scripts
 from vectors_search import search_checks, search_malformed, search_scripts
 from vectors_things import file_checks, file_malformed, file_scripts, thing_checks, thing_malformed, thing_scripts
 
@@ -1213,6 +1214,7 @@ SCRIPTS += keep_scripts(START, TASK, REPORT, POLICY, changed)
 SCRIPTS += thing_scripts(START, POLICY, actor) + file_scripts(START, POLICY, actor)
 SCRIPTS += label_scripts(START, POLICY, actor)
 SCRIPTS += search_scripts(START, POLICY)
+SCRIPTS += out_scripts(START, POLICY, actor)
 
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
@@ -1264,7 +1266,7 @@ READABLE = [
 
 CHECKS += loop_checks(POLICY, changed)
 CHECKS += thing_checks(actor) + file_checks(actor) + label_checks(POLICY, actor)
-CHECKS += search_checks(POLICY, ACTORS)
+CHECKS += search_checks(POLICY, ACTORS) + out_checks(POLICY, actor)
 
 CHECKS += [
     {
@@ -1380,7 +1382,9 @@ MALFORMED += [
 ]
 
 # Scripts that are not scripts.
-MALFORMED += thing_malformed() + file_malformed() + label_malformed(POLICY, actor) + search_malformed()
+MALFORMED += (
+    thing_malformed() + file_malformed() + label_malformed(POLICY, actor) + search_malformed() + out_malformed()
+)
 
 MALFORMED_SCRIPTS: list = [
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start"}]},
