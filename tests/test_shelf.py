@@ -52,7 +52,8 @@ def test_several_are_each_tried_and_what_was_not_put_there_is_said(tmp_path: Pat
     good, other = tmp_path / "a.txt", tmp_path / "b.md"
     good.write_text("one", encoding="utf-8")
     other.write_text("two", encoding="utf-8")
-    bad = tmp_path / "esc\x1bname.png"
+    # A name with what a terminal would act on, where a file can have such a name.
+    bad = tmp_path / ("plain.png" if os.name == "nt" else "esc\x1bname.png")
     bad.write_bytes(b"x")
     laws = tmp_path / "laws"
     assert main(["shelf", str(laws), str(good), str(bad), str(other)]) == 2
@@ -60,7 +61,7 @@ def test_several_are_each_tried_and_what_was_not_put_there_is_said(tmp_path: Pat
     assert (laws / "a.txt").exists() and (laws / "b.md").exists()
     assert "1 of 3 document(s) were not put there" in said.err and "a run reads it when it begins" in said.out
     # A name is written so that it does nothing to a terminal.
-    assert "\x1b" not in said.err and "esc\\u001bname.png" in said.err
+    assert "\x1b" not in said.err and ("esc\\u001bname.png" in said.err or os.name == "nt")
     # Two that would be one text of the collection are not put one over the other.
     again = tmp_path / "sub" / "a.txt"
     again.parent.mkdir()
