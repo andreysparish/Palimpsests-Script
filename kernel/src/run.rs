@@ -1250,7 +1250,7 @@ fn mark(dir: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// Where each kind of record names something that is kept: under which of its fields.
-const NAMED: [(&str, &[&str]); 7] = [
+const NAMED: [(&str, &[&str]); 9] = [
     ("message", &["digest"]),
     ("message_held", &["digest"]),
     ("message_replaced", &["was", "now"]),
@@ -1258,6 +1258,8 @@ const NAMED: [(&str, &[&str]); 7] = [
     ("board_patch", &["digest"]),
     ("tool_call", &["digest"]),
     ("tool_result", &["digest"]),
+    ("search_asked", &["digest"]),
+    ("search_answered", &["digest"]),
 ];
 
 /// Read a journal and say, of everything its records name by a digest,
