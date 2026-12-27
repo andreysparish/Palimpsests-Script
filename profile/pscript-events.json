@@ -56,7 +56,7 @@
     "denied": {
       "says": "Something an actor or an operator asked for was refused: what it was, why, and what it was about.",
       "fields": {"actor": "text?", "reason": "text", "what": "text"},
-      "may": {"area": "text", "call": "count?", "digest": "text", "hold": "count", "labels": "texts", "name": "text", "schema": "text", "signal": "text", "to": "text", "tool": "text", "type": "text"}
+      "may": {"area": "text", "call": "count?", "collection": "text", "digest": "text", "hold": "count", "labels": "texts", "name": "text", "schema": "text", "signal": "text", "to": "text", "tool": "text", "type": "text"}
     },
     "board_patch": {
       "says": "An actor wrote to an area of the board; \"digest\" names what it wrote.",
@@ -73,6 +73,18 @@
     "tool_result": {
       "says": "The result of an open call was recorded; \"digest\" names it.",
       "fields": {"actor": "text", "call": "count", "digest": "digest", "labels": "texts"}
+    },
+    "search_asked": {
+      "says": "An actor's question to a collection of the run's knowledge was let through by the rule of that number; \"digest\" names the question, and \"labels\" is what the actor carries from then on for it.",
+      "fields": {"actor": "text", "ask": "count", "collection": "text", "digest": "digest", "labels": "texts", "rule": "count"}
+    },
+    "search_answered": {
+      "says": "What was found for an open question was recorded; \"digest\" names the passages, \"docs\" the documents they are from, each by its digest.",
+      "fields": {"actor": "text", "ask": "count", "digest": "digest", "docs": "texts", "labels": "texts", "passages": "count"}
+    },
+    "search_failed": {
+      "says": "An open question was not answered, and why: the search could not be made, or the one who asked was no longer there to be answered.",
+      "fields": {"actor": "text", "ask": "count", "reason": "text"}
     },
     "signal": {
       "says": "An actor raised a signal the policy lets it raise.",
