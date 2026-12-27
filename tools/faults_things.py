@@ -42,8 +42,8 @@ THINGS = [
     ),
     (
         "kernel/things",
-        ".is_some_and(|held| held.2)\n    }\n\n    /// Whether any actor holds a thing.",
-        ".is_some()\n    }\n\n    /// Whether any actor holds a thing.",
+        ".is_some_and(|held| held.2)\n    }\n\n    /// Whether any actor holds a thing,",
+        ".is_some()\n    }\n\n    /// Whether any actor holds a thing,",
     ),
     ("kernel", ".or_else(|| self.things_fault(sender, &message.schema, &message.body));", ";"),
     ("kernel", ".or_else(|| self.things_fault(&from, &schema, &body));", ";"),
