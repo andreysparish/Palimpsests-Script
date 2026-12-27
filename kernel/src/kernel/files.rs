@@ -31,6 +31,34 @@ pub(super) const INTAKE_AT: usize = usize::MAX;
 /// The most bytes of a reason the kernel is told and does not judge.
 pub const MAX_TOLD: usize = 200;
 
+/// What became of a thing an actor asked to have written out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Left {
+    /// It was written out, under this name.
+    As(String),
+    /// It is held for an operator, under this hold's number.
+    Held(i64),
+}
+
+/// A thing to be written out: by whom, as what, and what its actor carried when it asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaving {
+    pub actor: String,
+    pub digest: String,
+    pub name: String,
+    pub kind: String,
+    pub size: i64,
+    pub labels: Vec<String>,
+    pub rule: usize,
+}
+
+impl Leaving {
+    /// What the record says of it, held or left.
+    fn said(&self) -> Value {
+        json!({"actor": self.actor, "digest": self.digest, "name": self.name, "type": self.kind, "size": self.size, "labels": self.labels, "rule": self.rule})
+    }
+}
+
 impl<J: Journal> Kernel<J> {
     /// A file has come in: have the kernel know it and hand it to the actor
     /// the policy says it is for. Gives that actor.
@@ -253,16 +281,20 @@ impl<J: Journal> Kernel<J> {
             && self.index.get(actor).is_some_and(|&i| {
                 held.is_some_and(|held| {
                     let carried = self.run.taint[i].iter();
+                    // What would be held for an operator is not made ready until it is let go.
                     self.policy
                         .file_out_rule_with(actor, &held.0, held.1, carried)
-                        .is_some()
+                        .is_some_and(|rule| !self.policy.files_out[rule].hold)
                 })
             })
     }
 
     /// Have a thing an actor holds written out as a file under a name.
-    /// Gives the name it was written under.
-    pub fn emit(&mut self, actor: &str, name: &str, digest: &str) -> Result<String> {
+    /// Gives the name it was written under, or the number it is held under
+    /// when its rule holds it for an operator: nothing is written then
+    /// until an operator lets it go (`approve`), and nothing ever if one
+    /// does not (`reject`).
+    pub fn emit(&mut self, actor: &str, name: &str, digest: &str) -> Result<Left> {
         let i = self.running(actor)?;
         self.spend(i, "files_out")?;
         self.texts(actor, "file", &[("name", name), ("digest", digest)])?;
@@ -279,20 +311,97 @@ impl<J: Journal> Kernel<J> {
         };
         let about = json!({"digest": digest, "type": kind});
         let rule = self.file_out_rule(i, &kind, size, about)?;
-        let written = match self.journal.leave(actor, digest, name) {
-            Ok(written) => written,
-            Err(why) => {
+        // What the actor carries now: what it comes to carry while the thing waits is not the thing's.
+        let thing = Leaving {
+            actor: actor.to_string(),
+            digest: digest.to_string(),
+            name: name.to_string(),
+            kind,
+            size,
+            labels: self.run.taint[i].iter().cloned().collect(),
+            rule,
+        };
+        if self.policy.files_out[rule].hold {
+            let hold = self.run.next_id;
+            let mut event = thing.said();
+            event["hold"] = json!(hold);
+            self.record(j::FILE_OUT_HELD, event)?;
+            self.run.next_id += 1;
+            self.run.leaving.insert(hold, thing);
+            return Ok(Left::Held(hold));
+        }
+        self.write_out(&thing, None).map(Left::As)
+    }
+
+    /// The things that wait for an operator before they are written out: each by the number of its hold.
+    pub fn leaving(&self) -> Vec<(i64, &Leaving)> {
+        let held = self.run.leaving.iter();
+        held.map(|(hold, thing)| (*hold, thing)).collect()
+    }
+
+    /// An operator lets a held thing be written out: as what it was when it
+    /// was asked for, whatever has become of the actor since.
+    pub(super) fn let_leave(&mut self, hold: i64, operator: &str) -> Result<()> {
+        self.serving()?;
+        Self::operator(&[operator])?;
+        let Some(thing) = self.run.leaving.get(&hold).cloned() else {
+            return Err(Error::Script(format!("no held message {hold}")));
+        };
+        self.write_out(&thing, Some((hold, operator)))?;
+        self.run.leaving.remove(&hold);
+        Ok(())
+    }
+
+    /// An operator does not let a held thing be written out. The caller has
+    /// looked that the run is served and the operator named.
+    pub(super) fn keep_back(&mut self, hold: i64, operator: &str) -> Result<()> {
+        self.record(
+            j::FILE_OUT_REJECTED,
+            json!({"hold": hold, "operator": operator, "reason": "operator"}),
+        )?;
+        self.run.leaving.remove(&hold);
+        Ok(())
+    }
+
+    /// Write a thing out and record that it left; and before that, if it was
+    /// held, who let it go.
+    fn write_out(&mut self, thing: &Leaving, released: Option<(i64, &str)>) -> Result<String> {
+        let (actor, digest, name) = (
+            thing.actor.as_str(),
+            thing.digest.as_str(),
+            thing.name.as_str(),
+        );
+        let written = match (self.journal.leave(actor, digest, name), released) {
+            (Ok(written), _) => written,
+            // Let go by an operator, and not there to be written or with nowhere to be written
+            // to: it is held no longer, and that is on the record. The run goes on.
+            (Err(_), Some((hold, operator))) => {
+                let reason = "could not be written out";
+                self.record(
+                    j::FILE_OUT_REJECTED,
+                    json!({"hold": hold, "operator": operator, "reason": reason}),
+                )?;
+                self.run.leaving.remove(&hold);
+                return Err(Error::Script(format!(
+                    "held thing {hold} dropped: {reason}"
+                )));
+            }
+            (Err(why), None) => {
                 self.journal_down();
                 return Err(Error::JournalUnavailable(format!(
                     "could not write a thing out: {why}"
                 )));
             }
         };
-        let labels: Vec<&String> = self.run.taint[i].iter().collect();
-        self.record(
-            j::THING_LEFT,
-            json!({"actor": actor, "digest": digest, "name": name, "as": written, "type": kind, "size": size, "labels": labels, "rule": rule}),
-        )?;
+        if let Some((hold, operator)) = released {
+            self.record(
+                j::FILE_OUT_RELEASED,
+                json!({"hold": hold, "operator": operator}),
+            )?;
+        }
+        let mut event = thing.said();
+        event["as"] = json!(written);
+        self.record(j::THING_LEFT, event)?;
         // On the record first, to be seen after.
         if let Err(why) = self.journal.left(&written) {
             self.journal_down();
