@@ -221,6 +221,25 @@ max_bytes = 20000000
   letter for letter; a rule that names a mark nothing is ever marked
   with, or that would let a marked sender out of being held, is found
   when the run is packed and keeps it from beginning.
+- What the marks will come to in a run can be read before it:
+
+  ```
+  pscript marks desk/policy.toml desk/reader.toml desk/writer.toml
+  ```
+
+  says for each actor which marks can reach it and one way each comes
+  (`'secret': a file comes in to reader (allow.file_in[0]); then reader
+  writes to writer (...)`), and for the rules that name marks who can
+  come to be passed over by them, and whether what they send is then
+  held, let through by the next rule that names none of their marks,
+  or refused; also what closes to an actor once it holds outside data
+  (its tools, asking for a stop, a signal that stops an actor). Marks
+  that come together are said together (a file's own with
+  `untrusted:@in`), and each line is for an actor that carries those
+  and no others the rules name: one that has been handed more may be
+  held or refused where the line says let through. It says what can
+  happen, not what will: a mark it names may never come, and one it
+  does not name cannot. `--json` gives the same to a program.
 
 ### What is held for an operator
 
