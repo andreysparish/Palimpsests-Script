@@ -307,6 +307,8 @@ struct Plan {
     converters: crate::intake::Converters,
     /// Where what is held for an operator is shown and answered; `None` if nowhere.
     held: Option<PathBuf>,
+    /// Where the collections of texts to be read are; `None` if the run keeps none.
+    knowledge: Option<PathBuf>,
 }
 
 fn table<'a>(
@@ -406,6 +408,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "confine",
             "converters",
             "held",
+            "knowledge",
         ],
     )?;
     // Whether the operating system is to confine every actor's process.
@@ -648,11 +651,17 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         None => None,
     };
     named.extend(held.as_ref().map(|dir| (dir, "\"held\"")));
+    let knowledge = match run.get("knowledge") {
+        Some(_) => Some(placed(base, text(run, "the run", "knowledge")?)),
+        None => None,
+    };
+    named.extend(knowledge.as_ref().map(|dir| (dir, "\"knowledge\"")));
     // The directories for things and for the operator are each one of its own; and what is kept
     // from the actors is not where every confined process reads.
     let real: Vec<(PathBuf, &str)> = named.iter().map(|(p, w)| (really(p), *w)).collect();
     crate::place::own("\"things\"", &real)?;
     crate::place::own("\"held\"", &real)?;
+    crate::place::own("\"knowledge\"", &real)?;
     if confined {
         crate::place::apart(&real)?;
     }
@@ -707,6 +716,9 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         if let Some(held) = &held {
             kept.push((held, "what is held for an operator is shown", true));
         }
+        if let Some(knowledge) = &knowledge {
+            kept.push((knowledge, "the texts to be read are kept", true));
+        }
         for (own, what, within) in kept {
             let own = really(own);
             if own.starts_with(&path)
@@ -739,6 +751,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         confined,
         converters,
         held,
+        knowledge,
         confinement: if confined {
             able.told()
         } else {
@@ -886,6 +899,18 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         ));
         return Ended::Refused;
     }
+    // What is kept to be read is read before the journal is touched: a run does not begin without it.
+    let names = plan.policy.searches.iter().map(|r| r.collection.clone());
+    let shelf = match &plan.knowledge {
+        Some(dir) => match crate::shelf::Shelf::open(dir, &names.collect(), &say) {
+            Ok(shelf) => Some(shelf),
+            Err(why) => {
+                say(format!("refused: {why}"));
+                return Ended::Refused;
+            }
+        },
+        None => None,
+    };
     // A start that fails because everything was stopped meanwhile is a full stop.
     let not_started = |why: String| {
         if stopped() {
@@ -1041,6 +1066,9 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         Ok(mut broker) => {
             if let Some(things) = &things {
                 broker.keep_things(things.clone());
+            }
+            if let Some(shelf) = shelf {
+                broker.keep_shelf(shelf);
             }
             broker
         }
