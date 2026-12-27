@@ -127,6 +127,9 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "board_read": ({"actor": "s", "area": "s"}, {"key": "s"}),
     "tool_call": ({"actor": "s", "tool": "s", "args": "t"}, {}),
     "tool_result": ({"actor": "s", "call": "i", "result": "*"}, {}),
+    "search": ({"actor": "s", "collection": "s", "query": "s"}, {}),
+    "search_answer": ({"ask": "i", "passages": "*"}, {}),
+    "search_fail": ({"ask": "i", "reason": "s"}, {}),
     "request_stop": ({"by": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_stop": ({"operator": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_resume": ({"operator": "s", "target": "s"}, {}),
@@ -209,6 +212,12 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.tool_call(op["actor"], op["tool"], op["args"])
     if name == "tool_result":
         return kernel.tool_result(op["actor"], op["call"], op["result"])
+    if name == "search":
+        return kernel.search(op["actor"], op["collection"], op["query"])
+    if name == "search_answer":
+        return kernel.search_answer(op["ask"], op["passages"])
+    if name == "search_fail":
+        return kernel.search_fail(op["ask"], op["reason"])
     if name == "request_stop":
         return kernel.request_stop(op["by"], op["target"], StopLevel(op["level"]), op.get("why", ""))
     if name == "operator_stop":
