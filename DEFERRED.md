@@ -322,6 +322,12 @@ after the fact.
   done: an operator putting another message in a held one's place while
   `pscript-run` goes on, and taking a mark off what was read and vouched
   for; an answer that proves who gave it (a name in a file is a word);
+  a held thing written out under another name than was asked for, or
+  shown as anything but the path of its bytes in the store; a hold that
+  ends by itself after a time; a held thing's file in the store kept
+  from being changed by whoever can write there (it is held against its
+  digest when it is made ready to leave); the making ready of a large
+  held thing, as it is let go, tried with a watchdog of a short silence;
   what is held shown anywhere but in files; a held message's file tried
   on Windows and macOS other than by the tests of the build; a bound on
   how much is shown at once (each look writes what is newly held in the
@@ -333,7 +339,10 @@ after the fact.
   file made of all the message and not of its body alone; an answer's
   file opened so that nothing put in its place a moment before is read
   instead (who can write in the directory can do that); a name written
-  by hand in parts more than a moment apart being taken whole; a thing written out held for an operator; a check before
+  by hand in parts more than a moment apart being taken whole; the path of a held thing shown on Windows
+  as the system writes it in full (`\\?\C:\...`), not tried there; a rule for files written out that is
+  never come to after one that holds all the same, not said before a run; what was made ready for
+  a held thing, when its approval then fails, held by no test to be given up; a check before
   a run of which actors will come to carry what; marks in a profile for
   `pscript init`.
 - Limits on a process, not done: on Linux and macOS the whole of what a
