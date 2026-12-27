@@ -51,6 +51,12 @@ against version 1.
   each named by its file's digest and the byte it begins at. No actor
   is given the directory. Nothing is added to what the kernel depends
   on.
+- What a run keeps to be read, third step: `pscript shelf <collection>
+  <document>...` puts a PDF, a Word document, a spreadsheet or a text
+  into a collection as a text, and says its digest; a language actor
+  whose description says `searches` asks the run's knowledge with a
+  field of each message before it answers, and the model is given the
+  passages found.
 - The project is named Palimpsests Scriptor (it was Palimpsests
   Script). The programs, the packages and the event profile keep their
   names (`pscript`, `pscript-kernel`, `pscript-events`).
