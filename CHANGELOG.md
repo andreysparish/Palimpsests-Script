@@ -68,6 +68,11 @@ against version 1.
   Three events more in the profile (`file_out_held`,
   `file_out_released`, `file_out_rejected`). A language actor counts
   such a file as waiting (`held_out` in its report), not as a failure.
+- An operator can let a held message through with another body in its
+  place while a run goes on: `pscript held <dir> --replace <name> --as
+  <who> --body <file>`, or a file ending in `.replace` that holds the
+  name and the body. The kernel checks the body as it checked the one
+  it replaces and records both digests.
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
