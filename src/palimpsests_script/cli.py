@@ -32,6 +32,35 @@ def _check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _marks(args: argparse.Namespace) -> int:
+    from . import marks
+
+    try:
+        policy = load_policy(args.policy)
+        manifests = [load_manifest(path) for path in args.actors]
+    except OSError as exc:
+        raise ScriptError(f"{exc.filename or 'a file'}: {exc.strerror or 'cannot be read'}") from exc
+    except UnicodeDecodeError as exc:
+        raise ScriptError(f"a policy and its manifests are text in UTF-8: {exc}") from exc
+    named = [manifest.id for manifest in manifests]
+    if len(set(named)) != len(named):
+        raise ScriptError("an actor is given twice: each manifest once")
+    # A name the terminal cannot write is written out, not a reason to end badly.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    # A policy that may not run is not worked out: what it would do is not what it says.
+    findings = check(policy, manifests)
+    if findings:
+        raise ScriptError(f"{len(findings)} finding(s): the policy may not run as it is (pscript check)")
+    result = marks.carried(policy, manifests)
+    if args.json:
+        ways = {actor: {label: list(way) for label, way in labels.items()} for actor, labels in result.marks.items()}
+        print(json.dumps({"marks": ways, "closes": result.closes}, ensure_ascii=True, indent=2, sort_keys=True))
+    else:
+        print("\n".join(marks.told(result)))
+    return 0
+
+
 # The silence a watchdog may be given, as `pscript-run` has it.
 SILENCE_MS = (100, 600_000)
 # How long a converter may be given: what `pscript-run` takes.
@@ -426,6 +455,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     check_cmd.add_argument("policy")
     check_cmd.add_argument("actors", nargs="+")
     check_cmd.set_defaults(run=_check)
+
+    marks_cmd = commands.add_parser(
+        "marks", help="before a run: which marks each actor can come to carry, and what the rules then close to it"
+    )
+    marks_cmd.add_argument("policy")
+    marks_cmd.add_argument("actors", nargs="+")
+    marks_cmd.add_argument("--json", action="store_true", help="as JSON")
+    marks_cmd.set_defaults(run=_marks)
 
     pack_cmd = commands.add_parser("pack", help="turn a run written as TOML into the JSON that pscript-run takes")
     pack_cmd.add_argument("run_file", help="the run, as TOML")
