@@ -126,6 +126,8 @@ pub struct FileOutRule {
     /// As a message rule's: an actor that carries one of these has nothing
     /// written out by this rule.
     pub not_with: Names,
+    /// What this rule lets out waits for an operator before it is written.
+    pub hold: bool,
 }
 
 /// The most labels a rule names, and the longest a label is.
@@ -300,6 +302,13 @@ impl Policy {
         if !self.files_out.is_empty() {
             let rule = |r: &FileOutRule| json!([r.actors, r.types, r.max_bytes]);
             rules["files_out"] = json!(self.files_out.iter().map(rule).collect::<Vec<_>>());
+            // A policy that holds nothing written out is the policy it was: its digest does not change.
+            let held: Vec<usize> = (0..self.files_out.len())
+                .filter(|&at| self.files_out[at].hold)
+                .collect();
+            if !held.is_empty() {
+                rules["files_out_held"] = json!(held);
+            }
         }
         if !self.searches.is_empty() {
             rules["searches"] = search::digested(&self.searches);
@@ -767,13 +776,18 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         .enumerate()
     {
         let place = format!("allow.file_out[{i}]");
-        only(rule, &["actor", "types", "max_bytes", "not_with"], &place)?;
+        only(
+            rule,
+            &["actor", "types", "max_bytes", "not_with", "hold"],
+            &place,
+        )?;
         let (types, max_bytes) = kinds(rule, &place)?;
         files_out.push(FileOutRule {
             actors: names(rule.get("actor"), &place)?,
             types,
             max_bytes,
             not_with: labels(rule, "not_with", true, &place)?,
+            hold: flag(rule, "hold", false, &place)?,
         });
     }
 
@@ -1190,6 +1204,7 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
     // word written wrongly would let through what it was meant to keep. The
     // kernel's own marks begin `untrusted:`; all others are a file's coming in.
     search::check(policy, &actors, &mut found);
+    search::held_out(policy, &mut found);
     let given: Vec<&String> = policy
         .files_in
         .iter()
