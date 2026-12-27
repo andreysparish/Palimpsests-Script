@@ -407,6 +407,11 @@ impl Things {
         self.boxes.get(actor).map(|(_, outbox)| outbox.as_path())
     }
 
+    /// Where a thing of this digest is kept, if it is: for an operator to read it there.
+    pub fn kept_at(&self, digest: &str) -> PathBuf {
+        self.path(digest)
+    }
+
     fn path(&self, digest: &str) -> PathBuf {
         self.store.join(digest)
     }
