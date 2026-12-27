@@ -135,4 +135,7 @@ def test_version_1_is_kept_as_it_was_fixed_and_version_2_only_adds_to_it() -> No
         "thing_dropped",
         "thing_entered",
         "thing_left",
+        "search_asked",
+        "search_answered",
+        "search_failed",
     }
