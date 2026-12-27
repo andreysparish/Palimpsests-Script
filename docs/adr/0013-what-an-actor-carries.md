@@ -84,8 +84,18 @@ a file:
   bodies or the things, in a place every confined process reads (where
   the system keeps its programs). Actors that are not confined can write
   there as anyone can: the run says so.
-- Only files of the names it gives are removed by a run, at its
-  beginning and at its end.
+- Only files of the names it gives are removed by a run: all of them
+  at its beginning, and at its end what it showed.
+- A third answer puts another body in the message's place: a file
+  ending in `.replace` that holds the operator's name and the body
+  (`{"as": "andrii", "body": {...}}`, and nothing else). The kernel
+  looks at the body as at the one it replaces, and records both digests
+  with the name (`message_replaced`); the message goes on with the
+  marks it had, for what it carries is its sender's and not its
+  wording's. A body that will not do is refused, and the message stays
+  held. Nothing in the file is said twice: readers differ on which of
+  two they keep, and what is put in a message's place is what its
+  writer saw. More than one answer at once is none.
 - A file was chosen, as for a full stop, because it needs nothing but
   what every system has, can be read before it is answered, and leaves
   the kernel with no port to listen on.
@@ -142,8 +152,7 @@ out wait for an operator and lets all else go.
 ## What this does not give
 
 - A way for an operator to take a mark off what was read and vouched
-  for, or to put another message in a held one's place while a run goes
-  on (the kernel has `replace`; the run does not offer it).
+  for.
 - Proof of who answered: a name in a file is a word, not a signature.
 - An operator changing the name a held thing is written under, or
   putting another thing in its place. A held thing shown otherwise than
