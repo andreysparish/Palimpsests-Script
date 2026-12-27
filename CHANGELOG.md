@@ -34,6 +34,16 @@ against version 1.
   carries them; a later rule may hold the message for an operator, and
   with none left the kernel refuses and records which marks kept it
   back. A policy that says nothing of marks has the digest it had.
+- What a run keeps to be read, first step
+  (`docs/adr/0014-what-a-run-keeps-to-be-read.md`): a rule of the policy
+  says which actor may search which collection (`[[allow.search]]`), what
+  one who was answered carries for it, and how many passages an answer
+  may have. The kernel records who asked what (`search_asked`), holds
+  the answer to the rule and records which documents the actor was shown
+  (`search_answered`), or that it was not answered (`search_failed`);
+  `searches` is a counter a budget can name. Three events more in the
+  profile, and a denial may name a collection. The program that
+  searches is not here yet: no run answers a question so far.
 - The project is named Palimpsests Scriptor (it was Palimpsests
   Script). The programs, the packages and the event profile keep their
   names (`pscript`, `pscript-kernel`, `pscript-events`).
