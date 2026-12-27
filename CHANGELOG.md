@@ -42,8 +42,15 @@ against version 1.
   the answer to the rule and records which documents the actor was shown
   (`search_answered`), or that it was not answered (`search_failed`);
   `searches` is a counter a budget can name. Three events more in the
-  profile, and a denial may name a collection. The program that
-  searches is not here yet: no run answers a question so far.
+  profile, and a denial may name a collection.
+- What a run keeps to be read, second step: a run names a directory
+  (`knowledge`) with a directory of texts (`.txt`, `.md`) for each
+  collection its policy lets be searched, reads them when it begins,
+  and answers an actor's `search` with the passages that have the
+  question's words (BM25, with a long word found in its other forms),
+  each named by its file's digest and the byte it begins at. No actor
+  is given the directory. Nothing is added to what the kernel depends
+  on.
 - The project is named Palimpsests Scriptor (it was Palimpsests
   Script). The programs, the packages and the event profile keep their
   names (`pscript`, `pscript-kernel`, `pscript-events`).
