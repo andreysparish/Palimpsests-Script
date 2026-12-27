@@ -319,9 +319,15 @@ after the fact.
   for the path alone), and on Windows and macOS. Not held by a test:
   the kernel pausing an actor while it has a thing kept or written out.
 - What an actor carries (`docs/adr/0013-what-an-actor-carries.md`), not
-  done: an operator putting another message in a held one's place while
-  `pscript-run` goes on, and taking a mark off what was read and vouched
-  for; an answer that proves who gave it (a name in a file is a word);
+  done: an operator taking a mark off what was read and vouched
+  for; another body put in a held message's place shown beside the one
+  it replaces before it is taken (the operator writes it and the kernel
+  checks it; nothing shows the two together); a body larger than a
+  message may be refused by the run with no record of it in the
+  journal; what the run says of a held message's answers still speaking
+  of two ("both ways at once"); the name of the file `pscript held`
+  writes an answer into before it has its own being one that can be
+  known; an answer that proves who gave it (a name in a file is a word);
   a held thing written out under another name than was asked for, or
   shown as anything but the path of its bytes in the store; a hold that
   ends by itself after a time; a held thing's file in the store kept
