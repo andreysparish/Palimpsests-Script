@@ -25,7 +25,13 @@ from pathlib import Path
 
 from .errors import ScriptError
 
-ANSWERS = ("approve", "reject")
+ANSWERS = ("approve", "reject", "replace")
+# The most a body put in a held message's place may be, written as the kernel writes it: what a
+# message may be. And the most that is read of a file that holds one, however it is spaced.
+BODY_AT_MOST = 256 << 10
+BODY_FILE_AT_MOST = 4 << 20
+# How deep the kernel takes a body's tables and lists to go.
+DEPTH_AT_MOST = 64
 NAME_AT_MOST = 64
 # The most of a held message's file that is read, and of what it holds that is shown.
 FILE_AT_MOST = 4 << 20
@@ -82,24 +88,95 @@ def told(directory: Path) -> list[str]:
     return lines or ["nothing is held"]
 
 
-def answer(directory: Path, which: str, how: str, name: str) -> Path:
-    """Answer a held message, named as its file is: a file the run takes, written whole. Gives the file."""
+def is_plain(value: object, depth: int = 1) -> bool:
+    """Whether the kernel would take this for a body's value: text, whole numbers it can hold, yes or no,
+    nothing, and lists and tables of them, no deeper than it goes. What it would refuse is not written."""
+    if depth > DEPTH_AT_MOST:
+        return False
+    if value is None or isinstance(value, (bool, str)):
+        return True
+    if isinstance(value, int):
+        return -(1 << 63) <= value < (1 << 63)
+    if not isinstance(value, (list, dict)):
+        return False
+    inner = value.values() if isinstance(value, dict) else value
+    named = not isinstance(value, dict) or all(isinstance(key, str) for key in value)
+    return named and all(is_plain(item, depth + 1) for item in inner)
+
+
+def read_body(source: Path) -> object:
+    """The body a file of JSON holds, to be put in a held message's place: read as the run will read it."""
+
+    def once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        table = dict(pairs)
+        if len(table) != len(pairs):
+            raise ValueError("a key is there twice in one table")
+        return table
+
+    try:
+        if not source.is_file():
+            raise ScriptError(f"{source}: not a file")
+        with source.open("rb") as file:
+            raw = file.read(BODY_FILE_AT_MOST + 1)
+        if len(raw) > BODY_FILE_AT_MOST:
+            raise ScriptError(f"{source}: more than is read of a body's file ({BODY_FILE_AT_MOST >> 20} MiB)")
+        return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=once)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ScriptError(f"{source}: not a file of JSON that can be read: {exc}") from exc
+
+
+def answer(directory: Path, which: str, how: str, name: str, body: object = None) -> Path:
+    """Answer a held message, named as its file is: a file the run takes, written whole. Gives the file.
+
+    `replace` puts another body in the message's place: `body` is that body, a table. The run has
+    the kernel look at it as it looked at the one it replaces, and the message stays held if it will not do.
+    """
     if how not in ANSWERS:
         raise ScriptError(f"an answer is one of {', '.join(ANSWERS)}")
     if not is_operator_name(name):
         raise ScriptError(f"a name to answer under is 1 to {NAME_AT_MOST} of a-z, A-Z, digits and . _ - @")
     if not isinstance(which, str) or STEM.fullmatch(which) is None:
         raise ScriptError("a held message is named as its file is, by its number and digest: 7-3fa9c2d1")
-    stems = [stem for _, stem, _ in held(directory) if stem == which]
-    if len(stems) != 1:
+    found = [(stem, shown) for _, stem, shown in held(directory) if stem == which]
+    if len(found) != 1:
         raise ScriptError(f"{directory}: no message is held there as {which}")
+    stems = [found[0][0]]
+    said = name + "\n"
+    if how == "replace":
+        if "file_out" in found[0][1]:
+            raise ScriptError(f"{which} is a file that waits to be written out: nothing is put in its place")
+        if not isinstance(body, dict):
+            raise ScriptError("what is put in a message's place is a body: a table, as the message's schema has it")
+        # What the run or the kernel would not take is not written: it would stand there unanswered.
+        try:
+            plain = all(isinstance(key, str) for key in body) and all(is_plain(item) for item in body.values())
+        except RecursionError:
+            plain = False
+        if not plain:
+            raise ScriptError(
+                "the body is not one the kernel takes: text, whole numbers, true, false, null, "
+                f"and lists and tables of them, no deeper than {DEPTH_AT_MOST}"
+            )
+        try:
+            compact = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            said = json.dumps({"as": name, "body": body}, ensure_ascii=False) + "\n"
+            said.encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ScriptError(f"the body cannot be written as JSON: {exc}") from exc
+        if len(compact) > BODY_AT_MOST:
+            raise ScriptError("the body is larger than a message may be")
+    elif body is not None:
+        raise ScriptError("a body goes with replace")
     written = directory / f"{stems[0]}.{how}"
     if any((directory / f"{stems[0]}.{other}").exists() for other in ANSWERS):
-        raise ScriptError(f"{directory}: {which} has an answer already, which the run has not taken yet")
+        raise ScriptError(
+            f"{directory}: {which} has an answer already, which the run has not taken yet "
+            "(one the run said it left as it is has to be removed first)"
+        )
     # Under another name first, then given its own: the run reads all of it or none.
     partial = directory / f".{stems[0]}.{how}.writing"
     try:
-        partial.write_text(name + "\n", encoding="utf-8", newline="\n")
+        partial.write_text(said, encoding="utf-8", newline="\n")
         os.replace(partial, written)
     except OSError as exc:
         partial.unlink(missing_ok=True)
