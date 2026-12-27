@@ -337,6 +337,104 @@ fn a_run_that_names_no_place_for_it_shows_nothing_and_one_that_names_a_wrong_pla
         .contains("refused: "));
 }
 
+/// An operator puts another body in a held message's place with a file
+/// that says who and what; the kernel looks at the body as at any other.
+#[test]
+fn another_body_is_put_in_a_held_messages_place_with_a_file() {
+    let dir = dir("replaced");
+    let held = dir.join("held");
+    let mut run = begin(&dir, &described(&dir, Some("held")));
+    wait_for(|| shown(&held).len() == 5, "five held messages");
+    let stems = shown(&held);
+    let file = |stem: &str, end: &str| held.join(format!("{stem}.{end}"));
+    // A body the message's schema does not take: refused, and the message stays held.
+    fs::write(
+        file(&stems[1], "replace"),
+        r#"{"as": "andrii", "body": {"note": 1}}"#,
+    )
+    .unwrap();
+    wait_for(|| !file(&stems[1], "replace").exists(), "the refusal");
+    assert!(file(&stems[1], "json").exists());
+    // What does not say who and what, in so many words and each once, is left as it is; so is more
+    // than one answer.
+    let odd = [
+        "andrii\n",
+        r#"{"as": "andrii", "body": {"text": "a"}, "body": {"text": "b"}}"#,
+        r#"{"as": "andrii"}"#,
+        r#"{"as": "andrii", "body": [1]}"#,
+        r#"{"as": "a b", "body": {"text": "x"}}"#,
+        r#"{"as": "andrii", "body": {"text": "x"}, "more": 1}"#,
+    ];
+    fs::write(file(&stems[2], "replace"), odd[0]).unwrap();
+    fs::write(
+        file(&stems[3], "replace"),
+        r#"{"as": "andrii", "body": {"text": "x"}}"#,
+    )
+    .unwrap();
+    fs::write(file(&stems[3], "approve"), "andrii").unwrap();
+    sleep(Duration::from_millis(1500));
+    for text in &odd[1..] {
+        fs::write(file(&stems[2], "replace"), text).unwrap();
+        sleep(Duration::from_millis(1200));
+        assert!(file(&stems[2], "replace").exists() && file(&stems[2], "json").exists());
+    }
+    assert!(file(&stems[3], "replace").exists() && file(&stems[3], "approve").exists());
+    assert_eq!(shown(&held).len(), 5);
+    // As Windows writes text, and with letters of more than one byte: taken, and the reader gets it.
+    // Longer than a name's file may be: it is a message's body, and may be as long as one.
+    let text = format!("лише це{}", "x".repeat(3000));
+    let good = format!("{{\"as\": \"andrii\", \"body\": {{\"text\": \"{text}\"}}}}\r\n");
+    let mut wide = vec![0xff, 0xfe];
+    wide.extend(good.encode_utf16().flat_map(u16::to_le_bytes));
+    // Into the file that was found wanting: it is another file now, and is read again.
+    fs::write(file(&stems[2], "replace"), wide).unwrap();
+    let began = Instant::now();
+    while file(&stems[2], "replace").exists() {
+        if began.elapsed() > Duration::from_secs(20) {
+            let _ = run.kill();
+            panic!("a file that was found wanting and then written well was not read again");
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let done = run.wait_with_output().unwrap();
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert_eq!(done.status.code(), Some(0), "{said}");
+    let hold = |stem: &str| stem.split('-').next().unwrap().to_string();
+    for line in [
+        format!("held: {} given another body by \"andrii\"", stems[2]),
+        format!("held: {}.replace was not taken: ", stems[1]),
+        format!(
+            "held: {}.replace does not say who puts what in the message's place",
+            stems[2]
+        ),
+        format!("held: {} is answered both ways at once", stems[3]),
+        format!("message_replaced {{\"hold\":{},", hold(&stems[2])),
+        "held: 4 of what was held was not answered when the run ended".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}: {said}");
+    }
+    // Refused by the kernel as an operator's, on the record; and nothing else was replaced.
+    assert!(
+        said.contains("\"reason\":\"body rejected: schema mismatch\""),
+        "{said}"
+    );
+    assert_eq!(said.matches("\nmessage_replaced ").count(), 1, "{said}");
+    assert_eq!(
+        said.matches("does not say who puts what").count(),
+        1,
+        "{said}"
+    );
+    assert!(!said.contains("message_released"), "{said}");
+    let answers: Value =
+        serde_json::from_slice(&fs::read(dir.join("reader-own").join("answers.json")).unwrap())
+            .unwrap();
+    assert_eq!(answers[0]["v"]["body"], json!({"text": text}), "{answers}");
+    // What was shown is removed; the answers that were not taken are the operator's to remove.
+    assert!(shown(&held).is_empty());
+    assert!(file(&stems[3], "replace").exists() && file(&stems[3], "approve").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A thing its rule holds on its way out waits in the same directory: shown
 /// with where it can be read, written out when an operator approves, and
 /// never when one rejects or none answers.
@@ -402,6 +500,9 @@ fn a_file_that_is_to_leave_waits_for_an_operator_and_leaves_as_it_was_asked_for(
     assert_eq!(fs::read_to_string(at).unwrap(), text("one"));
     fs::write(held.join(format!("{}.approve", stems[0])), "andrii\n").unwrap();
     fs::write(held.join(format!("{}.reject", stems[1])), "op-2").unwrap();
+    // A thing has no body to put another in the place of: such an answer is removed, to stand in no other's way.
+    let other = held.join(format!("{}.replace", stems[2]));
+    fs::write(&other, r#"{"as": "andrii", "body": {}}"#).unwrap();
     wait_for(|| shown(&held).len() == 1, "two answers taken");
     // Written out when it was let go, under the name asked for, though its actor holds it no longer.
     assert_eq!(
@@ -421,6 +522,10 @@ fn a_file_that_is_to_leave_waits_for_an_operator_and_leaves_as_it_was_asked_for(
         format!("held: {} approved by \"andrii\"", stems[0]),
         format!("held: {} rejected by \"op-2\"", stems[1]),
         "held: 1 of what was held was not answered when the run ended".to_string(),
+        format!(
+            "held: {}.replace: what is held there is no message, and nothing is put in its place: removed",
+            stems[2]
+        ),
         format!("file_out_released {{\"hold\":{},\"operator\":\"andrii\"", hold(&stems[0])),
         format!("file_out_rejected {{\"hold\":{},\"operator\":\"op-2\"", hold(&stems[1])),
     ] {
@@ -445,5 +550,9 @@ fn a_file_that_is_to_leave_waits_for_an_operator_and_leaves_as_it_was_asked_for(
     assert_eq!(written(&out), 1);
     assert_eq!(written(&things.join("leaving")), 0);
     assert!(shown(&held).is_empty());
+    assert!(
+        !other.exists() && !said.contains("message_replaced"),
+        "{said}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
