@@ -21,6 +21,7 @@ kernel/src/key.rs
 kernel/src/profile.rs
 kernel/src/bodies.rs
 kernel/src/store.rs
+kernel/src/shelf.rs
 kernel/src/intake.rs
 kernel/src/telling.rs
 kernel/src/library.rs
