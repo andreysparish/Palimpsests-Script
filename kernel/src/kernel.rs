@@ -137,6 +137,8 @@ struct Run {
     queues: Vec<VecDeque<Message>>,
     taint: Vec<BTreeSet<String>>,
     held: BTreeMap<i64, Held>,
+    /// The things that wait for an operator before they are written out, each by its hold's number.
+    leaving: BTreeMap<i64, files::Leaving>,
     calls: BTreeMap<i64, OpenCall>,
     /// Questions to the run's knowledge that were let through and not answered yet.
     asks: BTreeMap<i64, search::OpenAsk>,
@@ -934,6 +936,9 @@ impl<J: Journal> Kernel<J> {
     }
 
     pub fn approve(&mut self, hold: i64, operator: &str) -> Result<()> {
+        if self.run.leaving.contains_key(&hold) {
+            return self.let_leave(hold, operator);
+        }
         let to = self.held_for(hold, operator)?;
         self.record(
             j::MESSAGE_RELEASED,
@@ -948,6 +953,9 @@ impl<J: Journal> Kernel<J> {
     pub fn reject(&mut self, hold: i64, operator: &str) -> Result<()> {
         self.serving()?;
         Self::operator(&[operator])?;
+        if self.run.leaving.contains_key(&hold) {
+            return self.keep_back(hold, operator);
+        }
         if !self.run.held.contains_key(&hold) {
             return Err(Error::Script(format!("no held message {hold}")));
         }
