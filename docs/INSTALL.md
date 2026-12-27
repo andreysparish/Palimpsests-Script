@@ -296,8 +296,24 @@ max_passages = 4
   (`knowledge/laws/`); its texts are the files there ending in `.txt` or
   `.md`, in UTF-8. Anything else there is passed over, and the run says
   what it passed over when it begins. A document of another kind is made
-  a text first (`pscript-pdf-text`, `pscript-docx-text`,
-  `pscript-xlsx-text`).
+  a text first:
+
+  ```
+  pscript shelf knowledge/laws rules.pdf minutes.docx prices.xlsx notes.md
+  ```
+
+  puts each into the collection as a text (`rules.pdf` as
+  `rules.pdf.txt`), made by the converters a run uses for files that
+  come in, and says the digest of each: the one a journal names when a
+  passage of it is shown, and what the converter said of it, such as
+  that pages carry no text or that it was cut short. A text of that
+  name that says something else is left, unless `--replace` is said. A
+  `.txt` or `.md` is put there as it is, and must be UTF-8: one that is
+  not (a text saved as Windows-1251, say) is refused, to be saved as
+  UTF-8 first. An ending is written small. Each document is tried; if
+  one could not be put there the command says so and ends with 2.
+  Nothing is written through a link. It is run by hand, before a run,
+  and is not confined: see `src/palimpsests_script/shelf.py`.
 - The run reads the texts once, when it begins, and says how many it
   read. A text put there later is read by the next run. A run does not
   begin if a collection the policy names is not there, or if there is
@@ -321,6 +337,17 @@ max_passages = 4
   answer with no passages marks the one who asked all the same. If the
   policy lets collections be searched and the run names no `knowledge`,
   the run begins, and every search is recorded as failed.
+- A language actor asks for itself if its description says
+  `"searches": {"collection": "laws", "field": "text"}`: before it
+  answers a message it searches that collection with that field of the
+  message, and the model is given the passages after the message, as far
+  as `read_at_most` letters allow, the things a message names coming
+  first; it is told when nothing was found, and how many passages were
+  found and not given. The journal names every text a passage was found
+  in; the actor's report says how many passages its model was not given
+  (`not_shown`). If the search is refused or cannot be made, or the
+  message has no such field or no text in it, the message is left
+  unanswered and the actor ends with 4.
 - The search is by words, not by meaning: the passages that have the
   question's words, rarer words counting for more. A long word is also
   found in its other forms.
