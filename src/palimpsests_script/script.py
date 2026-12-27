@@ -48,6 +48,7 @@ class _Journal:
         self.leaving: tuple[str, str, str, str] | None = None
         self.fail_leave = False
         self.fail_left = False
+        self.no_leave = False
 
     def append(self, ts_ns: int, kind: str, fields: Mapping[str, object]) -> Event:
         if self.fail_kind is not None and kind == self.fail_kind:
@@ -78,7 +79,7 @@ class _Journal:
     def leave(self, actor: str, digest: str, name: str) -> str:
         if self.fail_leave:
             self.broken = True
-        if self.broken:
+        if self.broken or self.no_leave:
             raise OSError("journal refused to write out")
         # A file written before is not written over: the next of its name is beside it.
         taken = {left[3] for left in self.left}
@@ -141,7 +142,15 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "recover_journal": ({"operator": "s"}, {}),
     "journal": (
         {},
-        {"broken": "b", "fail_kind": "s", "fail_keep": "b", "fail_give": "b", "fail_leave": "b", "fail_left": "b"},
+        {
+            "broken": "b",
+            "fail_kind": "s",
+            "fail_keep": "b",
+            "fail_give": "b",
+            "fail_leave": "b",
+            "fail_left": "b",
+            "no_leave": "b",
+        },
     ),
     "watchdog_stop": ({"operator": "s"}, {"via": "s"}),
     "watchdog_reset": ({}, {}),
@@ -265,6 +274,7 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         journal.fail_give = bool(op.get("fail_give", False))
         journal.fail_leave = bool(op.get("fail_leave", False))
         journal.fail_left = bool(op.get("fail_left", False))
+        journal.no_leave = bool(op.get("no_leave", False))
         return None
     if name == "watchdog_stop":
         # The stop arriving from outside the kernel, as it does when the
