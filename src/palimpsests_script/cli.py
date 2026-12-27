@@ -98,6 +98,7 @@ def _pack(args: argparse.Namespace) -> int:
         "confine",
         "converters",
         "held",
+        "knowledge",
     }
     unknown = set(run) - known
     if unknown:
@@ -114,6 +115,8 @@ def _pack(args: argparse.Namespace) -> int:
         raise ScriptError(f"{source}: 'things' is a directory: where things are kept")
     if not isinstance(run.get("held", "-"), str) or not run.get("held", "-"):
         raise ScriptError(f"{source}: 'held' is a directory: where what is held for an operator is shown")
+    if not isinstance(run.get("knowledge", "-"), str) or not run.get("knowledge", "-"):
+        raise ScriptError(f"{source}: 'knowledge' is a directory: where the collections of texts to be read are")
     if run.get("journal_head") == run["journal"]:
         raise ScriptError(f"{source}: 'journal_head' is the journal itself")
     if run.get("journal_key") in (run["journal"], run.get("journal_head", run["journal"] + ".head")):
@@ -214,7 +217,7 @@ def _pack(args: argparse.Namespace) -> int:
         )
     if named and "things" not in run:
         raise ScriptError(f"{source}: files that are made into something else need 'things', a directory")
-    for key in ("journal_head", "journal_key", "confine", "bodies", "things", "converters", "held"):
+    for key in ("journal_head", "journal_key", "confine", "bodies", "things", "converters", "held", "knowledge"):
         if key in run and (key != "converters" or converters):
             packed_run[key] = run[key]
     try:
