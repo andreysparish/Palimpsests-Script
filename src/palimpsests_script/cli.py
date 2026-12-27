@@ -375,6 +375,42 @@ def _held(args: argparse.Namespace) -> int:
     return 0
 
 
+def _shelf(args: argparse.Namespace) -> int:
+    from . import shelf
+    from .convert._text import printed
+
+    # A name the terminal cannot write is written out, not a reason to end after the text was put there.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    collection = Path(args.collection)
+    documents = [Path(document) for document in args.documents]
+    names = [shelf.name_of(document) for document in documents]
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if twice:
+        raise ScriptError(f"two of these would be the same text of the collection: {printed(', '.join(twice))}")
+    put = failed = 0
+    for document in documents:
+        # Each is tried: one that cannot be put there does not keep the others out.
+        try:
+            made, digest, new, said = shelf.add(collection, document, replace=args.replace)
+        except ScriptError as error:
+            failed += 1
+            print(f"error: {error}", file=sys.stderr)
+            continue
+        put += 1
+        how = "put there" if new else "was there already, the same"
+        print(f"{printed(str(made))}: {how}; {made.stat().st_size} byte(s), sha256 {digest}")
+        if said:
+            print(f"  the converter said: {printed(said)}")
+    if put:
+        print("a run reads it when it begins: one that is going does not see it")
+    if failed:
+        print(f"error: {failed} of {len(documents)} document(s) were not put there", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pscript", description=__doc__)
     parser.add_argument("--version", action="version", version=__version__)
@@ -445,6 +481,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     how.add_argument("--reject", metavar="NAME", help="do not let this one through")
     held_cmd.add_argument("--as", dest="name", help="the name to answer under: recorded with the answer")
     held_cmd.set_defaults(run=_held)
+
+    shelf_cmd = commands.add_parser(
+        "shelf", help="put documents into a collection of what a run keeps to be read, each as a text"
+    )
+    shelf_cmd.add_argument("collection", help="the collection's directory, as in knowledge/laws")
+    shelf_cmd.add_argument("documents", nargs="+", metavar="document", help="a .pdf, .docx, .xlsx, .txt or .md file")
+    shelf_cmd.add_argument("--replace", action="store_true", help="put it in the place of another text of its name")
+    shelf_cmd.set_defaults(run=_shelf)
 
     key_cmd = commands.add_parser("key", help="make a key for a journal's head file: a new file, its owner's alone")
     key_cmd.add_argument("file", help="where the key is written: not there yet")
