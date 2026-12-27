@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from . import journal as j
 from ._files import INTAKE as INTAKE  # the name others know it by here
 from ._files import Files
+from ._search import Search
 from .errors import (
     ActorNotRunning,
     JournalUnavailable,
@@ -194,7 +195,7 @@ def _is_text(value: object) -> bool:
     return True
 
 
-class Kernel(Files):
+class Kernel(Files, Search):
     # For the calls that are kept in files of their own.
     _is_text = staticmethod(_is_text)
 
@@ -236,6 +237,8 @@ class Kernel(Files):
         }
         self._held: dict[int, _Held] = {}
         self._calls: dict[int, _OpenCall] = {}
+        # Questions to the run's knowledge that were let through and not answered yet: who asked, by which rule.
+        self._asks: dict[int, tuple[str, int]] = {}
         self._next_id = 0
         self._board: dict[str, dict[str, tuple[object, int]]] = {}
         self._area_labels: dict[str, set[str]] = {}
