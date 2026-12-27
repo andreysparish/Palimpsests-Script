@@ -57,6 +57,17 @@ against version 1.
   whose description says `searches` asks the run's knowledge with a
   field of each message before it answers, and the model is given the
   passages found.
+- A file written out can wait for an operator: `hold = true` on an
+  `[[allow.file_out]]` rule. The actor is told the hold's number and
+  nothing is written; the file is shown in the `held` directory with
+  where its bytes can be read, and answered as a held message is.
+  Approved, it leaves as it was asked for; rejected, it never does;
+  what waits is kept by the run though its actor lets go of it. A rule
+  that would let the same out unheld when it is made larger is found
+  before a run, as one that would for a mark.
+  Three events more in the profile (`file_out_held`,
+  `file_out_released`, `file_out_rejected`). A language actor counts
+  such a file as waiting (`held_out` in its report), not as a failure.
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
