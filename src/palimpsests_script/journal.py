@@ -53,6 +53,9 @@ THING_GIVEN = "thing_given"
 THING_DROPPED = "thing_dropped"
 THING_ENTERED = "thing_entered"
 THING_LEFT = "thing_left"
+FILE_OUT_HELD = "file_out_held"
+FILE_OUT_RELEASED = "file_out_released"
+FILE_OUT_REJECTED = "file_out_rejected"
 
 
 @dataclass(frozen=True)
