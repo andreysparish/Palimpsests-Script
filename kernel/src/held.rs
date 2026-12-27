@@ -44,8 +44,15 @@
 //! Only files this names are ever removed from the directory: a number, a
 //! dash, eight letters of a digest and one of its endings.
 //!
-//! Not here: putting another message in a held one's place (the kernel's
-//! `replace`), and answering through anything but a file.
+//! A third answer puts another body in a held message's place:
+//! `held/7-3fa9c2d1.replace` holds `{"as": "andrii", "body": {...}}`, the
+//! operator's name and the body the message is to have. The kernel checks
+//! the body as it checked the one it replaces, records both digests and
+//! the name, and delivers the message with the marks it had. A body that
+//! will not do is refused and the message stays held; a held thing has
+//! nothing put in its place. More than one answer at once is none.
+//!
+//! Not here: answering through anything but a file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -68,7 +75,10 @@ const DIGEST_SHOWN: usize = 8;
 /// What this writes and what it takes as an answer.
 const SHOWN: &str = "json";
 const PARTIAL: &str = "tmp";
-const ANSWERS: [&str; 2] = ["approve", "reject"];
+const ANSWERS: [&str; 3] = ["approve", "reject", "replace"];
+/// The most of a file that puts another message in a held one's place: what a message may be
+/// and a name, written as Windows writes text, two bytes to a letter.
+const REPLACEMENT_AT_MOST: u64 = 2 * (crate::wire::MAX_REQUEST as u64 + 4096);
 
 /// The directory where held messages are shown and answered.
 pub struct Held {
@@ -81,6 +91,9 @@ pub struct Held {
     seen: BTreeMap<String, (u64, Option<SystemTime>, Instant)>,
     /// What has been said once and is not said again.
     odd: BTreeSet<String>,
+    /// Files that put nothing in a message's place, as they were when that was found: not read again
+    /// until they change.
+    judged: BTreeMap<String, (u64, Option<SystemTime>)>,
     looked: Instant,
 }
 
@@ -94,7 +107,14 @@ pub fn is_operator_name(name: &str) -> bool {
 
 /// The name in an answer file: its first line, in UTF-8 or as Windows writes text (UTF-16 with its mark).
 fn name_in(bytes: &[u8]) -> Option<String> {
-    let text = match bytes {
+    let text = text_in(bytes)?;
+    let name = text.lines().next().unwrap_or("").trim();
+    is_operator_name(name).then(|| name.to_string())
+}
+
+/// Text as an answer file holds it: UTF-8, or as Windows writes text (UTF-16 with its mark).
+fn text_in(bytes: &[u8]) -> Option<String> {
+    match bytes {
         [0xff, 0xfe, rest @ ..] if rest.len() % 2 == 0 => {
             let units: Vec<u16> = rest
                 .as_chunks::<2>()
@@ -102,14 +122,84 @@ fn name_in(bytes: &[u8]) -> Option<String> {
                 .iter()
                 .map(|pair| u16::from_le_bytes(*pair))
                 .collect();
-            String::from_utf16(&units).ok()?
+            String::from_utf16(&units).ok()
         }
-        [0xff, 0xfe, ..] => return None,
-        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok()?,
-        _ => String::from_utf8(bytes.to_vec()).ok()?,
+        [0xff, 0xfe, ..] => None,
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
+    }
+}
+
+/// What a file that puts another message in a held one's place holds: who does it, and the
+/// body the message is to have. `{"as": "andrii", "body": {...}}`, and nothing else in it.
+fn replacement_in(bytes: &[u8]) -> Option<(String, serde_json::Map<String, serde_json::Value>)> {
+    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;
+    let mut said = match said {
+        serde_json::Value::Object(said) if said.len() == 2 => said,
+        _ => return None,
     };
-    let name = text.lines().next().unwrap_or("").trim();
-    is_operator_name(name).then(|| name.to_string())
+    let name = said.get("as")?.as_str()?.to_string();
+    match said.remove("body")? {
+        serde_json::Value::Object(body) if is_operator_name(&name) => Some((name, body)),
+        _ => None,
+    }
+}
+
+/// A value read from text, with no table in it that gives a key twice: readers differ on which
+/// of the two they keep, and what is put in a message's place is what its writer saw.
+struct Once(serde_json::Value);
+
+impl<'de> serde::Deserialize<'de> for Once {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+        use serde_json::Value;
+        struct Reading;
+        impl<'de> Visitor<'de> for Reading {
+            type Value = Value;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+                Ok(Value::Bool(value))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+                Ok(value.into())
+            }
+            fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+                Ok(value.into())
+            }
+            fn visit_f64<E: Error>(self, value: f64) -> Result<Value, E> {
+                let number = serde_json::Number::from_f64(value);
+                number
+                    .map(Value::Number)
+                    .ok_or_else(|| E::custom("a number out of range"))
+            }
+            fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+                Ok(Value::String(value.to_string()))
+            }
+            fn visit_unit<E>(self) -> Result<Value, E> {
+                Ok(Value::Null)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+                let mut items = Vec::new();
+                while let Some(Once(item)) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(Value::Array(items))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+                let mut table = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    let Once(item) = map.next_value()?;
+                    if table.insert(key, item).is_some() {
+                        return Err(Error::custom("a key given twice in one table"));
+                    }
+                }
+                Ok(Value::Object(table))
+            }
+        }
+        from.deserialize_any(Reading).map(Once)
+    }
 }
 
 /// Whether a file's name is one this gives: `<number>-<eight of a digest>.<ending>`.
@@ -203,7 +293,7 @@ impl Held {
             ));
         }
         say(format!(
-            "held: what a rule holds for an operator is shown in {}; answer with a file of the name of what is shown, ending in .approve or .reject, holding your name",
+            "held: what a rule holds for an operator is shown in {}; answer with a file of the name of what is shown, ending in .approve or .reject, holding your name (or in .replace, to put another body in a message's place)",
             dir.display()
         ));
         if !confined {
@@ -215,6 +305,7 @@ impl Held {
             stems: BTreeMap::new(),
             seen: BTreeMap::new(),
             odd: BTreeSet::new(),
+            judged: BTreeMap::new(),
             // The first look is at once.
             looked: Instant::now()
                 .checked_sub(EVERY)
@@ -365,6 +456,30 @@ impl Held {
     /// The name an answer file holds, once the file has been seen unchanged for a moment. `None`
     /// while it has not; `Some(None)` when it holds no name.
     fn name_of(&mut self, file: &str, say: &dyn Fn(String)) -> Option<Option<String>> {
+        let name = self
+            .settled(file, ANSWER_AT_MOST, say)?
+            .and_then(|bytes| name_in(&bytes));
+        if name.is_none() {
+            self.once(
+                file,
+                say,
+                format!(
+                    "held: {file} does not hold a name to answer under (1 to {NAME_AT_MOST} of a-z, A-Z, digits and . _ - @): left as it is"
+                ),
+            );
+        }
+        Some(name)
+    }
+
+    /// What an answer file holds, once the file has been seen unchanged for a moment. `None`
+    /// while it has not, or is no file; `Some(None)` when it is more than such a file may be,
+    /// or cannot be read.
+    fn settled(
+        &mut self,
+        file: &str,
+        at_most: u64,
+        say: &dyn Fn(String),
+    ) -> Option<Option<Vec<u8>>> {
         let path = self.dir.join(file);
         // The file itself, not what a link by its name leads to.
         let about = fs::symlink_metadata(&path).ok()?;
@@ -388,24 +503,58 @@ impl Held {
         if since.elapsed() < SETTLED {
             return None;
         }
-        // No more of it is read than a name can be, however long it has grown since.
+        // No more of it is read than it may be, however long it has grown since.
         let mut bytes = Vec::new();
-        let read = fs::File::open(&path)
-            .and_then(|from| from.take(ANSWER_AT_MOST + 1).read_to_end(&mut bytes));
-        let name = match read {
-            Ok(_) if bytes.len() as u64 <= ANSWER_AT_MOST => name_in(&bytes),
+        let read =
+            fs::File::open(&path).and_then(|from| from.take(at_most + 1).read_to_end(&mut bytes));
+        Some(match read {
+            Ok(_) if bytes.len() as u64 <= at_most => Some(bytes),
             _ => None,
-        };
-        if name.is_none() {
-            self.once(
-                file,
-                say,
-                format!(
-                    "held: {file} does not hold a name to answer under (1 to {NAME_AT_MOST} of a-z, A-Z, digits and . _ - @): left as it is"
-                ),
-            );
+        })
+    }
+
+    /// Put another message in a held one's place, as its file says: who, and the body.
+    /// `None` while the file is not to be taken yet, or is left as it is.
+    fn replace<J: Journal>(
+        &mut self,
+        broker: &mut Broker<J>,
+        hold: i64,
+        file: &str,
+        say: &dyn Fn(String),
+    ) -> Option<(String, Result<(), crate::error::Error>)> {
+        // Only a message has a body to put another in the place of. The file is one this names, and
+        // left there it would stand in the way of an answer that can be taken: it is removed.
+        if !(broker.kernel().waiting().iter()).any(|held| held.0 == hold) {
+            say(format!(
+                "held: {file}: what is held there is no message, and nothing is put in its place: removed"
+            ));
+            self.remove(file, say);
+            return None;
         }
-        Some(name)
+        // One found wanting is not read again until it is another.
+        let about = fs::symlink_metadata(self.dir.join(file)).ok();
+        let now = about.map(|about| (about.len(), about.modified().ok()));
+        if now.is_some() && self.judged.get(file) == now.as_ref() {
+            return None;
+        }
+        let Some(bytes) = self.settled(file, REPLACEMENT_AT_MOST, say)? else {
+            let text = format!(
+                "held: {file} is more than a message's body and a name may be ({REPLACEMENT_AT_MOST} bytes), or cannot be read: left as it is"
+            );
+            self.once(&format!("{file} large"), say, text);
+            self.judged.extend(now.map(|now| (file.to_string(), now)));
+            return None;
+        };
+        let Some((name, body)) = replacement_in(&bytes) else {
+            let text = format!(
+                "held: {file} does not say who puts what in the message's place ({{\"as\": a name, \"body\": {{...}}}}, each said once): left as it is"
+            );
+            self.once(file, say, text);
+            self.judged.extend(now.map(|now| (file.to_string(), now)));
+            return None;
+        };
+        let done = broker.replace(hold, &name, body);
+        Some((name, done))
     }
 
     fn answer<J: Journal>(&mut self, broker: &mut Broker<J>, say: &dyn Fn(String)) {
@@ -418,6 +567,7 @@ impl Held {
                     .is_some_and(|ways| ways.iter().any(|w| w == how))
             })
         });
+        self.judged.retain(|file, _| self.seen.contains_key(file));
         for (stem, ways) in found {
             // An answer to a message that is held, by the name its file was given.
             let Some(hold) = self.stems.get(&stem).copied() else {
@@ -438,23 +588,25 @@ impl Held {
             };
             self.odd.remove(&format!("{stem} both"));
             let file = format!("{stem}.{how}");
-            let Some(Some(name)) = self.name_of(&file, say) else {
-                continue;
-            };
-            let done = if how == "approve" {
-                broker.approve(hold, &name)
+            let (name, done, did) = if how == "replace" {
+                let Some((name, done)) = self.replace(broker, hold, &file, say) else {
+                    continue;
+                };
+                (name, done, "given another body")
             } else {
-                broker.reject(hold, &name)
+                let Some(Some(name)) = self.name_of(&file, say) else {
+                    continue;
+                };
+                if how == "approve" {
+                    let done = broker.approve(hold, &name);
+                    (name, done, "approved")
+                } else {
+                    let done = broker.reject(hold, &name);
+                    (name, done, "rejected")
+                }
             };
             match done {
-                Ok(()) => say(format!(
-                    "held: {stem} {} by {name:?}",
-                    if how == "approve" {
-                        "approved"
-                    } else {
-                        "rejected"
-                    }
-                )),
+                Ok(()) => say(format!("held: {stem} {did} by {name:?}")),
                 Err(error) => say(format!("held: {file} was not taken: {error}")),
             }
             // Taken or refused, it is answered: the answer is not come to again.
@@ -608,6 +760,111 @@ mod tests {
         ] {
             assert!(!is_operator_name(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn what_puts_another_body_in_a_messages_place_says_who_and_what_and_nothing_else() {
+        let said = |text: &str| replacement_in(text.as_bytes());
+        let (name, body) =
+            said(r#"{"as": "andrii", "body": {"text": "x", "n": [1, {"a": null}]}}"#).unwrap();
+        assert_eq!(name, "andrii");
+        assert_eq!(
+            serde_json::Value::Object(body),
+            serde_json::json!({"text": "x", "n": [1, {"a": null}]})
+        );
+        // As deep as the kernel takes a body to go, and with the numbers it holds at their ends.
+        let deep = format!(
+            r#"{{"as": "andrii", "body": {{"n": {}{}, "low": {}, "high": {}}}}}"#,
+            "[".repeat(64),
+            "]".repeat(64),
+            i64::MIN,
+            i64::MAX
+        );
+        let (_, body) = said(&deep).unwrap();
+        assert!(crate::canon::is_plain_table(&body));
+        // With a mark at its beginning, and around it what an editor leaves.
+        assert!(said("\u{feff} {\"body\": {}, \"as\": \"op-2@desk\"}\r\n").is_some());
+        for wrong in [
+            "",
+            "andrii",
+            "[]",
+            "{}",
+            r#"{"as": "andrii"}"#,
+            r#"{"body": {}}"#,
+            r#"{"as": "andrii", "body": []}"#,
+            r#"{"as": "andrii", "body": "x"}"#,
+            r#"{"as": "andrii", "body": null}"#,
+            r#"{"as": 7, "body": {}}"#,
+            r#"{"as": "", "body": {}}"#,
+            r#"{"as": "a b", "body": {}}"#,
+            r#"{"as": "andrii", "body": {}, "more": 1}"#,
+            r#"{"as": "andrii", "body": {}, "hold": 3}"#,
+            r#"{"as": "andrii", "other": {}}"#,
+            r#"{"as": "andrii", "body": {}} {}"#,
+            r#"{"as": "andrii", "body": {}"#,
+            // Said twice, whichever a reader would keep: at the top, and anywhere in the body.
+            r#"{"as": "andrii", "as": "op-9", "body": {}}"#,
+            r#"{"as": "andrii", "body": {"text": "a"}, "body": {"text": "b"}}"#,
+            r#"{"as": "andrii", "body": {"text": "a", "text": "b"}}"#,
+            r#"{"as": "andrii", "body": {"list": [{"a": 1, "a": 1}]}}"#,
+        ] {
+            assert!(said(wrong).is_none(), "{wrong}");
+        }
+        // Not text at all, or cut in the middle of a letter of two units.
+        assert!(replacement_in(&[0xff, 0xfe, b'{', 0, b'}']).is_none());
+        assert!(replacement_in(&[b'{', 0xff, b'}']).is_none());
+        // Text that is none in the middle of what is otherwise well said: not made into text that is.
+        let mut broken = br#"{"as": "andrii", "body": {"text": "a"#.to_vec();
+        broken.extend([0xff, b'"', b'}', b'}']);
+        assert!(replacement_in(&broken).is_none());
+        let half: Vec<u16> = r#"{"as": "andrii", "body": {"text": "a"#
+            .encode_utf16()
+            .chain([0xd800])
+            .chain(r#""}}"#.encode_utf16())
+            .collect();
+        let mut wide = vec![0xff, 0xfe];
+        wide.extend(half.iter().flat_map(|unit| unit.to_le_bytes()));
+        assert!(replacement_in(&wide).is_none());
+        // The ending is one this takes, and one this removes of a run before.
+        assert!(is_ours("7-3fa9c2d1.replace") && ANSWERS.contains(&"replace"));
+    }
+
+    #[test]
+    fn no_more_of_an_answer_is_read_than_it_may_be_and_a_link_is_not_followed() {
+        let dir = std::env::temp_dir().join(format!("pscript-held-size-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let quiet = |_: String| {};
+        let mut held = Held::open(&dir, true, &quiet).unwrap();
+        let wait = || std::thread::sleep(SETTLED + Duration::from_millis(100));
+        let most = REPLACEMENT_AT_MOST as usize;
+        // As long as it may be, written as Windows writes text: twice what a message is, and a name.
+        assert!(most >= 2 * (crate::wire::MAX_REQUEST + 100));
+        fs::write(dir.join("1-00000000.replace"), vec![b' '; most]).unwrap();
+        fs::write(dir.join("2-00000000.replace"), vec![b' '; most + 1]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("1-00000000.replace", dir.join("3-00000000.replace")).unwrap();
+        for file in [
+            "1-00000000.replace",
+            "2-00000000.replace",
+            "3-00000000.replace",
+        ] {
+            assert_eq!(held.settled(file, REPLACEMENT_AT_MOST, &quiet), None);
+        }
+        wait();
+        let whole = held.settled("1-00000000.replace", REPLACEMENT_AT_MOST, &quiet);
+        assert_eq!(
+            whole.map(|bytes| bytes.map(|bytes| bytes.len())),
+            Some(Some(most))
+        );
+        assert_eq!(
+            held.settled("2-00000000.replace", REPLACEMENT_AT_MOST, &quiet),
+            Some(None)
+        );
+        assert_eq!(
+            held.settled("3-00000000.replace", REPLACEMENT_AT_MOST, &quiet),
+            None
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
