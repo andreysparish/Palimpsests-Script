@@ -30,8 +30,10 @@
 //! and its size, and the actor holds it. `drop` gives a thing up by its
 //! digest. `file_out` has a thing the actor holds written out of the run as
 //! a file: `{"op": "file_out", "name": "report.md", "digest": "..."}`, and
-//! the answer says the name it was written under. The bytes never come
-//! through here: see `store`.
+//! the answer says the name it was written under (`{"as": "report.md"}`),
+//! or, where its rule holds it for an operator, the number it waits
+//! under (`{"held": 7}`): nothing is written then until an operator lets
+//! it go. The bytes never come through here: see `store`.
 //!
 //! `search` asks what the run keeps to be read: `{"op": "search",
 //! "collection": "laws", "query": "..."}`. The answer is `{"digest": "...",
@@ -243,7 +245,11 @@ fn call<J: Journal>(
             if let (Err(_), Some(things)) = (&written, store) {
                 things.unready(digest);
             }
-            written.map(|written| json!({"as": written}))
+            written.map(|left| match left {
+                crate::kernel::files::Left::As(written) => json!({"as": written}),
+                // Not written: it waits for an operator, under this number.
+                crate::kernel::files::Left::Held(hold) => json!({"held": hold}),
+            })
         }
         "drop" => {
             let (things, _) = things?;
