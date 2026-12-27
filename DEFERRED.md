@@ -150,7 +150,7 @@ after the fact.
   A journal with no key whose events are relabelled as version 0 is
   counted and not judged, where the chain was rewritten to agree.
 - For the process boundary: taking off again what a confined run on
-  Windows leaves (entries in access lists, the AppContainer's
+  Windows leaves (a lock file, entries in access lists, the AppContainer's
   registration); on macOS, the system's settings narrowed to what a
   program needs; limits on the whole of what a process starts and on how
   many processes that is (what there is of limits is further down);
