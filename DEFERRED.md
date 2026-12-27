@@ -30,9 +30,10 @@ after the fact.
 
 ## Next in the code, no decision needed
 
-- For what a run keeps to be read (`docs/adr/0014`): how a document
-  comes to be in a collection, through the converters, by one command;
-  a language model asking; what was found held against the documents
+- For what a run keeps to be read (`docs/adr/0014`): a model that
+  writes its own questions, and asks more than once for a message; a
+  document put into a collection by a converter that is confined; a
+  starter profile with a collection; what was found held against the documents
   named, afterwards, from a journal; rules that pass over an asker for
   what it carries; search by meaning beside search by words; a model's
   note proposed for a collection and approved by an operator; a text
