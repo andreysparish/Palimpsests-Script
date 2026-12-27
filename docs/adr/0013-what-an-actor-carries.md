@@ -149,6 +149,29 @@ out wait for an operator and lets all else go.
 - A policy that holds nothing written out is the policy it was: its
   digest does not change.
 
+## Before a run: what can come to be carried
+
+What an actor carries is known as a run goes; what it can come to carry
+is in the policy and the manifests, and can be read off them. `pscript
+marks <policy> <actors>` does: for each actor the marks that can reach
+it, each with one way it comes (a file coming in, a search, a tool, a
+board read, a message through a rule that lets it through), and for
+the rules that name marks, who can come to be passed over by them and
+what becomes of what they send or write out then: held, let through by
+the next rule that names none of them, or refused; and what else is
+closed to one that holds outside data (tools, asking for a stop, a
+signal that stops an actor). Marks that come together stay together: a
+file's own with the mark of what is from outside, what a search gives,
+and whatever the one that hands them on carries from the first. A
+message carries all its sender carries, so a mark gets through a rule
+only if nothing that came with it is named there; and what is said of
+a rule is said of one that carries what came together and no more (one
+that carries more may be passed over where it is said to be let
+through, never the other way). A way that waits for an operator is
+given for a mark only where every way does. It is for whoever writes a policy
+to read, as `pscript check` is; the kernel asks nothing of it, and a
+policy that `check` finds fault with is not worked out.
+
 ## What this does not give
 
 - A way for an operator to take a mark off what was read and vouched
@@ -161,8 +184,10 @@ out wait for an operator and lets all else go.
   what is not answered waits to the run's end and is not written.
 - Marks on a thing an actor made (`put`) other than its maker's own, or
   marks that wear off.
-- A check, before a run, of which actors will come to carry what, and
-  which rules will then be closed to them.
+- Before a run, what will be: `pscript marks` says what can be, from
+  the policy and the manifests alone. It asks neither what an actor
+  would do nor what an operator lets through, so it can name a mark
+  that never comes; it does not leave out one that can.
 - Anything about what a marked actor writes into a message it may still
   send: a rule that lets it through lets all of it through.
 - Marks on anything but messages and files written out. A board's area
