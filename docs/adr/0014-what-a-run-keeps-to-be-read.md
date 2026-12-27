@@ -2,9 +2,9 @@
 
 Status: accepted, 27 December 2026. The first step: the rule, the
 question and the answer in the kernel. The second: the collections on
-disk, the search of them by words, and an actor's request. How a
-document of another kind comes to be in a collection, and a language
-model asking, are the next step and are not here yet.
+disk, the search of them by words, and an actor's request. The third:
+a command that puts a document into a collection as a text, and a
+language actor that asks before it answers.
 
 ## What was wanted
 
@@ -110,6 +110,34 @@ says afterwards what the model had before it.
   what was found, and only then is the actor given it. A search that
   cannot be made is recorded as that, and the actor is told only that
   it failed.
+
+## A document into a collection, and a model that asks
+
+- **`pscript shelf <collection> <document>...`** makes a text of a PDF,
+  a Word document or a spreadsheet with the converters a run uses for
+  files that come in, and puts it into the collection's directory; a
+  text is put there as it is if it is UTF-8, and refused if it is not:
+  a text made of what it is not would have no word in it to be found.
+  Nothing is written through a link, and a text is there whole or not
+  at all. It is the operator's act, by hand and
+  before a run: what is in a collection is what an operator put there,
+  and the digest it says is the one a journal will name. It is not
+  confined, as a converter in a run is; it reads no more than a
+  converter does, and acts on nothing the document says.
+- **A language actor asks before it answers.** Its description names a
+  collection and a field of the messages it takes
+  (`"searches": {"collection": "laws", "field": "text"}`). For each
+  message it asks once, with that field as the question, and the model
+  is given what was found after the message, each passage between two
+  lines that name the text it is from and where in it, and every line
+  of a passage marked as a passage's. A text of a collection may be
+  written by anyone; so a passage cannot say that it has ended, that
+  another text says something, or that a message came. What it says in
+  its own name the model reads, and that is what the rule's labels are
+  for. The model does
+  not choose what to ask or whether: what was asked is what was sent to
+  the actor, which is on the record. A model that writes its own
+  questions is a later step.
 
 ## What this does not give
 
