@@ -167,6 +167,8 @@ class FileOutRule:
     max_bytes: int
     # As a message rule's: an actor that carries one of these has nothing written out by this rule.
     not_with: frozenset[str] = frozenset()
+    # What this rule lets out waits for an operator before it is written.
+    hold: bool = False
 
 
 # The most labels a rule names, and the longest a label is.
@@ -267,6 +269,10 @@ class Policy:
             ]
         if self.files_out:
             rules["files_out"] = [[sorted(r.actors), sorted(r.types), r.max_bytes] for r in self.files_out]
+            # A policy that holds nothing written out is the policy it was: its digest does not change.
+            held = [at for at, r in enumerate(self.files_out) if r.hold]
+            if held:
+                rules["files_out_held"] = held
         if self.searches:
             rules["searches"] = [
                 [sorted(r.actors), r.collection, sorted(r.labels), r.returns_untrusted, r.max_passages]
@@ -563,10 +569,11 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     files_out = []
     for i, rule in enumerate(_tables(allow.get("file_out"), "allow.file_out")):
         where = f"allow.file_out[{i}]"
-        _only(rule, {"actor", "types", "max_bytes", "not_with"}, where)
+        _only(rule, {"actor", "types", "max_bytes", "not_with", "hold"}, where)
         types, max_bytes = kinds(rule, where)
         not_with = _labels(rule, "not_with", True, where)
-        files_out.append(FileOutRule(_names(rule.get("actor"), f"{where}.actor"), types, max_bytes, not_with))
+        actors, hold = _names(rule.get("actor"), f"{where}.actor"), _flag(rule, "hold", False, where)
+        files_out.append(FileOutRule(actors, types, max_bytes, not_with, hold))
 
     signals = []
     for i, rule in enumerate(_tables(allow.get("signal"), "allow.signal")):
@@ -853,6 +860,20 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
         if before:
             text = f"{where}: never applies where allow.search[{before[0]}] matches first"
             found.append(Finding("shadowed-rule", text))
+    # What is held for an operator unless its actor carries a mark is not written out unheld for one
+    # that does: a mark is not a way out of being held. As for messages.
+    for i, first in enumerate(policy.files_out):
+        for k in range(i + 1, len(policy.files_out)):
+            later = policy.files_out[k]
+            meet = any(type_matches(a, b) or type_matches(b, a) for a in first.types for b in later.types)
+            if first.actors & later.actors and meet and first.not_with and first.hold and not later.hold:
+                text = f"allow.file_out[{k}]: lets out unheld what allow.file_out[{i}] holds, "
+                found.append(Finding("weaker-after", text + "for an actor that carries what that rule names"))
+            # Nor is size a way out: made larger, a thing would go by a later rule that takes larger ones.
+            larger = first.hold and not later.hold and later.max_bytes > first.max_bytes
+            if first.actors & later.actors and meet and larger:
+                text = f"allow.file_out[{k}]: lets out unheld, when it is made larger, "
+                found.append(Finding("weaker-after", text + f"what allow.file_out[{i}] holds"))
     given = [label for rule in (*policy.files_in, *policy.searches) for label in rule.labels]
 
     def marks(pattern: str) -> bool:
