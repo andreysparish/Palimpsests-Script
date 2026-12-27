@@ -7,6 +7,10 @@ holds the operator's name (see `kernel/src/held.rs`). This is that
 directory from the operator's side: what is there, and an answer written
 whole, so the run never reads half of one.
 
+A thing a rule holds before it is written out as a file is shown and
+answered in the same way: its file says what would leave, and where its
+bytes can be read.
+
 A message is answered by the name its file has, number and digest: the
 numbers begin again with every run, and an answer meant for a message of
 a run before is not one to whatever has that number now.
@@ -62,6 +66,13 @@ def told(directory: Path) -> list[str]:
     lines = []
     said = lambda value: json.dumps(value, ensure_ascii=True)  # noqa: E731
     for _, stem, message in held(directory):
+        if "file_out" in message:
+            # A thing that waits before it is written out: what the kernel says of it, and where it can be read.
+            what = f"{said(message.get('type'))}, {said(message.get('size'))} bytes"
+            who = f"a file {said(message.get('file_out'))} ({what}) that {said(message.get('from'))} would write out"
+            lines.append(f"{stem}: {who}, carrying {said(message.get('labels', []))}")
+            lines.append(f"    to be read at {said(message.get('thing'))}")
+            continue
         who = f"from {said(message.get('from'))} to {said(message.get('to'))} ({said(message.get('schema'))})"
         lines.append(f"{stem}: {who}, carrying {said(message.get('labels', []))}")
         body = json.dumps(message.get("body"), ensure_ascii=True, sort_keys=True)
