@@ -420,6 +420,18 @@ after the fact.
   shown and its line does not say what it is to its profile; a record
   the chain counts as defective is not marked on its own line; the
   header items of an opening record are not shown.
+- Pictures (`docs/adr/0015`), not done: the eye run with a model that
+  has learned weights, on any system, with and without a graphics card,
+  and under confinement on Windows and macOS; which models it takes;
+  how long a look holds a stop off, measured; more than one picture to
+  a message or a question, and a second question of the same picture;
+  video and sound, a converter each; a model that draws; pictures in
+  what a run keeps to be read; the language actor moved onto the
+  adapter; `pscript-image-pixels` tried with files made to break
+  Pillow (it was tried with files that are not pictures, cut short, and
+  of more pixels than it takes); HEIC and TIFF, which phones and
+  scanners write; colour profiles, which are not applied: a picture in
+  a wide colour space is given as its numbers stand.
 
 ## Not started on purpose
 
