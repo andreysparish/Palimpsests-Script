@@ -691,6 +691,73 @@ not see the picture, writes a caption from that. Both are written into
   `things/in` and the run says `not taken in: <name>: its converter
   failed`. Run the converter by hand on the file to see why.
 
+### A run that listens to a recording
+
+```
+pip install ".[sound]"
+pscript init desk --profile sound
+cp talk.mp3 desk/things/in/
+kernel/target/release/pscript-run desk/run.json
+```
+
+The `sound` profile takes a recording (`.wav`, `.mp3`, `.flac`, `.ogg`,
+no longer than ten minutes), has it made into samples by a converter,
+and hands the samples to an ear, which writes down what is said in it;
+a writer, who does not hear the recording, writes what it comes to in a
+few lines. Both are written into `desk/things/out`: `heard-1.md` and
+`gist-1.md`.
+
+- As it comes, the ear is a toy with no model: it says how loud each
+  thirty seconds are. That is enough to see the run work, and nothing
+  more.
+- A model that writes down speech is one file in whisper.cpp's form
+  (`ggml-base.bin` and the like) and needs the `pywhispercpp` library
+  (`pip install ".[speech]"`):
+
+  ```
+  pscript init desk --profile sound \
+      --speech-model models/ggml-base.bin --model models/writer.gguf
+  ```
+
+  `--speech-model` is for the ear; `--model` is for the writer, and
+  without it the writer is the toy model. The model tells the language
+  by itself; to name it, set `"language": "uk"` in the `backend` of
+  `desk/ear.json`. **This has been run with the library and a model
+  file that has no weights, not with a model that has learned them**
+  (`docs/adr/0016`). If the ear does not start, or its model cannot
+  listen, why is in `desk/out/ear.json`; nothing an actor prints is
+  shown by a run.
+- The model has to be a file that is there. Given a name and no file,
+  the library would fetch a model; a confined actor has no network, and
+  the ear does not ask. A language the library does not know (`ua` for
+  `uk`) is refused when the ear starts, and said in `desk/out/ear.json`.
+- The converter, `pscript-sound-samples`, is part of the Python package
+  and needs the miniaudio library. Called as
+  `<program> [--at-most <bytes>] [--seconds <n>] <file> <made>`, it
+  writes a WAV file of one channel, 16,000 samples a second, that any
+  player plays: run by hand, it shows what a model would be given. The
+  ear takes nothing else. Titles, names and covers a file carries are
+  not written.
+- A recording longer than ten minutes is refused, not cut short, and
+  the run says `not taken in`. For longer ones raise together
+  `--seconds` and `--at-most` in `run.toml`, `max_made_bytes` in
+  `policy.toml`, and `max_sound_bytes`, `max_windows` and `max_text` in
+  `ear.json`: a second is 32,000 bytes, and 8,192 seconds are the most.
+  What is written down is longer too: raise `max_bytes` of the rules
+  for `text/markdown` in `policy.toml` with `max_text`.
+- Opus, AAC (`.m4a`) and films are not read: make a WAV, MP3 or FLAC of
+  them first. A file that ends before its sound does is written down
+  as far as it goes, and is not told from one that is whole.
+- A recording in which nothing is said is answered with a line that
+  says so, in the ear's words; it is not a failure.
+- What is said in a recording is written down, not obeyed. What the ear
+  wrote is marked as from outside (`untrusted:@in`), and so is what the
+  writer made of it.
+- A pause or a stop is heard between two stretches of thirty seconds,
+  not while the model listens to one. How long that was is in
+  `desk/out/ear.json` (`longest_between_asks_s`). A full stop ends the
+  process without waiting.
+
 ### A run that looks into a journal
 
 ```
