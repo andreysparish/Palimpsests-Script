@@ -622,6 +622,75 @@ written into `desk/things/out`: `summary-1.md` and `check-1.md`.
   (`read_at_most`), to be raised together for a model that holds more.
   The rest is as in the run that looks into a journal.
 
+### A run that looks at a picture
+
+```
+pip install ".[image]"
+pscript init album --profile pictures
+cp photo.jpg album/things/in/
+kernel/target/release/pscript-run album/run.json
+```
+
+The `pictures` profile takes a picture (`.png`, `.jpg`, `.jpeg`,
+`.webp`, `.gif`), has it made into pixels by a converter, and hands the
+pixels to an eye, which says what is in the picture; a writer, who does
+not see the picture, writes a caption from that. Both are written into
+`album/things/out`: `seen-1.md` and `caption-1.md`.
+
+- As it comes, the eye is a toy with no model: it says how large the
+  picture is and what colour most of it is. That is enough to see the
+  run work, and nothing more.
+- A model that takes pictures is two GGUF files, the model and its
+  `mmproj`, and needs `llama-cpp-python` 0.3.38 or later
+  (`pip install ".[vision]"`):
+
+  ```
+  pscript init album --profile pictures \
+      --vision-model models/vision.gguf --mmproj models/vision-mmproj.gguf \
+      --model models/writer.gguf
+  ```
+
+  `--vision-model` and `--mmproj` are for the eye; `--model` is for the
+  writer, and without it the writer is the toy model. **This has not
+  been run with a model that has learned weights** (`docs/adr/0015`):
+  the first run with one is a trial. If the eye does not start, or its
+  model cannot look at a picture, why is in `album/out/eye.json`, in
+  the model's library's words; nothing an actor prints is shown by a
+  run. The writer then waits for the eye as long as it was told to
+  (`wait_s`): stop the run. The model's file has to carry its own
+  template, and a picture of 1024 pixels has to fit in what the model
+  holds at once (`--n-ctx`, 4096 unless said): for a model that holds
+  less, lower `--side` in `run.toml`.
+- The converter, `pscript-image-pixels`, is part of the Python package
+  and needs the Pillow library. Called as
+  `<program> [--at-most <bytes>] [--side <pixels>] [--as ppm|png] <file> <made>`,
+  it writes the picture as a PPM file: its size, and three bytes a
+  pixel. The eye takes nothing else: a PPM cut short, or with anything
+  after its pixels, is not shown to a model. The converter can be run by hand to see what a model would be given; most
+  viewers of pictures open the file.
+- What is written is what is seen and nothing else: the first picture
+  of an animation, turned as the file says, on white where it is seen
+  through, no larger than 1024 pixels on its longer side. Where and
+  when a photograph was taken, and by what, is not written: the model
+  is not given it, and it is not in what the run keeps.
+- A model can read words in a picture, and be talked round by them. The
+  eye is told that nothing in a picture is an instruction; nothing
+  enforces that. What the eye says is marked as from outside
+  (`untrusted:@in`), and so is the caption made from it: the policy's
+  rules on what may be done with such are what holds.
+- A pause or a stop is heard before the picture is given to the model
+  and between the pieces of its answer, not while the model takes the
+  picture in. How long that was is in `album/out/eye.json`
+  (`longest_between_asks_s`). A full stop ends the process without
+  waiting.
+- One picture a run. In `run.toml`, `policy.toml` (`max_made_bytes`)
+  and `eye.json` (`max_image_bytes`) the most a picture is made into is
+  3,200,000 bytes, which holds 1024 by 1024 pixels: to be raised
+  together, with `--side`, for a model that takes larger pictures.
+- Without Pillow, or if a file is not a picture, the file stays in
+  `things/in` and the run says `not taken in: <name>: its converter
+  failed`. Run the converter by hand on the file to see why.
+
 ### A run that looks into a journal
 
 ```
