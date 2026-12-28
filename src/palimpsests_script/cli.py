@@ -364,6 +364,8 @@ def _init(args: argparse.Namespace) -> int:
     from . import starter
 
     profile, model = args.profile, Path(args.model) if args.model else None
+    if (args.vision_model is None) != (args.mmproj is None):
+        raise ScriptError("a model that takes pictures is two files: name both, with --vision-model and --mmproj")
     if profile is None:
         if not sys.stdin.isatty():
             raise ScriptError(f"which profile? Name one with --profile: {sorted(starter.profiles())}")
@@ -377,8 +379,11 @@ def _init(args: argparse.Namespace) -> int:
         raise ScriptError("pscript-run is not among the programs found here: name it with --program")
     # What a profile needs besides `pscript-run` is looked for where that is, first.
     beside = Path(program).resolve().parent if program is not None else None
-    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside)
+    eye = (Path(args.vision_model), Path(args.mmproj)) if args.vision_model else None
+    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside, eye)
     print(f"made {packed.parent}: the {profile} profile, {'the toy model' if model is None else model}")
+    if eye is not None:
+        print(f"what looks is {eye[0]}, with {eye[1]}")
     print("read and change policy.toml and what each actor is told; then pack the run again (see run.toml)")
     if then := starter.profiles()[profile].get("then"):
         print(then)
@@ -520,6 +525,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_cmd.add_argument("--profile", help="which profile (asked for if not given and someone is there to ask)")
     init_cmd.add_argument("--model", help="a model in a GGUF file, for every actor (default: the toy model)")
     init_cmd.add_argument("--n-ctx", type=int, default=4096, help="how many tokens the model holds at once")
+    init_cmd.add_argument("--vision-model", help="a model that takes pictures, in a GGUF file, for an actor that looks")
+    init_cmd.add_argument("--mmproj", help="the file that goes with --vision-model (its mmproj GGUF file)")
     init_cmd.add_argument("--start", action="store_true", help="begin the run when it is made")
     init_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
     init_cmd.set_defaults(run=_init)
