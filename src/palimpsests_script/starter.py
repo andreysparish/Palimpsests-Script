@@ -62,6 +62,31 @@ def profiles() -> dict[str, dict]:
     return {file.stem: tomllib.loads(file.read_text(encoding="utf-8")) for file in sorted(_root().glob("*.toml"))}
 
 
+def listed() -> list[dict]:
+    """The profiles there are, as what a program that offers them shows: one table each, in the order of their names.
+
+    `name`; `about`, what it is; `then`, what to do when a run of it has been made;
+    `actors`, their names; `takes_files`, whether files are put in and written out;
+    and `models`, which kinds of model its actors can be given: one that writes
+    (`language`), one that takes pictures (`vision`), one that writes down speech
+    (`speech`).
+    """
+    told = []
+    for name, about in profiles().items():
+        modules = [actor.get("module", LANGUAGE) for actor in about["actor"]]
+        told.append(
+            {
+                "name": name,
+                "about": about["about"],
+                "then": about.get("then", ""),
+                "actors": [actor["id"] for actor in about["actor"]],
+                "takes_files": "things" in about.get("run", {}),
+                "models": {"language": LANGUAGE in modules, "vision": EYE in modules, "speech": EAR in modules},
+            }
+        )
+    return told
+
+
 def _quoted(text: str) -> str:
     """A string as TOML writes it: as JSON does, but with letters as themselves."""
     return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
