@@ -1,0 +1,125 @@
+# The window
+
+`gui/` is Palimpsests Scriptor's window: a program beside the kernel, for
+making a run in a few steps and watching it go.
+
+It does what a person at a terminal could do, and nothing more:
+
+- runs `pscript profiles` and `pscript init` to make a run from a profile;
+- runs `pscript-run` and shows what it prints, a line at a time, as
+  sentences (the record itself is one click away);
+- puts files into the run's `things/in`, lists `things/out`, shows a text
+  written out;
+- asks a run to end, or stops it in full, by the two files a run looks
+  for (`end`, `stop`);
+- runs `pscript-run --verify` on the journal a run left.
+
+It does not read or write the journal, does not speak to an actor, and
+does not lift a full stop. It opens the runs it made, and no others.
+
+## Parts
+
+| | |
+|---|---|
+| `core/` | A Rust crate with no window in it: everything above, with tests. `cargo run --example walk` does it all once against the real programs. |
+| `src-tauri/` | The window's shell (Tauri 2): opens the window, and does for the page what it asks, with the core. The page names no file to be read, written or run: see below. |
+| `src/` | The page (React, TypeScript): a new run in three questions; a run going on; this system. English and Ukrainian; light and dark, as the system is set. |
+
+## Working on it
+
+```
+cd gui
+npm install       # no lock file is kept: see below
+npm test          # the run's state, the catalogs, the colours
+npm run dev       # the page in a browser, with a stand-in for the shell
+(cd core && cargo test)
+```
+
+In a browser the page has no shell: it says so, and plays a recorded run
+back, so that every screen can be looked at.
+
+The window itself needs the system's browser engine (on Linux,
+`libwebkit2gtk-4.1-dev`) and Tauri's command line:
+
+```
+python scripts/icons.py                # the icons are made, not kept
+cargo install tauri-cli --version "^2"
+cargo tauri dev
+```
+
+The window looks for `pscript` and `pscript-run` beside its own program,
+then along `PATH`; or choose them under "This system".
+
+Neither lock file of the window (`package-lock.json`, and
+`src-tauri/Cargo.lock`) is in the repository: both are larger, or of a
+kind, that cannot be put there by the way the repository is written to.
+What the page and the shell name is named to the version; what those
+depend on in turn is taken as it is on the day of the build.
+
+`cargo tauri build` makes the program a person is given, with the page
+inside it. A plain `cargo build` of `src-tauri` makes a developer's
+program, which looks for the page at `localhost:1430`; that is what CI
+compiles and lints, on Linux and Windows.
+
+## What the page can ask for
+
+The page is a web page inside the window, and is treated as one that
+could go wrong. What it can ask of the shell is held to this:
+
+- It names no program. Where the two programs are is found by the
+  shell, or chosen by the person in the system's own dialog, opened by
+  the shell.
+- It names no file to put into a run. Files come from a dialog the shell
+  opens, or from what the system says was dropped on the window.
+- A run is made where the shell suggested or the person chose in a
+  dialog, from model files chosen the same way.
+- It names a run by its directory, and the shell opens it only if the
+  shell itself made that run (it keeps its own list, `runs.json`, in the
+  application's configuration directory), its `run.json` reads as a
+  run's description, and every place that names (the journal, its key,
+  the watchdog's directory, the things, and where files go in and come
+  out) is under the directory with every link followed; a link that
+  leads nowhere is refused. This is asked anew for everything done with
+  a run.
+- The dialogs say what is being chosen in the shell's words, not the
+  page's.
+- What was dropped on the window is kept for fifteen seconds and given
+  once.
+- A file a run wrote out is named by its name alone; a name that could
+  be a path, or a device's name on Windows, is refused.
+- It cannot submit a form, or fetch anything from an address that is not
+  its own (the content policy in `src-tauri/tauri.conf.json`).
+
+What is not held:
+
+- The page can ask for any of the above as often as it likes: open a
+  dialog, begin or end a run the window made, check a journal, close
+  the window.
+- The window as a whole is not kept from being taken to another
+  address.
+- Between a place being looked at and being opened, another program on
+  the same computer could change it; and a `run.json` or the shell's
+  `runs.json` rewritten by another program of the same person is
+  believed.
+- A `running` file left by a run that could not remove it is not told
+  from one of a run going on.
+
+## What it was held to
+
+- Every pair of text and ground in `src/styles.css` is at least 4.5 to 1,
+  and every edge of something that can be pressed at least 3 to 1, on
+  both the light and the dark side (`src/styles.test.ts`).
+- Everything that can be pressed is at least 24 pixels high (what
+  WCAG 2.2 asks), and buttons 40.
+- Nothing that is read is made fainter than its colour says; only a
+  button that cannot be pressed is.
+- Everything is reached and worked by the keyboard; a question over the
+  page takes the keyboard and gives it back; Ctrl+N (Cmd+N) is a new run.
+- A state is never told by colour alone: each has its word and its mark.
+- The page asks the network for nothing: no fonts, no pictures, no
+  addresses (checked on the built page in CI).
+- The automatic checks of WCAG 2.2 AA (axe-core) find no failure in
+  nine states of the page, light and dark, at 1280 by 820, 640 by 520
+  (the window's smallest) and 320 by 640. Those checks leave some pairs
+  of colours undecided where one thing lies over another; the pairs are
+  measured apart, as above. No reader of the screen was listened to.
