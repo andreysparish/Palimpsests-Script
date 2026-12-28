@@ -35,7 +35,13 @@ after the fact.
   document put into a collection by a converter that is confined; a
   starter profile with a collection; what was found held against the documents
   named, afterwards, from a journal; rules that pass over an asker for
-  what it carries; search by meaning beside search by words; a model's
+  what it carries; the passages asked about before the actors are
+  started, and an asking cut short when the run is asked to end; an embedder that stays running between questions
+  (each question now waits for the program to start); the record saying
+  whether a search was by meaning or by words alone; index files of
+  documents that are gone cleared away; an embedder run here with a
+  model that learned its numbers, and `at_least` and the putting
+  together of the two orders measured on Ukrainian and English texts; a model's
   note proposed for a collection and approved by an operator; a text
   changed or added while a run goes on; an index kept between runs,
   when a collection is too large to read each time; a heading told with
