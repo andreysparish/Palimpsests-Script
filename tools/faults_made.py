@@ -248,7 +248,7 @@ MADE = [
     ("store", "            cleared(&entry.path(), CLEARED_AT_MOST, &mut || ());", "            let _ = entry;"),
     (
         "broker",
-        "                    self.beat();\n                    thread::sleep(Duration::from_millis(10));",
+        "                    if let Some(link) = link.as_mut() {\n                        link.beat();\n                    }\n                    thread::sleep(Duration::from_millis(10));",
         "                    thread::sleep(Duration::from_millis(10));",
     ),
     (
