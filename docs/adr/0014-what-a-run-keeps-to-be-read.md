@@ -4,7 +4,8 @@ Status: accepted, 27 December 2026. The first step: the rule, the
 question and the answer in the kernel. The second: the collections on
 disk, the search of them by words, and an actor's request. The third:
 a command that puts a document into a collection as a text, and a
-language actor that asks before it answers.
+language actor that asks before it answers. The fourth, 28 December
+2026: a search by meaning beside the search by words.
 
 ## What was wanted
 
@@ -138,6 +139,63 @@ says afterwards what the model had before it.
   not choose what to ask or whether: what was asked is what was sent to
   the actor, which is on the record. A model that writes its own
   questions is a later step.
+
+## Finding by meaning
+
+A search by words finds the question's words. A question in other
+words than the text's, or in another language, finds nothing, and that
+is most of what people ask.
+
+- **The run has no model, and fetches none.** A run may name an
+  embedder: a program of the user's own that, for each text it is
+  given, writes a row of numbers; texts that say alike get rows that
+  lie alike. Which model that is, is the user's to say. Nothing is
+  linked into the run or the kernel for it.
+- **It is started as a converter is**: once for a lot of texts, through
+  the launcher, confined to the texts it is given and the one file it
+  writes, with no network, held to limits and to a time, and ended with
+  everything else by a full stop. Texts go to it in a file and rows
+  come back in a file; a file that is not exactly as long as the rows
+  asked for, or holds what is no number, is no answer. It is given
+  what actors ask, which may be what they were told to ask: it is
+  confined for that.
+- **What it said is kept, and can be made again.** Beside the
+  collections, in a directory of the run's own that no actor is given:
+  a file for each document, named by the document's digest, under the
+  embedder's name, how many numbers it gives, and a mark of the
+  program and the words it is started with. The collections and the
+  journal are what is true; these files are made from them. The
+  directory is one run's at a time (a lock, as on the things a run
+  keeps); what an earlier run's embedder left in its places of work is
+  cleared away as a run begins.
+- **A run does not begin with an embedder that does not answer.** One
+  that stops answering while the run goes on does not stop the run:
+  that question is searched for by words alone, and the run says so;
+  after three questions one after another that it did not answer for
+  it is not asked again in that run, since each asking is a program
+  started and waited for while no actor is served.
+- **The two orders are put together by places, not by scores**
+  (reciprocal rank fusion): how alike two rows are and how well words
+  match are not numbers of one kind. A passage found by either is
+  found; one high in both comes first. Of two as good, the one that
+  comes first by its document's digest and its place in it, as in a
+  search by words: not by the order the texts were read in.
+- **The kernel is as it was.** Who asked, what was asked and which
+  passages were shown are recorded as before; how they were found is
+  not the kernel's, and the two kernels stay one.
+
+What it does not give: the record does not say whether a search was by
+meaning or by words alone (the run says it to whoever runs it); an
+embedder that stays running between questions, so each question waits
+for a model to start; files of documents that are gone are left in the
+index; the index is not held against tampering by whoever can write
+where the run keeps it (what is shown is still a passage of the
+collection, and is recorded); no embedder is shipped, and none was run
+here with a model that learned its numbers; the actors are started
+before the passages are asked about, and wait unserved meanwhile; a
+run asked to end while they are asked about ends between two lots and
+not within one; a model's file changed under the same name and words
+is not seen.
 
 ## What this does not give
 
