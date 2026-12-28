@@ -759,6 +759,15 @@ impl<J: Journal> Broker<J> {
     }
 
     pub fn approve(&mut self, hold: i64, operator: &str) -> Result<(), Error> {
+        self.let_go(hold, operator, None)
+    }
+
+    /// Approve what is held and vouch for it: these marks are taken off it.
+    pub fn vouch(&mut self, hold: i64, operator: &str, off: &[String]) -> Result<(), Error> {
+        self.let_go(hold, operator, Some(off))
+    }
+
+    fn let_go(&mut self, hold: i64, operator: &str, off: Option<&[String]>) -> Result<(), Error> {
         self.pulse();
         // A thing that waits to be written out is made ready first: that is the long part,
         // and the kernel is said to be alive through it. Whether it leaves is the kernel's to say.
@@ -777,7 +786,10 @@ impl<J: Journal> Broker<J> {
                 }
             });
         }
-        let done = self.kernel.approve(hold, operator);
+        let done = match off {
+            Some(off) => self.kernel.vouch(hold, operator, off),
+            None => self.kernel.approve(hold, operator),
+        };
         if let (Err(_), Some((digest, things))) = (&done, &ready) {
             things.unready(digest);
         }
