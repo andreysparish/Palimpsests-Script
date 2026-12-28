@@ -101,6 +101,19 @@ against version 1.
   answer for is searched for by words. The kernel and its record are
   as they were. `kernel/src/run.rs` is two files (`run/kept.rs` has
   what is asked of a journal after its run).
+- Pictures (`docs/adr/0015-pictures-as-pixels-and-an-actor-that-looks.md`).
+  A converter, `pscript-image-pixels`, makes of a PNG, JPEG, WebP, GIF
+  or BMP file its pixels and nothing else the file held (a PPM file),
+  no larger than asked; it needs Pillow (`pip install ".[image]"`). An
+  actor that looks, `python -m palimpsests_script.eye`, is handed such
+  a picture and says what is in it: with a toy that has no weights, or
+  with a model that takes pictures in two GGUF files through
+  `llama-cpp-python` (`pip install ".[vision]"`). The `pictures`
+  profile for `pscript init`, with `--vision-model` and `--mmproj`.
+  What every actor's program does with the kernel is a module of its
+  own (`palimpsests_script.adapter`). The kernel, the journal and the
+  profile of events are as they were. The eye has not been run with a
+  model that has learned weights.
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
