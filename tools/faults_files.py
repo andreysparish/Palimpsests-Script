@@ -82,6 +82,8 @@ FILES = [
         '        "md" | "markdown" => "text/markdown",',
         '        "md" | "markdown" => "application/octet-stream",',
     ),
+    ("intake", '        "flac" => "audio/flac",', '        "flac" => "application/octet-stream",'),
+    ("intake", '        "ogg" | "oga" => "audio/ogg",', '        "ogg" => "audio/ogg",'),
     ("run", "            Some(things) => things.leave(digest, name),", "            Some(_) => Ok(name.to_string()),"),
     ("run", "            Some(things) => things.left(written),", "            Some(_) => Ok(()),"),
     ("run", "&& policy.files_in.is_empty() && policy.files_out.is_empty()", ""),
