@@ -33,6 +33,10 @@ required-features = ["harness"]
 name = "pscript-stub-actor"
 required-features = ["harness"]
 
+[[bin]]
+name = "pscript-stub-embedder"
+required-features = ["harness"]
+
 [lints.rust]
 unsafe_code = "forbid"
 
