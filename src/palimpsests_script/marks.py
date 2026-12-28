@@ -28,6 +28,11 @@ rule is said of an actor that carries such marks as came together and
 no others the rule names: one that carries more may be passed over
 where this says it is let through, and never the other way.
 
+An operator who lets a held message through may take marks off it, where
+its rule says which (`vouch`): the one that takes the message then
+carries the rest. So through such a rule a mark is counted as coming
+with those of its company that cannot be taken off, and no more.
+
 An actor cannot say of its own message that it carries a mark (only a
 script of calls can, and no run is one), so no such marks are counted.
 
@@ -42,7 +47,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .model import UNTRUSTED_PREFIX, ActorManifest, type_matches
-from .policy import Policy, label_matches
+from .policy import FileOutRule, Policy, label_matches
 
 # Where files come from, as the kernel names it.
 INTAKE = "@in"
@@ -86,9 +91,14 @@ def carried(policy: Policy, manifests: Iterable[ActorManifest]) -> Carried:
     # with the way it came. A mark gets through whatever a smaller set gets through.
     came: dict[str, dict[str, list[tuple[Together, Way]]]] = {actor: {} for actor in actors}
 
+    # The way a mark first came to an actor: the one that is told. The ways that wait for no operator
+    # are followed first, so it is one that waits for an operator only if every way does.
+    first: dict[str, dict[str, Way]] = {actor: {} for actor in actors}
+
     def give(actor: str, label: str, together: Together, way: Way) -> bool:
         if actor not in came:
             return False
+        first[actor].setdefault(label, way)
         known = came[actor].setdefault(label, [])
         if any(before <= together for before, _ in known):
             return False
@@ -147,9 +157,12 @@ def carried(policy: Policy, manifests: Iterable[ActorManifest]) -> Carried:
                 for label, together, way in held_by(sender):
                     if not _passes(rule.not_with, together):
                         continue
+                    # What an operator may take off the message need not come with the mark.
+                    off = {one for one in together if not _passes(rule.vouch, [one])} - {label}
+                    less = waits + (f" and takes off {_said(off)}" if off else "")
                     for receiver in sorted(rule.receivers):
-                        step = f"{sender} writes to {receiver} ({_named(rule.schema)}, allow.message[{i}]{waits})"
-                        changed |= give(receiver, label, together, (*way, step))
+                        step = f"{sender} writes to {receiver} ({_named(rule.schema)}, allow.message[{i}]{less})"
+                        changed |= give(receiver, label, together - off, (*way, step))
         for i, rule in enumerate(policy.boards):
             for writer in sorted(rule.writers & set(actors)) if not held else ():
                 for label, together, way in held_by(writer):
@@ -165,9 +178,7 @@ def carried(policy: Policy, manifests: Iterable[ActorManifest]) -> Carried:
         if not hand_on(held=True):
             break
 
-    result = Carried(
-        marks={actor: {label: ways[0][1] for label, ways in sorted(came[actor].items())} for actor in actors}
-    )
+    result = Carried(marks={actor: {label: first[actor][label] for label in sorted(came[actor])} for actor in actors})
     # The sets an actor can carry at the least: what came together, with what it always carries.
     sets = {actor: sorted({together for _, together, _ in held_by(actor)}, key=sorted) for actor in actors}
     result.closes = _closes(policy, actors, sets)
@@ -199,7 +210,9 @@ def _closes(policy: Policy, actors: list[str], sets: dict[str, list[Together]]) 
             if through is None:
                 lines.append(f"{what}; no rule is left, and the message is refused")
             elif through[1].hold:
-                lines.append(f"{what}; held for an operator by allow.message[{through[0]}]")
+                off = sorted(one for one in together if not _passes(through[1].vouch, [one]))
+                may = f", who may take off {_said(off)}" if off else ""
+                lines.append(f"{what}; held for an operator by allow.message[{through[0]}]{may}")
             else:
                 lines.append(f"{what}; let through by allow.message[{through[0]}]")
     # Files written out: which rule decides goes by the thing's kind and size too, so each rule that
@@ -222,10 +235,13 @@ def _closes(policy: Policy, actors: list[str], sets: dict[str, list[Together]]) 
                 if not others:
                     lines.append(f"{what}; no other rule of such kinds is open to it, and the file is refused")
                 else:
-                    ways = ", ".join(
-                        f"allow.file_out[{k}]" + (" (held for an operator)" if other.hold else "")
-                        for k, other in others
-                    )
+
+                    def held(other: FileOutRule, marks: Together = together) -> str:
+                        off = sorted(one for one in marks if not _passes(other.vouch, [one]))
+                        may = f", who may take off {_said(off)}" if off else ""
+                        return f" (held for an operator{may})" if other.hold else ""
+
+                    ways = ", ".join(f"allow.file_out[{k}]{held(other)}" for k, other in others)
                     lines.append(f"{what}; the other rules of such kinds open to it, by kind and size: {ways}")
     # What is closed to one that holds outside data: tools, asking for a stop, a signal that stops an actor.
     stops = {rule.signal for rule in policy.stops if rule.signal}
