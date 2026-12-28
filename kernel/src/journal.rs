@@ -43,6 +43,8 @@ pub const THING_LEFT: &str = "thing_left";
 pub const FILE_OUT_HELD: &str = "file_out_held";
 pub const FILE_OUT_RELEASED: &str = "file_out_released";
 pub const FILE_OUT_REJECTED: &str = "file_out_rejected";
+pub const MESSAGE_VOUCHED: &str = "message_vouched";
+pub const FILE_OUT_VOUCHED: &str = "file_out_vouched";
 
 pub type Fields = Map<String, Value>;
 
