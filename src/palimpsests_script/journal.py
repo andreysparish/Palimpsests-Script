@@ -56,6 +56,8 @@ THING_LEFT = "thing_left"
 FILE_OUT_HELD = "file_out_held"
 FILE_OUT_RELEASED = "file_out_released"
 FILE_OUT_REJECTED = "file_out_rejected"
+MESSAGE_VOUCHED = "message_vouched"
+FILE_OUT_VOUCHED = "file_out_vouched"
 
 
 @dataclass(frozen=True)
