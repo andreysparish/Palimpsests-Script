@@ -357,6 +357,14 @@ def _key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _profiles(args: argparse.Namespace) -> int:
+    from . import starter
+
+    # For a program to read: one line of JSON, with letters as themselves.
+    sys.stdout.write(json.dumps({"profiles": starter.listed()}, ensure_ascii=True, sort_keys=True) + "\n")
+    return 0
+
+
 def _init(args: argparse.Namespace) -> int:
     import shutil
     import subprocess  # nosec B404
@@ -536,6 +544,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_cmd.add_argument("--start", action="store_true", help="begin the run when it is made")
     init_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
     init_cmd.set_defaults(run=_init)
+    profiles_cmd = commands.add_parser(
+        "profiles", help="the profiles a run can be made from, as JSON, for a program that offers them"
+    )
+    profiles_cmd.set_defaults(run=_profiles)
 
     held_cmd = commands.add_parser(
         "held",
