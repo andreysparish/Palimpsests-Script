@@ -123,6 +123,7 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "refuse_thing": ({"actor": "s", "reason": "s"}, {}),
     "approve": ({"hold": "i", "operator": "s"}, {}),
     "reject": ({"hold": "i", "operator": "s"}, {}),
+    "vouch": ({"hold": "i", "operator": "s", "labels": "l"}, {}),
     "replace": ({"hold": "i", "operator": "s", "body": "t"}, {}),
     "board_patch": ({"actor": "s", "area": "s", "patch": "t"}, {}),
     "board_read": ({"actor": "s", "area": "s"}, {"key": "s"}),
@@ -210,6 +211,8 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.approve(op["hold"], op["operator"])
     if name == "reject":
         return kernel.reject(op["hold"], op["operator"])
+    if name == "vouch":
+        return kernel.vouch(op["hold"], op["operator"], op["labels"])
     if name == "replace":
         return kernel.replace(op["hold"], op["operator"], op["body"])
     if name == "board_patch":
