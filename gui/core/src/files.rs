@@ -42,10 +42,13 @@ pub fn is_name(name: &str) -> bool {
         .unwrap_or("")
         .trim_end()
         .to_ascii_uppercase();
-    let numbered = stem.len() == 4
+    let numbered = stem.chars().count() == 4
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.ends_with(|c: char| c.is_ascii_digit());
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered;
+        && stem.ends_with(|c: char| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'));
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered;
     !name.is_empty()
         && name.len() <= 255
         && name != "."
@@ -270,6 +273,9 @@ mod tests {
             "a.",
             "a ",
             "prn ",
+            "conin$",
+            "COM¹",
+            "lpt²",
         ] {
             assert!(!is_name(name), "{name:?}");
         }
