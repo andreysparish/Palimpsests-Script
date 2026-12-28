@@ -54,8 +54,8 @@ LABELS = [
     ("policy", "pub const MAX_RULE_LABELS: usize = 32;", "pub const MAX_RULE_LABELS: usize = 33;"),
     (
         "policy",
-        '            not_with: labels(rule, "not_with", true, &place)?,\n        });\n    }\n\n    let mut boards',
-        '            not_with: labels(rule, "not_with", false, &place)?,\n        });\n    }\n\n    let mut boards',
+        '            not_with: labels(rule, "not_with", true, &place)?,\n            vouch: vouched(rule, hold, &place)?,\n        });\n    }\n\n    let mut boards',
+        '            not_with: labels(rule, "not_with", false, &place)?,\n            vouch: vouched(rule, hold, &place)?,\n        });\n    }\n\n    let mut boards',
     ),
     (
         "policy",
