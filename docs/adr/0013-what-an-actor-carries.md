@@ -149,6 +149,67 @@ out wait for an operator and lets all else go.
 - A policy that holds nothing written out is the policy it was: its
   digest does not change.
 
+## An operator who vouches
+
+A mark stays on an actor for the run, and so on all it sends. That is
+right for the actor: nothing tells the kernel that a model has put
+aside what it read. It is too much for a single message that a person
+has read: a summary of a client's file that names no client is held
+for ever with the file's marks, and whoever takes it is marked with
+them for the rest of the run.
+
+So an operator who lets a held message or a held file go may take
+marks off it, and only there. It is for the marks a policy puts on
+(a client, a secret): that a thing is from outside is the kernel's own
+mark, and it is not taken off.
+
+- A rule that holds says which marks may be taken off what it holds:
+  `vouch`, labels or the beginnings of labels, as `not_with` has them.
+  A rule that does not hold cannot say it; such a policy is not taken.
+  Nor is one whose `vouch` names what is from outside (`untrusted:`),
+  by its name or by a beginning that takes it in (`*`, `untr*`): what
+  that mark closes (tools, asking for a stop) is closed for the run,
+  and no answer opens it. The policy says what may be vouched for and
+  the operator says what is: neither alone takes a mark off. A mark
+  named there that nothing is ever marked with is found before a run
+  (`unmatched-label`), as one named in `not_with` is.
+- The answer names the marks (`vouch(hold, operator, labels)`; the file
+  `<name>.vouch` holding `{"as": "andrii", "off": ["secret"]}`). Each
+  is one the message or file carries and one its rule names: a mark
+  that is not is refused on the record (`denied`, with the hold and
+  the marks that would not do). One or more are named, each once, as
+  text: an answer that is not so said is no answer, and nothing is
+  recorded of it. Either way what is held stays held, and nothing is
+  taken off in part.
+- A message that names things is not vouched for (refused on the
+  record): its things go to whoever takes it under the message's
+  marks, and what is shown of a held message is its body, not what the
+  things hold. What was not read is not vouched for. It can still be
+  approved as it is, and a file is vouched for as it is written out,
+  where it can be read.
+- The marks come off that message or that file, not off its sender. A
+  message is delivered without them, so the one that takes it is not
+  marked with them by it; a file is recorded as leaving without them.
+  The sender carries what it carried, and what it sends next meets the
+  same rules. A mark is never taken off an actor.
+- It is recorded who vouched and for which marks (`message_vouched`,
+  `file_out_vouched`, in the place of `message_released` and
+  `file_out_released`); the record of the delivery or of the leaving
+  that follows carries the marks that were left. What it was held with
+  is in the record of its holding.
+- The message's digest is what it was: the body is not touched. A body
+  put in its place (`replace`) and marks taken off are two answers, and
+  one message gets one of them.
+- What is shown of a held message or file names the marks its rule
+  lets be taken off (`may_vouch`), so the answer can be written from
+  what is read.
+- A policy in which nothing may be vouched for is the policy it was:
+  its digest does not change.
+
+Before a run, `pscript marks` counts this in: through a rule that
+holds and lets marks be taken off, a mark is counted as coming with
+those of its company that cannot be taken off, and no more.
+
 ## Before a run: what can come to be carried
 
 What an actor carries is known as a run goes; what it can come to carry
@@ -174,8 +235,14 @@ policy that `check` finds fault with is not worked out.
 
 ## What this does not give
 
-- A way for an operator to take a mark off what was read and vouched
-  for.
+- A mark taken off an actor, at any time or by anyone; a mark taken
+  off anything but a held message or a held file, at the moment it is
+  let go. The mark of what is from outside taken off anything. A
+  message that names things vouched for (its things are not shown
+  beside it). A rule with `vouch` that the kernel never comes to
+  (after another that holds the same, or naming only what its own
+  `not_with` names) found before a run. A mark taken off and another body put in the message's place
+  in one answer. Marks the operator puts on.
 - Proof of who answered: a name in a file is a word, not a signature.
 - An operator changing the name a held thing is written under, or
   putting another thing in its place. A held thing shown otherwise than
