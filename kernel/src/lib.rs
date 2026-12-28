@@ -9,6 +9,7 @@
 pub mod bodies;
 pub mod broker;
 pub mod canon;
+pub mod embed;
 pub mod error;
 pub mod head;
 pub mod held;
