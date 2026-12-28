@@ -256,6 +256,7 @@ pscript held desk/held                                   # what is held now
 pscript held desk/held --approve 7-3fa9c2d1 --as andrii  # let it through
 pscript held desk/held --reject 8-0b61e4aa --as andrii
 pscript held desk/held --replace 9-77c0d1e2 --as andrii --body edited.json   # let it through with another body
+pscript held desk/held --vouch 10-5d02aa91 --as andrii --off secret          # let it through with a mark taken off
 ```
 
 - Each held message is a file there, `7-3fa9c2d1.json`: from, to,
@@ -286,6 +287,24 @@ pscript held desk/held --replace 9-77c0d1e2 --as andrii --body edited.json   # l
   said once: remove it before answering again. A file that waits to be
   written out has nothing put in its place, and such an answer to one
   is removed.
+- What is held can be let through with marks taken off it, where its
+  rule says which (`vouch = ["secret", "client:*"]` beside
+  `hold = true`, on a rule for messages or for files written out):
+  `--vouch` with `--off` and the marks, each as it is shown. What is
+  shown names those that may be taken off (`may_vouch`); the answer is
+  a file ending in `.vouch` that holds
+  `{"as": "andrii", "off": ["secret"]}`. The marks come off that
+  message or that file alone: the one the message is delivered to is
+  not marked with them by it, and the file is recorded as leaving
+  without them; the actor that sent or wrote it carries what it
+  carried, and what it sends next is held again. The kernel records
+  who took what off (`message_vouched`, `file_out_vouched`). A mark it
+  does not carry, or one its rule does not name, is refused on the
+  record and it stays held; so is a message that names files (things):
+  what they hold is not shown beside it. A rule that does not hold
+  cannot say `vouch`, nor can `vouch` name what is from outside
+  (`untrusted:...`, or a beginning that takes it in, such as `*`):
+  such a policy is not taken.
 - The name is what the file says, not proof of who wrote it: whoever can
   write in the directory answers. Where the actors are not confined they
   can, and the run says so when it begins. A run whose actors are
