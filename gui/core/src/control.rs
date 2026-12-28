@@ -57,6 +57,8 @@ fn under(directory: &Path, named: &str, what: &str) -> Result<PathBuf, Failed> {
 fn truly_under(root: &Path, place: &Path) -> bool {
     match crate::truly(place) {
         Ok(real) => real.starts_with(root),
+        // A link that leads nowhere yet could lead anywhere later.
+        Err(_) if place.symlink_metadata().is_ok() => false,
         Err(_) => place
             .parent()
             .is_none_or(|parent| parent == root || truly_under(root, parent)),
@@ -114,7 +116,17 @@ pub fn places(directory: &Path) -> Result<Places, Failed> {
                 .collect()
         })
         .unwrap_or_default();
-    let named = [Some(&journal), key.as_ref(), Some(&watch), things.as_ref()];
+    // Where files are put in and written out is under the things, and is held to as they are.
+    let files_in = things.as_ref().map(|things| things.join("in"));
+    let files_out = things.as_ref().map(|things| things.join("out"));
+    let named = [
+        Some(&journal),
+        key.as_ref(),
+        Some(&watch),
+        things.as_ref(),
+        files_in.as_ref(),
+        files_out.as_ref(),
+    ];
     if named
         .into_iter()
         .flatten()
@@ -131,8 +143,8 @@ pub fn places(directory: &Path) -> Result<Places, Failed> {
         journal,
         key,
         watch,
-        files_in: things.as_ref().map(|things| things.join("in")),
-        files_out: things.as_ref().map(|things| things.join("out")),
+        files_in,
+        files_out,
         actors,
     })
 }
@@ -275,12 +287,21 @@ mod tests {
             assert!(places(&dir).unwrap_err().why.contains("by a link"));
             std::fs::remove_file(dir.join("things")).unwrap();
             std::os::unix::fs::symlink(outside.join("j"), dir.join("journal.pala")).unwrap();
-            assert!(
-                places(&dir).is_ok(),
-                "a link to what is not there is the run's to make or refuse"
-            );
+            // A link that leads nowhere yet could lead anywhere later.
+            assert!(places(&dir).unwrap_err().why.contains("by a link"));
             std::fs::write(outside.join("j"), b"").unwrap();
             assert!(places(&dir).unwrap_err().why.contains("by a link"));
+            std::fs::remove_file(dir.join("journal.pala")).unwrap();
+            assert!(places(&dir).is_ok());
+            // Where files go in and come out is held to in the same way.
+            std::fs::create_dir(dir.join("things")).unwrap();
+            std::os::unix::fs::symlink(&outside, dir.join("things").join("out")).unwrap();
+            assert!(places(&dir).unwrap_err().why.contains("by a link"));
+            std::fs::remove_file(dir.join("things").join("out")).unwrap();
+            std::os::unix::fs::symlink(&outside, dir.join("things").join("in")).unwrap();
+            assert!(places(&dir).unwrap_err().why.contains("by a link"));
+            std::fs::remove_file(dir.join("things").join("in")).unwrap();
+            assert!(places(&dir).is_ok());
             // A run reached by a link to its directory is the run it leads to.
             let by_link = outside.join("to-whole");
             std::os::unix::fs::symlink(run("real", WHOLE), &by_link).unwrap();
