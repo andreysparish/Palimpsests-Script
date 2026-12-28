@@ -90,6 +90,17 @@ against version 1.
   held names the marks that may be taken off (`may_vouch`); `pscript
   marks` counts it in. A policy in which nothing may be vouched for has
   the digest it had.
+- Finding by meaning (`docs/adr/0014-what-a-run-keeps-to-be-read.md`): a
+  run may name an embedder (`[embedder]`: `name`, `dims`, `program`,
+  `index`), a program of the user's own that says where texts lie. It
+  is started as a converter is, confined; what it says of the passages
+  is kept beside the collections and made again when it is not there;
+  each question is given to it, and the passages nearest the question
+  are put together with those that have its words. A run does not
+  begin with an embedder that does not answer; a question it does not
+  answer for is searched for by words. The kernel and its record are
+  as they were. `kernel/src/run.rs` is two files (`run/kept.rs` has
+  what is asked of a journal after its run).
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
