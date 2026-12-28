@@ -56,7 +56,7 @@ Both have the same parts:
 | `pscript-confine` (Rust only) | What the operating system leaves an actor's process with: the files it was given, no sockets, no reaching other processes |
 | `run` (Rust only) | One run from beginning to end, as the program `pscript-run`: policy, actors as processes, journal in a file, watchdog |
 | `language` (Python only) | An actor that is a language model: it asks before every token, writes under the grammar of the message it sends, and chooses tokens by a rule with no chance in it |
-| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`, `investigation`, which is given a journal to read, and `documents`, which is given a document), and `pscript init`, which makes a run ready from one |
+| `profiles`, `starter` (Python only) | Policies to begin from, each with its actors (`pair`, `pipeline`, `hierarchy`, `investigation`, which is given a journal to read, `documents`, which is given a document, and `pictures`, which is given a picture), and `pscript init`, which makes a run ready from one |
 | `model` | Actor manifests, typed messages, schemas |
 | `script` | Runs a script of calls and reports outcomes, journal and final states |
 
@@ -103,12 +103,11 @@ Both have the same parts:
 
 ## What it does not do yet
 
-- Things are kept and handed over, and files come in and go out. One kind
-  of file is made into text on its way in, a journal; there is no program
-  here that does it for a document or an image, no labels on things, and
-  nothing for what comes as a stream. A converter is bounded in time, and
-  in a confined run in what it may reach; not in memory.
-  What a file is taken for goes by the end of its name. No actor in this repository that is a model uses things yet.
+- Things are kept and handed over, and files come in and go out.
+  Journals, documents, spreadsheets and pictures are made into what an
+  actor can read on their way in; there is no program here that does it
+  for sound or film, and nothing for what comes as a stream.
+  What a file is taken for goes by the end of its name.
   `--kept` does not look at the store. On Windows and macOS a run with
   things has only been carried out by CI.
 
@@ -248,7 +247,10 @@ the journal of an earlier run as text and writes what it finds, and a
 reviewer of the finding; it needs `pscript-journal-text` beside
 `pscript-run` or where programs are found) or `documents` (a reader that
 is given a Word document, a PDF or a text file as text and writes what it
-says, and a checker; a PDF needs `pip install ".[pdf]"`).
+says, and a checker; a PDF needs `pip install ".[pdf]"`) or `pictures`
+(an eye that is given a picture's pixels and says what is in it, and a
+writer of a caption; it needs `pip install ".[image]"`, and a model that
+takes pictures is named with `--vision-model` and `--mmproj`).
 Named with no profile, it asks which:
 
 ```
