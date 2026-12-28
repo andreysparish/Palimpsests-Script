@@ -122,6 +122,12 @@ def test_a_description_is_json_a_table_and_says_nothing_twice() -> None:
     for text, why in [("{", "not JSON"), ("[]", "is a table"), ('{"to": "a", "to": "b"}', "there twice")]:
         with pytest.raises(ConfigError, match=why):
             read_config(text)
+    # What it is told to be can be nothing; what it asks cannot, and is the first thing said to be empty.
+    assert described(system="")["system"] == ""
+    with pytest.raises(ConfigError, match="'asks' is empty"):
+        described(asks="", to="")
+    with pytest.raises(ConfigError, match="unknown key 'silence'"):
+        described(silence="x")
     # The bounds themselves are taken.
     described(
         max_image_bytes=64,
