@@ -141,4 +141,6 @@ def test_version_1_is_kept_as_it_was_fixed_and_version_2_only_adds_to_it() -> No
         "file_out_held",
         "file_out_released",
         "file_out_rejected",
+        "message_vouched",
+        "file_out_vouched",
     }
