@@ -432,6 +432,14 @@ after the fact.
   of more pixels than it takes); HEIC and TIFF, which phones and
   scanners write; colour profiles, which are not applied: a picture in
   a wide colour space is given as its numbers stand.
+- Sound (`docs/adr/0016`), not done: the ear run with a model that has
+  learned weights, and on Windows and macOS with the speech library at
+  all; Opus, AAC and what a film holds; stretches that end where a word
+  does; who speaks, and when; a sign in what is sent that more was said
+  than was written down; `pscript-sound-samples` tried with files made
+  to break miniaudio (it was tried with files that are not sound, cut
+  short, and too long); FLAC is not among the files the tests carry;
+  sound without end, which waits for streams; a model that speaks.
 
 ## Not started on purpose
 
