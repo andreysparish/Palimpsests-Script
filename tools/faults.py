@@ -34,6 +34,7 @@ from faults_out import OUT
 from faults_search import SEARCH
 from faults_shelf import SHELF
 from faults_things import THINGS
+from faults_vouch import VOUCH
 
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
 
@@ -1046,6 +1047,7 @@ FAULTS = [
     *SEARCH,
     *SHELF,
     *OUT,
+    *VOUCH,
 ]
 
 
