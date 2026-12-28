@@ -159,6 +159,14 @@
     "file_out_rejected": {
       "says": "A held thing was not let be written out: by an operator, or because it could not be written when one let it go.",
       "fields": {"hold": "count", "operator": "text", "reason": "text"}
+    },
+    "message_vouched": {
+      "says": "An operator let a held message go on and vouched for it: these marks were taken off it, and the one that takes it is not marked with them by it.",
+      "fields": {"hold": "count", "labels": "texts", "operator": "text"}
+    },
+    "file_out_vouched": {
+      "says": "An operator let a held thing be written out and vouched for it: these marks were taken off what is recorded of it; the event after says that it left, unless the journal failed between.",
+      "fields": {"hold": "count", "labels": "texts", "operator": "text"}
     }
   }
 }
