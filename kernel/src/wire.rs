@@ -67,7 +67,7 @@ use crate::journal::Journal;
 use crate::kernel::Kernel;
 use crate::model::Message;
 use crate::policy::StopLevel;
-use crate::shelf::Shelf;
+use crate::shelf::{Aid, Shelf};
 use crate::store::{Taken, Things};
 
 /// The largest request an actor may send.
@@ -166,7 +166,7 @@ impl<'a> Request<'a> {
 fn call<J: Journal>(
     kernel: &mut Kernel<J>,
     things: Option<(&Things, &mut dyn FnMut())>,
-    shelf: Option<(&Shelf, &mut dyn FnMut())>,
+    shelf: Option<(&Shelf, &mut dyn Aid)>,
     actor: &str,
     request: &Map<String, Value>,
 ) -> Option<Result<Value, Error>> {
@@ -273,7 +273,7 @@ fn call<J: Journal>(
 /// made is recorded as that.
 fn search<J: Journal>(
     kernel: &mut Kernel<J>,
-    shelf: Option<(&Shelf, &mut dyn FnMut())>,
+    shelf: Option<(&Shelf, &mut dyn Aid)>,
     actor: &str,
     collection: &str,
     query: &str,
@@ -281,10 +281,10 @@ fn search<J: Journal>(
     let ask = kernel.search(actor, collection, query)?;
     let most = kernel.asked_most(ask).unwrap_or(0);
     let found = match shelf {
-        Some((shelf, beat)) => {
-            let found = shelf.search(collection, query, usize::try_from(most).unwrap_or(0), beat);
+        Some((shelf, aid)) => {
+            let found = shelf.search(collection, query, usize::try_from(most).unwrap_or(0), aid);
             // Said once more before what is found is recorded and kept.
-            beat();
+            aid.beat();
             found
         }
         None => Err("the run keeps nothing to be read".into()),
@@ -376,7 +376,7 @@ pub fn serve<J: Journal>(kernel: &mut Kernel<J>, actor: &str, frame: &[u8]) -> V
 pub fn serve_with<J: Journal>(
     kernel: &mut Kernel<J>,
     things: Option<(&Things, &mut dyn FnMut())>,
-    shelf: Option<(&Shelf, &mut dyn FnMut())>,
+    shelf: Option<(&Shelf, &mut dyn Aid)>,
     actor: &str,
     frame: &[u8],
 ) -> Vec<u8> {
