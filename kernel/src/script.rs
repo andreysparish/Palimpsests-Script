@@ -100,6 +100,7 @@ fn shape(name: &str) -> Option<Shape> {
         "emit" => (&[("actor", Text), ("name", Text), ("digest", Text)], &[]),
         "refuse_thing" => (&[("actor", Text), ("reason", Text)], &[]),
         "approve" | "reject" => (&[("hold", Id), ("operator", Text)], &[]),
+        "vouch" => (&[("hold", Id), ("operator", Text), ("labels", Texts)], &[]),
         "replace" => (&[("hold", Id), ("operator", Text), ("body", Table)], &[]),
         "board_patch" => (&[("actor", Text), ("area", Text), ("patch", Table)], &[]),
         "board_read" => (&[("actor", Text), ("area", Text)], &[("key", Text)]),
@@ -309,6 +310,20 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
         "reject" => kernel
             .reject(id(op, "hold")?, text(op, "operator")?)
             .map(done),
+        "vouch" => {
+            let off: Vec<String> = (op.get("labels").and_then(Value::as_array))
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .ok_or_else(|| missing("labels"))?;
+            kernel
+                .vouch(id(op, "hold")?, text(op, "operator")?, &off)
+                .map(done)
+        }
         "replace" => kernel
             .replace(
                 id(op, "hold")?,
