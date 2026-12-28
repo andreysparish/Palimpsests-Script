@@ -319,8 +319,15 @@ after the fact.
   for the path alone), and on Windows and macOS. Not held by a test:
   the kernel pausing an actor while it has a thing kept or written out.
 - What an actor carries (`docs/adr/0013-what-an-actor-carries.md`), not
-  done: an operator taking a mark off what was read and vouched
-  for; another body put in a held message's place shown beside the one
+  done: a mark taken off an actor, or off anything but a held message
+  or file as it is let go; a message that names things vouched for
+  (the things it names are not shown beside it, so the kernel refuses);
+  a rule with `vouch` that is never come to found before a run; the
+  fuzzer's vouching aimed at what is held (it names holds and marks at
+  random, and few of its answers are taken); marks taken off and another body put in a
+  message's place in one answer; what the run says of a `.vouch` file
+  the kernel refused not naming the marks that would not do (the
+  record does); another body put in a held message's place shown beside the one
   it replaces before it is taken (the operator writes it and the kernel
   checks it; nothing shows the two together); a body larger than a
   message may be refused by the run with no record of it in the
