@@ -296,6 +296,36 @@ jobs:
           test "$(grep -c '^delivered ' shown.txt)" = 2
           grep -q '^denied ' shown.txt
           test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+      # A run that listens to a recording: the converter is the package's own and needs
+      # miniaudio, which is put beside the package here; the ear is the one that has no model.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pip install "$(ls dist/*.whl)[sound]"
+          /tmp/clean/bin/pscript init /tmp/listen --profile sound
+          /tmp/clean/bin/python - <<'PY'
+          import struct, wave
+          with wave.open("/tmp/listen/things/in/talk.wav", "wb") as file:
+              file.setnchannels(2)
+              file.setsampwidth(2)
+              file.setframerate(44100)
+              file.writeframes(b"".join(struct.pack("<hh", 9000, 9000) if (n // 50) % 2 else struct.pack("<hh", -9000, -9000) for n in range(44100 * 40)))
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/listen/run.json | tee shown.txt
+          grep -q '^converters: sound; confined' shown.txt
+          grep -q '^taken in: talk.wav, for "ear"' shown.txt
+          grep -q '^thing_entered .*"by":"sound".*"type":"audio/vnd.wave"' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          grep -Eq '^From 0:00 to 0:30: loud \(level [0-9]+\)\. From 0:30 to 0:40: loud \(level [0-9]+\)\. This was said by the toy model' /tmp/listen/things/out/heard-1.md
+          test -z "$(ls /tmp/listen/things/convert)"
+          kernel/target/release/pscript-run --key /tmp/listen/keys/journal.key \
+            --verify /tmp/listen/journal.pala
+          # By hand: what is not sound is refused with the reason, and nothing is written.
+          printf 'not sound\n' > /tmp/not.mp3
+          if /tmp/clean/bin/pscript-sound-samples /tmp/not.mp3 /tmp/none.wav 2> said.txt; then exit 1; fi
+          grep -q 'the file is not sound that can be read' said.txt
+          test ! -e /tmp/none.wav
 
   ci-complete:
     if: always()
