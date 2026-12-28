@@ -1,0 +1,130 @@
+/**
+ * What the page and the window's shell say to each other. The shapes are
+ * the core's (`gui/core`), as it writes them out.
+ */
+
+export interface Tools {
+  pscript: string | null;
+  pscript_run: string | null;
+  version: string | null;
+}
+
+export interface Models {
+  language: boolean;
+  vision: boolean;
+  speech: boolean;
+}
+
+export interface Profile {
+  name: string;
+  about: string;
+  then: string;
+  actors: string[];
+  takes_files: boolean;
+  models: Models;
+}
+
+export interface Wanted {
+  directory: string;
+  profile: string;
+  model: string | null;
+  vision_model: string | null;
+  mmproj: string | null;
+  speech_model: string | null;
+  n_ctx: number | null;
+}
+
+export interface Places {
+  directory: string;
+  description: string;
+  journal: string;
+  key: string | null;
+  watch: string;
+  files_in: string | null;
+  files_out: string | null;
+  actors: string[];
+}
+
+export interface Held {
+  stopped: boolean;
+  running: boolean;
+}
+
+export interface Opened {
+  places: Places;
+  held: Held;
+}
+
+export interface Listed {
+  name: string;
+  size: number;
+  written_ms: number;
+}
+
+export interface Files {
+  into: Listed[];
+  out: Listed[];
+}
+
+export interface Text {
+  text: string;
+  cut: boolean;
+}
+
+export type Line =
+  | { is: "event"; kind: string; body: Record<string, unknown> }
+  | { is: "said"; text: string }
+  | { is: "complaint"; text: string };
+
+export type Told = { is: "line"; line: Line } | { is: "ended"; ended: { code: number | null } };
+
+/** Why something could not be done: which thing, and what was said of it. */
+export interface Failed {
+  what: string;
+  why: string;
+}
+
+export function isFailed(error: unknown): error is Failed {
+  return typeof error === "object" && error !== null && "what" in error && "why" in error;
+}
+
+/** Which kind of file a person is asked to choose. */
+export type Kind = "model" | "vision" | "mmproj" | "speech";
+
+/** Everything the page asks of the shell. */
+export interface Backend {
+  /** Whether this is the window, or a page shown without one (a stand-in for trying it). */
+  readonly real: boolean;
+  tools(): Promise<Tools>;
+  /** Ask the person where one of the two programs is: null if they chose none. */
+  chooseProgram(which: "pscript" | "pscript_run"): Promise<Tools | null>;
+  /** Forget where the programs were said to be, and look for them again. */
+  resetTools(): Promise<Tools>;
+  profiles(): Promise<Profile[]>;
+  /** A place for a new run of this profile that is not there yet. */
+  suggestPlace(profile: string): Promise<string>;
+  /** Ask the person for a directory, or a file of a kind: null if they chose none. */
+  chooseDirectory(): Promise<string | null>;
+  chooseFile(kind: Kind): Promise<string | null>;
+  make(wanted: Wanted): Promise<string>;
+  open(directory: string): Promise<Opened>;
+  /** Begin the run; what it tells comes to `tell` until it has ended. */
+  begin(directory: string, tell: (told: Told) => void): Promise<void>;
+  askToEnd(directory: string): Promise<void>;
+  fullStop(directory: string): Promise<void>;
+  files(directory: string): Promise<Files>;
+  /** Ask the person for files and put them into the run. The names they have there. */
+  addFiles(directory: string): Promise<string[]>;
+  /** Put what was last dropped on the window into the run: the shell knows which files. */
+  putDropped(directory: string): Promise<string[]>;
+  readOut(directory: string, name: string): Promise<Text>;
+  /** Show a place of the run in the system's file manager. */
+  reveal(directory: string, which: "run" | "in" | "out"): Promise<void>;
+  verify(directory: string): Promise<string>;
+  /** Files held over the window, and dropped on it. Returns how to stop being told. */
+  onDrop(dropped: () => void, over: (is: boolean) => void): () => void;
+  /** The window was asked to close while runs go on. Returns how to stop being told. */
+  onCloseAsked(asked: () => void): () => void;
+  /** Close the window though runs go on: they are asked to end first. */
+  closeAnyway(): Promise<void>;
+}
