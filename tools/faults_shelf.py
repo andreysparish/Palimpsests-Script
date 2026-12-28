@@ -67,13 +67,13 @@ SHELF = [
         "",
     ),
     ("shelf", "                count(&stem, STEM_COUNTS);", "                count(&stem, 2.0);"),
-    ("shelf", "            b.1.total_cmp(&a.1)", "            a.1.total_cmp(&b.1)"),
+    ("shelf", "        b.1.total_cmp(&a.1)\n", "        a.1.total_cmp(&b.1)\n"),
     (
         "shelf",
-        "                .then_with(|| self.docs[pa.doc].cmp(&self.docs[pb.doc]))",
+        "            .then_with(|| self.docs[pa.doc].cmp(&self.docs[pb.doc]))",
         "                .then_with(|| self.docs[pb.doc].cmp(&self.docs[pa.doc]))",
     ),
-    ("shelf", "                .then_with(|| pa.at.cmp(&pb.at))", "                .then_with(|| pb.at.cmp(&pa.at))"),
+    ("shelf", "            .then_with(|| pa.at.cmp(&pb.at))", "            .then_with(|| pb.at.cmp(&pa.at))"),
     ("shelf", "            .take(most)\n", ""),
     (
         "shelf",
@@ -118,8 +118,8 @@ SHELF = [
     ("shelf", "                (all > 0).then_some((all, word))", "                Some((all, word))"),
     (
         "broker",
-        "            if let Some(link) = link.borrow_mut().as_mut() {\n                link.beat();\n            }\n        };\n        let (mut beat, mut searching) = (alive, alive);",
-        "            let _ = &link;\n        };\n        let (mut beat, mut searching) = (alive, alive);",
+        "    fn beat(&mut self) {\n        if let Some(link) = self.link.borrow_mut().as_mut() {\n            link.beat();\n        }\n    }",
+        "    fn beat(&mut self) {\n        let _ = &self.link;\n    }",
     ),
     ("shelf", "                    if texts + files.len() > FILES_AT_MOST {", "                    if false {"),
     (
@@ -176,13 +176,13 @@ SHELF = [
     ),
     (
         "wire",
-        "shelf.search(collection, query, usize::try_from(most).unwrap_or(0), beat)",
-        "shelf.search(collection, query, 64, beat)",
+        "shelf.search(collection, query, usize::try_from(most).unwrap_or(0), aid)",
+        "shelf.search(collection, query, 64, aid)",
     ),
     (
         "wire",
-        "shelf.search(collection, query, usize::try_from(most).unwrap_or(0), beat)",
-        'shelf.search("laws", query, usize::try_from(most).unwrap_or(0), beat)',
+        "shelf.search(collection, query, usize::try_from(most).unwrap_or(0), aid)",
+        'shelf.search("laws", query, usize::try_from(most).unwrap_or(0), aid)',
     ),
     ("run", '    crate::place::own("\\"knowledge\\"", &real)?;\n', ""),
     ("run", '            kept.push((knowledge, "the texts to be read are kept", true));', ""),
