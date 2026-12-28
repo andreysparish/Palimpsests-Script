@@ -56,8 +56,8 @@ HELD = [
     ("held", "for unit in c.encode_utf16(&mut units) {", "for unit in [c as u32 as u16] {"),
     (
         "held",
-        '\\n  \\"digest\\": {},\\n  \\"body\\": {body}\\n}}\\n",',
-        '\\n  \\"body\\": {body},\\n  \\"digest\\": {}\\n}}\\n",',
+        '  \\"digest\\": {},\\n  \\"body\\": {body}\\n}}\\n",',
+        '  \\"body\\": {body},\\n  \\"digest\\": {}\\n}}\\n",',
     ),
     (
         "held",
@@ -123,14 +123,18 @@ HELD = [
     # Another body put in a held message's place.
     (
         "held",
-        'const ANSWERS: [&str; 3] = ["approve", "reject", "replace"];',
-        'const ANSWERS: [&str; 3] = ["approve", "reject", "replaced"];',
+        'const ANSWERS: [&str; 4] = ["approve", "reject", "replace", "vouch"];',
+        'const ANSWERS: [&str; 4] = ["approve", "reject", "replaced", "vouch"];',
     ),
-    ("held", "serde_json::Value::Object(said) if said.len() == 2 => said,", "serde_json::Value::Object(said) => said,"),
     (
         "held",
-        "serde_json::Value::Object(said) if said.len() == 2 => said,",
-        "serde_json::Value::Object(said) if said.len() >= 2 => said,",
+        "    let mut said = match said {\n        serde_json::Value::Object(said) if said.len() == 2 => said,",
+        "    let mut said = match said {\n        serde_json::Value::Object(said) => said,",
+    ),
+    (
+        "held",
+        "    let mut said = match said {\n        serde_json::Value::Object(said) if said.len() == 2 => said,",
+        "    let mut said = match said {\n        serde_json::Value::Object(said) if said.len() >= 2 => said,",
     ),
     (
         "held",
@@ -144,8 +148,8 @@ HELD = [
     ),
     (
         "held",
-        "    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;",
-        "    let Once(said) = serde_json::from_slice(bytes).ok()?;",
+        "    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;\n    let mut said",
+        "    let Once(said) = serde_json::from_slice(bytes).ok()?;\n    let mut said",
     ),
     (
         "held",
@@ -160,8 +164,8 @@ HELD = [
     ),
     (
         "held",
-        "        let Some(bytes) = self.settled(file, REPLACEMENT_AT_MOST, say)? else {",
-        "        let Some(bytes) = self.settled(file, ANSWER_AT_MOST, say)? else {",
+        "self.said_in(file, REPLACEMENT_AT_MOST, replacement_in, wanting, say)?;",
+        "self.said_in(file, ANSWER_AT_MOST, replacement_in, wanting, say)?;",
     ),
     (
         "held",
@@ -192,8 +196,8 @@ HELD = [
     ),
     (
         "held",
-        "    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;",
-        "    let said: serde_json::Value = serde_json::from_str(&text_in(bytes)?).ok()?;",
+        "    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;\n    let mut said",
+        "    let said: serde_json::Value = serde_json::from_str(&text_in(bytes)?).ok()?;\n    let mut said",
     ),
     (
         "held",
@@ -202,8 +206,8 @@ HELD = [
     ),
     (
         "held",
-        "            self.remove(file, say);\n            return None;\n        }\n        // One found wanting",
-        "            return None;\n        }\n        // One found wanting",
+        '            self.remove(file, say);\n            return None;\n        }\n        let wanting = "does not say who puts',
+        '            return None;\n        }\n        let wanting = "does not say who puts',
     ),
     (
         "held",
