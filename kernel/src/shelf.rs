@@ -32,6 +32,11 @@
 //! they are written: a letter written as a letter and a mark after it is
 //! not the same letter written as one.
 //!
+//! A run that is given an embedder finds by meaning too (see
+//! `kernel/src/embed.rs`): the passages nearest a question and those that
+//! have its words are put together, and without an embedder, or when it
+//! does not answer for a question, the search is by words as it was.
+//!
 //! What it holds to, so that neither a document nor a question can take
 //! the run's memory or its time: a file is at most 16 MiB; all the
 //! collections of a run are at most 64 MiB of text in at most 20,000
@@ -96,12 +101,36 @@ struct Collection {
     /// For each word, and each beginning of a long word: the passages that have it, and how often.
     found: BTreeMap<String, Vec<(u32, u32)>>,
     words: u64,
+    /// In a run with an embedder: each passage's row of numbers, in the passages' order; and how
+    /// alike a question a passage is at the least, to count as near it.
+    near: Vec<Vec<f32>>,
+    at_least: f64,
+}
+
+/// What a search is made with besides the texts: something to call while it goes on, so that it
+/// does not look like silence, and, in a run with an embedder, where a question lies among the
+/// passages. A thing to call is itself one, with no embedder.
+pub trait Aid {
+    fn beat(&mut self);
+    /// The question's row of numbers, of length one: `None` where there is no embedder or it did
+    /// not answer.
+    fn embed(&mut self, _question: &str) -> Option<Vec<f32>> {
+        None
+    }
+}
+
+impl<F: FnMut()> Aid for F {
+    fn beat(&mut self) {
+        self();
+    }
 }
 
 /// The collections of a run, read and indexed.
 #[derive(Default)]
 pub struct Shelf {
     collections: BTreeMap<String, Collection>,
+    /// In a run with an embedder: what holds the place its answers are kept in for this run alone.
+    held: Option<fs::File>,
 }
 
 /// The words of a text, as they are compared: without capitals, letters and digits only. An
@@ -230,9 +259,10 @@ impl Collection {
         }
     }
 
-    /// The passages that answer a question best, at most so many. `beat` is called now and then
-    /// while it goes on.
-    fn search(&self, query: &str, most: usize, beat: &mut dyn FnMut()) -> Vec<&Passage> {
+    /// The passages that answer a question best, at most so many. `aid` is called now and then
+    /// while it goes on, and asked where the question lies if the passages' rows are kept.
+    fn search(&self, query: &str, most: usize, aid: &mut dyn Aid) -> Vec<&Passage> {
+        let mut beat = || aid.beat();
         let asked: BTreeSet<String> = words(query).into_iter().collect();
         // Of a question with many words, the rarest: they say most, and are the least work.
         let mut asked: Vec<(usize, String)> = asked
@@ -279,17 +309,67 @@ impl Collection {
         beat();
         let mut best: Vec<(u32, f64)> = scores.into_iter().collect();
         // The best first; of two as good, the one that comes first in its document, by the documents' digests.
-        best.sort_by(|a, b| {
-            let (pa, pb) = (&self.passages[a.0 as usize], &self.passages[b.0 as usize]);
-            b.1.total_cmp(&a.1)
-                .then_with(|| self.docs[pa.doc].cmp(&self.docs[pb.doc]))
-                .then_with(|| pa.at.cmp(&pb.at))
-        });
-        best.into_iter()
+        best.sort_by(|a, b| self.before(a, b));
+        let by_words: Vec<u32> = best.into_iter().map(|(passage, _)| passage).collect();
+        let order = match self.nearest(query, most, aid) {
+            // What is near the question and what has its words, put together.
+            Some(by_meaning) => {
+                let some = by_words.len().min(pool(most));
+                let mut both = crate::embed::fused([&by_words[..some], &by_meaning]);
+                // Of two as good, the one that comes first, as in either order: not by where a
+                // file stood when the texts were read.
+                both.sort_by(|a, b| self.before(a, b));
+                both.into_iter().map(|(passage, _)| passage).collect()
+            }
+            None => by_words,
+        };
+        order
+            .into_iter()
             .take(most)
-            .map(|(passage, _)| &self.passages[passage as usize])
+            .map(|passage| &self.passages[passage as usize])
             .collect()
     }
+
+    /// Which of two passages comes first, each with how good it is: the better; of two as good,
+    /// the one that comes first in its document, by the documents' digests.
+    fn before(&self, a: &(u32, f64), b: &(u32, f64)) -> std::cmp::Ordering {
+        let (pa, pb) = (&self.passages[a.0 as usize], &self.passages[b.0 as usize]);
+        b.1.total_cmp(&a.1)
+            .then_with(|| self.docs[pa.doc].cmp(&self.docs[pb.doc]))
+            .then_with(|| pa.at.cmp(&pb.at))
+    }
+
+    /// The passages nearest a question, the nearest first, as many as are looked at for putting
+    /// the two orders together: `None` in a run with no embedder, or when it does not answer.
+    fn nearest(&self, query: &str, most: usize, aid: &mut dyn Aid) -> Option<Vec<u32>> {
+        if self.near.is_empty() || most == 0 {
+            return None;
+        }
+        let asked = aid.embed(query)?;
+        if asked.len() != self.near[0].len() {
+            return None;
+        }
+        let mut all: Vec<(u32, f64)> = Vec::with_capacity(self.near.len());
+        for (passage, row) in self.near.iter().enumerate() {
+            if passage % BEAT_EVERY == 0 {
+                aid.beat();
+            }
+            let alike = crate::embed::alike(&asked, row);
+            if alike > self.at_least {
+                all.push((passage as u32, alike));
+            }
+        }
+        // The nearest first; of two as near, the one that comes first, as with words.
+        all.sort_by(|a, b| self.before(a, b));
+        aid.beat();
+        all.truncate(pool(most));
+        Some(all.into_iter().map(|(passage, _)| passage).collect())
+    }
+}
+
+/// How many of each order are looked at when two are put together, for so many to be given.
+fn pool(most: usize) -> usize {
+    most.saturating_mul(4).max(32)
 }
 
 /// What a file holds, no more of it than a text may be long and one byte: `None` if what stands
@@ -427,6 +507,103 @@ impl Shelf {
         Ok(shelf)
     }
 
+    /// Have an embedder say where every passage lies: what it said before is kept and read, and
+    /// the rest is asked for now, some hundreds of passages at a time, whatever documents they
+    /// are of. Fails if it does not answer, if the rows are more than a run keeps, or if `stop`
+    /// says, between two askings, that the run is to end.
+    pub fn embed_with(
+        &mut self,
+        embedder: &crate::embed::Embedder,
+        run: crate::embed::Runs,
+        beat: &mut dyn FnMut(),
+        stop: &dyn Fn() -> bool,
+        say: &dyn Fn(String),
+    ) -> Result<(), String> {
+        use crate::embed::{Kind, AT_ONCE, KEPT_AT_MOST};
+        let all: usize = self.collections.values().map(|c| c.passages.len()).sum();
+        if (all as u64) * (embedder.dims as u64) * 4 > KEPT_AT_MOST {
+            return Err(format!(
+                "where {all} passages lie, {} numbers each, is more than a run keeps ({} MiB)",
+                embedder.dims,
+                KEPT_AT_MOST >> 20
+            ));
+        }
+        // What this one held before is let go first: it is taken anew.
+        self.held = None;
+        self.held = Some(embedder.begin(beat)?);
+        for (name, collection) in &mut self.collections {
+            let passages = &collection.passages;
+            let mut near: Vec<Vec<f32>> = vec![Vec::new(); passages.len()];
+            // The passages of one document stand together: where each document's begin and end.
+            let mut documents: Vec<(usize, usize)> = Vec::new();
+            for (number, passage) in passages.iter().enumerate() {
+                match documents.last_mut() {
+                    Some(last) if passages[last.0].doc == passage.doc => last.1 = number + 1,
+                    _ => documents.push((number, number + 1)),
+                }
+            }
+            let ats = |(from, to): (usize, usize)| -> Vec<u64> {
+                passages[from..to].iter().map(|p| p.at).collect()
+            };
+            let digest = |(from, _): (usize, usize)| &collection.docs[passages[from].doc];
+            // What was said before is read; the rest waits to be asked for.
+            let mut waiting: Vec<(usize, usize)> = Vec::new();
+            for document in documents {
+                match embedder.kept_for(digest(document), &ats(document), beat) {
+                    Some(rows) => {
+                        for (passage, row) in (document.0..document.1).zip(rows) {
+                            near[passage] = row;
+                        }
+                    }
+                    None => waiting.push(document),
+                }
+                beat();
+            }
+            // Asked for in lots of whole documents, each lot some hundreds of passages or more.
+            let (mut asked, mut lot, mut many) = (0, Vec::new(), 0);
+            let last = waiting.len();
+            for (n, document) in waiting.into_iter().enumerate() {
+                lot.push(document);
+                many += document.1 - document.0;
+                if many < AT_ONCE && n + 1 < last {
+                    continue;
+                }
+                let texts: Vec<&str> = (lot.iter())
+                    .flat_map(|(from, to)| passages[*from..*to].iter().map(|p| p.text.as_str()))
+                    .collect();
+                let mut rows = Vec::with_capacity(texts.len());
+                for some in texts.chunks(AT_ONCE) {
+                    if stop() {
+                        return Err("the run was asked to end while the embedder was asked where its texts lie".into());
+                    }
+                    let answered = embedder.embed(some, Kind::Passage, run, beat);
+                    rows.extend(answered.map_err(|why| {
+                        format!("the embedder did not answer for {name:?}: {why}")
+                    })?);
+                    beat();
+                }
+                asked += rows.len();
+                let mut rows = rows.into_iter();
+                for document in lot.drain(..) {
+                    let of: Vec<Vec<f32>> = rows.by_ref().take(document.1 - document.0).collect();
+                    // Not kept, it is asked for again by the next run: this one goes on with what it has.
+                    let _ = embedder.keep(digest(document), &ats(document), &of, beat);
+                    for (passage, row) in (document.0..document.1).zip(of) {
+                        near[passage] = row;
+                    }
+                }
+                many = 0;
+            }
+            say(format!(
+                "knowledge: where the {} passage(s) of {name:?} lie is known: {asked} asked of the embedder now, the rest kept from before",
+                near.len()
+            ));
+            collection.near = near;
+            collection.at_least = embedder.at_least;
+        }
+        Ok(())
+    }
+
     /// The passages of a collection that answer a question best, as the kernel is told them: each
     /// the digest of its document, where in the document it begins, and its text.
     pub fn search(
@@ -434,13 +611,13 @@ impl Shelf {
         collection: &str,
         query: &str,
         most: usize,
-        beat: &mut dyn FnMut(),
+        aid: &mut dyn Aid,
     ) -> Result<Value, String> {
         let Some(collection) = self.collections.get(collection) else {
             return Err("the collection is not among what the run keeps".into());
         };
         let found: Vec<Value> = collection
-            .search(query, most, beat)
+            .search(query, most, aid)
             .into_iter()
             .map(|p| json!({"doc": collection.docs[p.doc], "at": p.at, "text": p.text}))
             .collect();
@@ -451,6 +628,10 @@ impl Shelf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shelf_of(texts: &[&str]) -> Collection {
+        shelf(texts)
+    }
 
     fn shelf(texts: &[&str]) -> Collection {
         let mut collection = Collection::default();
@@ -894,5 +1075,243 @@ mod tests {
                 .collect::<Vec<_>>(),
             [0, 1, 2]
         );
+    }
+
+    /// A test's embedder: it says where the question lies, or does not, and counts what it was asked.
+    struct Lies(Option<Vec<f32>>, usize, usize);
+
+    impl Aid for Lies {
+        fn beat(&mut self) {
+            self.2 += 1;
+        }
+        fn embed(&mut self, _: &str) -> Option<Vec<f32>> {
+            self.1 += 1;
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn what_lies_near_a_question_is_found_with_what_has_its_words() {
+        let mut laws = shelf(&["alpha beta", "gamma delta", "epsilon alpha", "zeta"]);
+        let docs = |found: Vec<&Passage>| found.iter().map(|p| p.doc).collect::<Vec<_>>();
+        // No rows are kept: the embedder is not asked, and the search is by words.
+        let mut aid = Lies(Some(vec![1.0, 0.0]), 0, 0);
+        assert_eq!(docs(laws.search("alpha", 4, &mut aid)), [0, 2]);
+        assert_eq!(aid.1, 0);
+        // Where each passage lies; the question lies where the second does, and near the fourth.
+        laws.near = vec![
+            vec![0.0, 1.0],
+            vec![1.0, 0.0],
+            vec![0.0, -1.0],
+            vec![0.8, 0.6],
+        ];
+        // By meaning: 1, 3 (0 and 2 are not alike it at all). By words: 0, 2. First of each, then second.
+        assert_eq!(docs(laws.search("alpha", 4, &mut aid)), [0, 1, 2, 3]);
+        assert_eq!(aid.1, 1);
+        assert!(aid.2 >= 2, "said to be alive while it goes on: {}", aid.2);
+        assert_eq!(docs(laws.search("alpha", 1, &mut aid)), [0]);
+        // A question with no word of the texts is found by where it lies alone.
+        assert_eq!(docs(laws.search("omega", 4, &mut aid)), [1, 3]);
+        // One that is high in both orders comes before one that is first in one.
+        aid.0 = Some(vec![0.0, 1.0]);
+        assert_eq!(docs(laws.search("alpha epsilon", 4, &mut aid)), [0, 2, 3]);
+        aid.0 = Some(vec![0.0, -1.0]);
+        assert_eq!(docs(laws.search("alpha beta", 4, &mut aid)), [2, 0]);
+        // How alike it must be: more than the run says, and with nothing said more than nothing.
+        aid.0 = Some(vec![1.0, 0.0]);
+        laws.at_least = 0.9;
+        assert_eq!(docs(laws.search("omega", 4, &mut aid)), [1]);
+        laws.at_least = 1.0;
+        assert!(laws.search("omega", 4, &mut aid).is_empty());
+        laws.at_least = 0.0;
+        // An embedder that does not answer, or answers with a row of another length: by words.
+        for none in [None, Some(vec![1.0]), Some(vec![1.0, 0.0, 0.0])] {
+            let mut aid = Lies(none, 0, 0);
+            assert_eq!(docs(laws.search("alpha", 4, &mut aid)), [0, 2]);
+            assert!(laws.search("omega", 4, &mut aid).is_empty());
+            assert_eq!(aid.1, 2);
+        }
+        // Nothing is asked of it for no passages.
+        let mut aid = Lies(Some(vec![1.0, 0.0]), 0, 0);
+        assert!(laws.search("alpha", 0, &mut aid).is_empty());
+        assert_eq!(aid.1, 0);
+        // Of two as near, the one that comes first, as with words.
+        laws.near = vec![vec![1.0, 0.0]; 4];
+        assert_eq!(docs(laws.search("omega", 4, &mut aid)), [0, 1, 2, 3]);
+        assert_eq!(pool(1), 32);
+        assert_eq!(pool(8), 32);
+        assert_eq!(pool(9), 36);
+        assert_eq!(pool(usize::MAX), usize::MAX);
+    }
+
+    #[test]
+    fn every_passage_is_asked_about_once_in_lots_and_what_was_said_is_kept() {
+        use crate::embed::testing::{answers, embedder};
+        let dir =
+            std::env::temp_dir().join(format!("pscript-shelf-unit-{}-lots", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // 300 documents of one passage, each a letter longer than the one before; and one of two.
+        let texts: Vec<String> = (0..300).map(|n| "x".repeat(n + 1)).collect();
+        let long = format!("{}\n\n{}", "a ".repeat(700), "b ".repeat(700));
+        let mut all: Vec<&str> = texts.iter().map(String::as_str).collect();
+        all.push(&long);
+        let lies = embedder(&dir, 2);
+        let made = |all: &[&str], say: &dyn Fn(String)| {
+            let mut shelf = Shelf::default();
+            shelf.collections.insert("laws".into(), shelf_of(all));
+            let mut started = Vec::new();
+            let embedded = shelf.embed_with(
+                &lies,
+                &mut answers(2, &mut started),
+                &mut || (),
+                &|| false,
+                say,
+            );
+            (shelf, started, embedded)
+        };
+        let said = std::cell::RefCell::new(Vec::new());
+        let (shelf, started, embedded) = made(&all, &|line| said.borrow_mut().push(line));
+        assert_eq!(embedded, Ok(()));
+        // Two starts for 302 passages: 256 and the rest, whole documents in their order.
+        let many: Vec<usize> = started.iter().map(|(_, texts)| texts.len()).collect();
+        assert_eq!(many, [256, 46]);
+        assert!(started.iter().all(|(kind, _)| kind == "passage"));
+        assert_eq!(started[0].1[0], "x");
+        assert_eq!(started[1].1[0], "x".repeat(257));
+        assert_eq!(started[1].1[45], "b ".repeat(700).trim_end());
+        assert_eq!(
+            *said.borrow(),
+            ["knowledge: where the 302 passage(s) of \"laws\" lie is known: 302 asked of the embedder now, the rest kept from before"]
+        );
+        // Each passage has its own row: the one for its own text.
+        let mut shelf = shelf;
+        // The place the answers are kept in is this shelf's while it is there.
+        assert!(made(&all, &|_| ())
+            .2
+            .unwrap_err()
+            .ends_with(": in use by another run"));
+        let laws = shelf.collections.remove("laws").unwrap();
+        drop(shelf);
+        assert_eq!(laws.near.len(), 302);
+        for (passage, row) in laws.passages.iter().zip(&laws.near) {
+            let letters = passage.text.chars().count() as f64;
+            let first = letters / (letters * letters + 1.0).sqrt();
+            assert!(
+                (f64::from(row[0]) - first).abs() < 1e-6,
+                "{}",
+                passage.text.len()
+            );
+        }
+        // Again: nothing is asked, and the rows are the same.
+        let (again, started, embedded) = made(&all, &|_| ());
+        assert_eq!((embedded, started.len()), (Ok(()), 0));
+        assert_eq!(again.collections["laws"].near, laws.near);
+        drop(again);
+        // A document more: it alone is asked about.
+        all.push("one more");
+        let (more, started, embedded) = made(&all, &|_| ());
+        assert_eq!(embedded, Ok(()));
+        assert_eq!(
+            started,
+            [("passage".to_string(), vec!["one more".to_string()])]
+        );
+        assert_eq!(more.collections["laws"].near.len(), 303);
+        drop(more);
+        // Asked to end: nothing more is asked of the embedder, and the run does not begin.
+        all.push("and another");
+        let mut shelf = Shelf::default();
+        shelf.collections.insert("laws".into(), shelf_of(&all));
+        let mut started = Vec::new();
+        let ended = shelf.embed_with(
+            &lies,
+            &mut answers(2, &mut started),
+            &mut || (),
+            &|| true,
+            &|_| (),
+        );
+        assert!(ended.unwrap_err().starts_with("the run was asked to end"));
+        assert!(started.is_empty() && shelf.collections["laws"].near.is_empty());
+        // An embedder that does not answer: said with the collection's name.
+        let mut fails = |_: &crate::broker::Spawn, _: std::time::Duration| Ok(Some(3));
+        let failed = shelf.embed_with(&lies, &mut fails, &mut || (), &|| false, &|_| ());
+        assert_eq!(
+            failed,
+            Err(
+                "the embedder did not answer for \"laws\": it failed (it ended with 3)".to_string()
+            )
+        );
+        // More rows than a run keeps: refused before anything is asked.
+        let wide = embedder(&dir, 4096);
+        let many: Vec<String> = (0..65_537).map(|n| format!("t{n}")).collect();
+        drop(shelf);
+        let mut shelf = Shelf::default();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        shelf.collections.insert("laws".into(), shelf_of(&many));
+        let mut never =
+            |_: &crate::broker::Spawn, _: std::time::Duration| -> Result<Option<i32>, String> {
+                panic!("asked though it is more than a run keeps")
+            };
+        let refused = shelf.embed_with(&wide, &mut never, &mut || (), &|| false, &|_| ());
+        assert!(refused
+            .unwrap_err()
+            .contains("is more than a run keeps (1024 MiB)"));
+        drop(shelf);
+        many_fit(&dir);
+        // One document of more passages than are asked about at once: asked about in two.
+        let long: String = (0..300)
+            .map(|n| format!("{} {n}\n\n", "w".repeat(1300)))
+            .collect();
+        let mut shelf = Shelf::default();
+        shelf.collections.insert("laws".into(), shelf_of(&[&long]));
+        assert_eq!(shelf.collections["laws"].passages.len(), 300);
+        let mut started = Vec::new();
+        let lies = embedder(&dir, 2);
+        let embedded = shelf.embed_with(
+            &lies,
+            &mut answers(2, &mut started),
+            &mut || (),
+            &|| false,
+            &|_| (),
+        );
+        assert_eq!(embedded, Ok(()));
+        let many: Vec<usize> = started.iter().map(|(_, texts)| texts.len()).collect();
+        assert_eq!(many, [256, 44]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// As many passages as a run keeps rows for are not refused for being many.
+    fn many_fit(dir: &Path) {
+        let lies = crate::embed::testing::embedder(dir, 4096);
+        let texts: Vec<String> = (0..2).map(|n| format!("t{n}")).collect();
+        let mut shelf = Shelf::default();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        shelf.collections.insert("few".into(), shelf_of(&texts));
+        let mut started = Vec::new();
+        let run = &mut crate::embed::testing::answers(4096, &mut started);
+        assert_eq!(
+            shelf.embed_with(&lies, run, &mut || (), &|| false, &|_| ()),
+            Ok(())
+        );
+        // 65,536 passages of 4,096 numbers are exactly what a run keeps.
+        assert_eq!(65_536u64 * 4096 * 4, crate::embed::KEPT_AT_MOST);
+    }
+
+    #[test]
+    fn of_two_as_good_the_one_that_comes_first_whatever_order_the_texts_were_read_in() {
+        // Two passages, one found by words alone and one by meaning alone: as good as each other.
+        let order = |texts: [&str; 2], near: [[f32; 2]; 2]| {
+            let mut laws = Collection::default();
+            for text in texts {
+                let digest = if text == "alpha" { "aa" } else { "bb" };
+                laws.add(digest.repeat(32), text, 0);
+            }
+            laws.near = near.iter().map(|row| row.to_vec()).collect();
+            let mut aid = Lies(Some(vec![1.0, 0.0]), 0, 0);
+            let found = laws.search("alpha", 2, &mut aid);
+            found.iter().map(|p| p.text.clone()).collect::<Vec<_>>()
+        };
+        let (word, meaning) = ([0.0, 1.0], [1.0, 0.0]);
+        assert_eq!(order(["alpha", "beta"], [word, meaning]), ["alpha", "beta"]);
+        assert_eq!(order(["beta", "alpha"], [meaning, word]), ["alpha", "beta"]);
     }
 }
