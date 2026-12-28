@@ -380,10 +380,13 @@ def _init(args: argparse.Namespace) -> int:
     # What a profile needs besides `pscript-run` is looked for where that is, first.
     beside = Path(program).resolve().parent if program is not None else None
     eye = (Path(args.vision_model), Path(args.mmproj)) if args.vision_model else None
-    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside, eye)
+    ear = Path(args.speech_model) if args.speech_model else None
+    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside, eye, ear)
     print(f"made {packed.parent}: the {profile} profile, {'the toy model' if model is None else model}")
     if eye is not None:
         print(f"what looks is {eye[0]}, with {eye[1]}")
+    if ear is not None:
+        print(f"what listens is {ear}")
     print("read and change policy.toml and what each actor is told; then pack the run again (see run.toml)")
     if then := starter.profiles()[profile].get("then"):
         print(then)
@@ -527,6 +530,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_cmd.add_argument("--n-ctx", type=int, default=4096, help="how many tokens the model holds at once")
     init_cmd.add_argument("--vision-model", help="a model that takes pictures, in a GGUF file, for an actor that looks")
     init_cmd.add_argument("--mmproj", help="the file that goes with --vision-model (its mmproj GGUF file)")
+    init_cmd.add_argument(
+        "--speech-model", help="a model that writes down speech, in a whisper.cpp file, for an actor that listens"
+    )
     init_cmd.add_argument("--start", action="store_true", help="begin the run when it is made")
     init_cmd.add_argument("--program", help="pscript-run (default: the one found among the programs here)")
     init_cmd.set_defaults(run=_init)
