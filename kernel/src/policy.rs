@@ -88,6 +88,9 @@ pub struct MessageRule {
     /// What the sender must not carry for this rule to let its message
     /// through: labels, or the beginnings of labels (`untrusted:*`).
     pub not_with: Names,
+    /// What an operator may take off a message this rule holds, vouching for it: labels, or the
+    /// beginnings of labels. Only a rule that holds has any.
+    pub vouch: Names,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +131,8 @@ pub struct FileOutRule {
     pub not_with: Names,
     /// What this rule lets out waits for an operator before it is written.
     pub hold: bool,
+    /// As a message rule's: what an operator may take off what this rule holds.
+    pub vouch: Names,
 }
 
 /// The most labels a rule names, and the longest a label is.
@@ -329,6 +334,12 @@ impl Policy {
         if !(messages.is_empty() && files_out.is_empty() && files_in.is_empty()) {
             rules["labels"] = json!({"messages_not_with": messages, "files_out_not_with": files_out, "files_in": files_in});
         }
+        // And one that lets nothing be vouched for is the policy it was.
+        let messages = said(self.messages.iter().map(|r| &r.vouch).collect());
+        let files_out = said(self.files_out.iter().map(|r| &r.vouch).collect());
+        if !(messages.is_empty() && files_out.is_empty()) {
+            rules["vouch"] = json!({"messages": messages, "files_out": files_out});
+        }
         canon::digest(&rules)
     }
 
@@ -470,6 +481,30 @@ fn names(value: Option<&Value>, place: &str) -> Result<Names, Error> {
 /// `MAX_RULE_LABELS`. `patterns`: a label may end in `*`, for all that begin
 /// as it does; else it is a label a file is marked with, which is not one
 /// of the kernel's own (`untrusted:`) and has no `*` in it.
+/// What a rule lets an operator take off what it holds. Only what waits for an operator is
+/// vouched for: a rule that holds nothing names nothing here.
+fn vouched(rule: &Map<String, Value>, hold: bool, place: &str) -> Result<Names, Error> {
+    let vouch = labels(rule, "vouch", true, place)?;
+    if !vouch.is_empty() && !hold {
+        return Err(bad(format!(
+            "{place}: `vouch` goes with `hold`: only what waits for an operator is vouched for"
+        )));
+    }
+    // That a thing is from outside is the kernel's own mark, and what it closes is closed for the
+    // run: no rule lets it be taken off, by its name or by a beginning that takes it in.
+    let own = crate::model::UNTRUSTED_PREFIX;
+    let outside = |pattern: &&String| match pattern.strip_suffix('*') {
+        Some(begins) => own.starts_with(begins) || begins.starts_with(own),
+        None => pattern.starts_with(own),
+    };
+    if let Some(pattern) = vouch.iter().find(outside) {
+        return Err(bad(format!(
+            "{place}: `vouch` cannot name {pattern:?}: that a thing is from outside (`{own}`) is not vouched away"
+        )));
+    }
+    Ok(vouch)
+}
+
 fn labels(
     table: &Map<String, Value>,
     key: &str,
@@ -633,14 +668,20 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         .enumerate()
     {
         let place = format!("allow.message[{i}]");
-        only(rule, &["from", "to", "schema", "hold", "not_with"], &place)?;
+        only(
+            rule,
+            &["from", "to", "schema", "hold", "not_with", "vouch"],
+            &place,
+        )?;
         let schema = text(rule, "schema", &place)?.to_string();
+        let hold = flag(rule, "hold", false, &place)?;
         messages.push(MessageRule {
             senders: names(rule.get("from"), &place)?,
             receivers: names(rule.get("to"), &place)?,
             schema,
-            hold: flag(rule, "hold", false, &place)?,
+            hold,
             not_with: labels(rule, "not_with", true, &place)?,
+            vouch: vouched(rule, hold, &place)?,
         });
     }
 
@@ -778,16 +819,18 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         let place = format!("allow.file_out[{i}]");
         only(
             rule,
-            &["actor", "types", "max_bytes", "not_with", "hold"],
+            &["actor", "types", "max_bytes", "not_with", "hold", "vouch"],
             &place,
         )?;
         let (types, max_bytes) = kinds(rule, &place)?;
+        let hold = flag(rule, "hold", false, &place)?;
         files_out.push(FileOutRule {
             actors: names(rule.get("actor"), &place)?,
             types,
             max_bytes,
             not_with: labels(rule, "not_with", true, &place)?,
-            hold: flag(rule, "hold", false, &place)?,
+            hold,
+            vouch: vouched(rule, hold, &place)?,
         });
     }
 
@@ -1223,6 +1266,14 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
         .chain(
             (policy.files_out.iter().map(|r| &r.not_with).enumerate())
                 .map(|(i, set)| (format!("allow.file_out[{i}]"), set)),
+        )
+        .chain(
+            (policy.messages.iter().map(|r| &r.vouch).enumerate())
+                .map(|(i, set)| (format!("allow.message[{i}].vouch"), set)),
+        )
+        .chain(
+            (policy.files_out.iter().map(|r| &r.vouch).enumerate())
+                .map(|(i, set)| (format!("allow.file_out[{i}].vouch"), set)),
         );
     for (place, set) in named {
         for pattern in set.iter().filter(|pattern| !marks(pattern)) {
