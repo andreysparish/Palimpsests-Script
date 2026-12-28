@@ -206,8 +206,17 @@ class Files:
         self._record(j.FILE_OUT_REJECTED, {"hold": hold_id, "operator": operator, "reason": "operator"})
         del self._leaving[hold_id]
 
-    def _write_out(self: Kernel, thing: dict[str, object], released: tuple[int, str] | None) -> str:
-        """Write a thing out and record that it left; and before that, if it was held, who let it go."""
+    def _let_leave_vouched(self: Kernel, hold_id: int, operator: str, off: list[str]) -> None:
+        """The same, with an operator's word for it: these marks are taken off what is recorded of the thing."""
+        thing = dict(self._leaving[hold_id])
+        thing["labels"] = [label for label in thing["labels"] if label not in off]  # type: ignore[union-attr]
+        self._write_out(thing, (hold_id, operator), off)
+        self._leaving.pop(hold_id, None)
+
+    def _write_out(
+        self: Kernel, thing: dict[str, object], released: tuple[int, str] | None, off: list[str] | None = None
+    ) -> str:
+        """Write a thing out and record that it left; before that, if it was held, who let it go and took what off."""
         name = str(thing["name"])
         leave = getattr(self._journal, "leave", None)
         written = name
@@ -225,7 +234,9 @@ class Files:
                     raise ScriptError(f"held thing {released[0]} dropped: {reason}") from exc
                 self._journal_down()
                 raise JournalUnavailable(f"could not write a thing out: {exc}") from exc
-        if released is not None:
+        if released is not None and off:
+            self._record(j.FILE_OUT_VOUCHED, {"hold": released[0], "operator": released[1], "labels": off})
+        elif released is not None:
             self._record(j.FILE_OUT_RELEASED, {"hold": released[0], "operator": released[1]})
         self._record(j.THING_LEFT, {**thing, "as": written})
         # On the record first, to be seen after.
