@@ -78,6 +78,9 @@ class MessageRule:
     # What the sender must not carry for this rule to let its message through: labels, or the
     # beginnings of labels (`untrusted:*`).
     not_with: frozenset[str] = frozenset()
+    # What an operator may take off a message this rule holds, vouching for it: labels, or the
+    # beginnings of labels. Only a rule that holds has any.
+    vouch: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -169,6 +172,8 @@ class FileOutRule:
     not_with: frozenset[str] = frozenset()
     # What this rule lets out waits for an operator before it is written.
     hold: bool = False
+    # As a message rule's: what an operator may take off what this rule holds.
+    vouch: frozenset[str] = frozenset()
 
 
 # The most labels a rule names, and the longest a label is.
@@ -289,6 +294,11 @@ class Policy:
         files_in = said(r.labels for r in self.files_in)
         if messages or files_out or files_in:
             rules["labels"] = {"messages_not_with": messages, "files_out_not_with": files_out, "files_in": files_in}
+        # And one that lets nothing be vouched for is the policy it was.
+        messages = said(r.vouch for r in self.messages)
+        files_out = said(r.vouch for r in self.files_out)
+        if messages or files_out:
+            rules["vouch"] = {"messages": messages, "files_out": files_out}
         return canonical_digest(rules)
 
     # Each lookup returns the index of the matching rule, or None when nothing
@@ -447,6 +457,24 @@ def _level(value: object, where: str) -> StopLevel:
         raise PolicyError(f"{where}: {exc}") from exc
 
 
+def _vouched(rule: Mapping[str, object], hold: bool, where: str) -> frozenset[str]:
+    """What a rule lets an operator take off what it holds. Only what waits for an operator is vouched for."""
+    vouch = _labels(rule, "vouch", True, where)
+    if vouch and not hold:
+        raise PolicyError(f"{where}: `vouch` goes with `hold`: only what waits for an operator is vouched for")
+    # That a thing is from outside is the kernel's own mark, and what it closes is closed for the run:
+    # no rule lets it be taken off, by its name or by a beginning that takes it in.
+    own = UNTRUSTED_PREFIX
+    for pattern in sorted(vouch):
+        begins = pattern[:-1] if pattern.endswith("*") else None
+        outside = pattern.startswith(own) if begins is None else own.startswith(begins) or begins.startswith(own)
+        if outside:
+            raise PolicyError(
+                f"{where}: `vouch` cannot name {pattern!r}: that a thing is from outside (`{own}`) is not vouched away"
+            )
+    return vouch
+
+
 def parse_policy(data: Mapping[str, object]) -> Policy:
     """Build a policy from parsed TOML. Unknown keys are an error."""
     _only(data, {"version", "schema", "allow", "stop"}, "policy")
@@ -478,17 +506,19 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     messages = []
     for i, rule in enumerate(_tables(allow.get("message"), "allow.message")):
         where = f"allow.message[{i}]"
-        _only(rule, {"from", "to", "schema", "hold", "not_with"}, where)
+        _only(rule, {"from", "to", "schema", "hold", "not_with", "vouch"}, where)
         schema = rule.get("schema")
         if not isinstance(schema, str):
             raise PolicyError(f"{where}: `schema` is required")
+        hold = _flag(rule, "hold", False, where)
         messages.append(
             MessageRule(
                 _names(rule.get("from"), f"{where}.from"),
                 _names(rule.get("to"), f"{where}.to"),
                 schema,
-                _flag(rule, "hold", False, where),
+                hold,
                 _labels(rule, "not_with", True, where),
+                _vouched(rule, hold, where),
             )
         )
 
@@ -569,11 +599,11 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
     files_out = []
     for i, rule in enumerate(_tables(allow.get("file_out"), "allow.file_out")):
         where = f"allow.file_out[{i}]"
-        _only(rule, {"actor", "types", "max_bytes", "not_with", "hold"}, where)
+        _only(rule, {"actor", "types", "max_bytes", "not_with", "hold", "vouch"}, where)
         types, max_bytes = kinds(rule, where)
         not_with = _labels(rule, "not_with", True, where)
         actors, hold = _names(rule.get("actor"), f"{where}.actor"), _flag(rule, "hold", False, where)
-        files_out.append(FileOutRule(actors, types, max_bytes, not_with, hold))
+        files_out.append(FileOutRule(actors, types, max_bytes, not_with, hold, _vouched(rule, hold, where)))
 
     signals = []
     for i, rule in enumerate(_tables(allow.get("signal"), "allow.signal")):
@@ -884,6 +914,8 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
 
     named = [(f"allow.message[{i}]", rule.not_with) for i, rule in enumerate(policy.messages)]
     named += [(f"allow.file_out[{i}]", rule.not_with) for i, rule in enumerate(policy.files_out)]
+    named += [(f"allow.message[{i}].vouch", rule.vouch) for i, rule in enumerate(policy.messages)]
+    named += [(f"allow.file_out[{i}].vouch", rule.vouch) for i, rule in enumerate(policy.files_out)]
     for where, patterns in named:
         for pattern in sorted(patterns):
             if not marks(pattern):
