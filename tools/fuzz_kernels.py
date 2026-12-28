@@ -311,6 +311,7 @@ def thing_op(rng: random.Random) -> dict:
         if rng.random() < 0.5:
             kinds = ["thing_entered", "thing_left", "thing_given", "thing_kept"]
             kinds += ["file_out_held", "file_out_released", "file_out_rejected", "thing_left"]
+            kinds += ["message_vouched", "file_out_vouched", "denied"]
             return {"op": "journal", "fail_kind": pick(kinds)}
         return {"op": "journal", pick(["fail_give", "fail_leave", "fail_left", "no_leave"]): True}
     if roll < 0.915:
@@ -322,7 +323,10 @@ def thing_op(rng: random.Random) -> dict:
         kept = {"op": "kept", "actor": who, "digest": digest if isinstance(digest, str) else "x"}
         return {**kept, "type": pick(THING_TYPES), "size": pick([0, 10, 11, 1001])}
     if roll < 0.95:
-        which = pick(["approve", "reject", "replace", "replace"])
+        which = pick(["approve", "reject", "replace", "replace", "vouch", "vouch", "vouch"])
+        if which == "vouch":
+            off = rng.sample(["secret", "client:a", "mark", "untrusted:@in", "section"], rng.randrange(1, 3))
+            return {"op": which, "hold": rng.randrange(6), "operator": "op", "labels": off}
         return {"op": which, "hold": rng.randrange(6), "operator": "op", "body": {"note": "r", "image": a_thing(rng)}}
     return one_op(rng)
 
@@ -374,19 +378,31 @@ def thing_script(rng: random.Random, number: int) -> dict:
         for rule in policy["allow"]["file_out"] + policy["allow"]["message"]:
             if rng.random() < 0.4:
                 rule["not_with"] = rng.choice([rng.choice(marks), rng.sample(marks, 2)])
+
+        # What is held may be vouched for, most often.
+        def held(rule: dict) -> dict:
+            rule = {**{k: v for k, v in rule.items() if k != "not_with"}, "hold": True}
+            if rng.random() < 0.7:
+                may = ["secret", "sec*", "client:*", "mark", "client:a", "section"]
+                rule["vouch"] = rng.choice([rng.choice(may), rng.sample(may, 2), may])
+            return rule
+
         for rule in list(policy["allow"]["message"]):
             if "not_with" in rule and rng.random() < 0.5:
-                policy["allow"]["message"].append({**{k: v for k, v in rule.items() if k != "not_with"}, "hold": True})
+                policy["allow"]["message"].append(held(rule))
         # The same for what is written out: held for an operator after a rule that passed its actor over.
         for rule in list(policy["allow"]["file_out"]):
             if "not_with" in rule and rng.random() < 0.5:
-                policy["allow"]["file_out"].append({**{k: v for k, v in rule.items() if k != "not_with"}, "hold": True})
+                policy["allow"]["file_out"].append(held(rule))
     # Now and then what is written out waits for an operator whoever asks: and the answers come more often.
     held_out = rng.random() < 0.3
     if held_out:
         for rule in policy["allow"]["file_out"]:
             if rng.random() < 0.6:
                 rule["hold"] = True
+                if rng.random() < 0.5:
+                    rule["vouch"] = rng.choice(["sec*", ["secret", "client:*"], "mark", ["secret", "client:a", "mark"]])
+    vouching = any("vouch" in rule for rule in policy["allow"]["message"])
     ops, now = [{"op": "start", "t": 0}], 0
     for _ in range(rng.randrange(5, 80)):
         now += rng.choice([0, 1, 1_000, 1_000_000, 1_000_000, 700_000_000])
@@ -399,11 +415,24 @@ def thing_script(rng: random.Random, number: int) -> dict:
             came = {"op": "arrive", "name": "n.md", "digest": d(1), "type": "text/markdown", "size": 5, "t": now}
             ops += [came, {"op": "recv", "actor": "worker", "t": now}]
             ops.append({"op": "emit", "actor": "worker", "name": "out.md", "digest": d(1), "t": now})
+        if vouching and rng.random() < 0.3:
+            # A marked worker writes to the planner, an operator answers, and the planner takes what comes.
+            came = {"op": "arrive", "name": "n.md", "digest": d(1), "type": "text/markdown", "size": 5, "t": now}
+            sent = {"op": "send", "from": "worker", "to": "planner", "schema": "any/1", "body": {"it": d(1)}}
+            ops += [came, {"op": "recv", "actor": "worker", "t": now}, {**sent, "t": now}]
+            off = rng.sample(["secret", "client:a", "mark", "untrusted:@in", "section"], rng.randrange(1, 4))
+            ops.append({"op": "vouch", "hold": rng.randrange(12), "operator": "op-1", "labels": off, "t": now})
+            ops.append({"op": "recv", "actor": rng.choice(["planner", "planner", "worker"]), "t": now})
         if rng.random() < (0.4 if held_out else 0.05):
             # The numbers are given to holds, calls and questions alike: an answer goes to any of the last few.
-            ops.append(
-                {"op": rng.choice(["approve", "reject"]), "hold": rng.randrange(12), "operator": "op-1", "t": now}
-            )
+            how = rng.choice(["approve", "reject", "vouch", "vouch"])
+            ops.append({"op": how, "hold": rng.randrange(12), "operator": "op-1", "t": now})
+            if how == "vouch":
+                # The marks a thing or a message can carry here, and now and then one it cannot, none, or one twice.
+                marks = ["secret", "client:a", "mark", "untrusted:@in", "untrusted:@in", "section", "other"]
+                ops[-1]["labels"] = rng.choice(
+                    [rng.sample(marks, rng.randrange(1, 4)), [rng.choice(marks)], [rng.choice(marks)], [], ["mark"] * 2]
+                )
     return {"name": f"random {number} (things)", "policy": policy, "actors": THING_ACTORS, "ops": ops}
 
 
