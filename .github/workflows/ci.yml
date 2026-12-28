@@ -249,6 +249,33 @@ jobs:
           grep -q 'not a spreadsheet: its archive cannot be read' said.txt
           if /tmp/clean/bin/pscript-pdf-text /tmp/note.txt /tmp/none.md 2> said.txt; then exit 1; fi
           grep -q 'pypdf library is not installed' said.txt
+      # A run that looks at a picture: the converter is the package's own and needs Pillow,
+      # which is put beside the package here; the eye is the one that has no model.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pip install "$(ls dist/*.whl)[image]"
+          /tmp/clean/bin/pscript init /tmp/album --profile pictures
+          /tmp/clean/bin/python - <<'PY'
+          from PIL import Image
+          Image.new("RGB", (1600, 900), (20, 40, 230)).save("/tmp/album/things/in/sea.jpg")
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/album/run.json | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          grep -q '^converters: image; confined' shown.txt
+          grep -q '^taken in: sea.jpg, for "eye"' shown.txt
+          grep -q '^thing_entered .*"by":"image".*"type":"image/x-portable-pixmap"' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          grep -q '^A picture 1024 pixels wide and 576 high. On the whole it is blue' /tmp/album/things/out/seen-1.md
+          test -z "$(ls /tmp/album/things/convert)"
+          kernel/target/release/pscript-run --key /tmp/album/keys/journal.key \
+            --verify /tmp/album/journal.pala
+          # By hand: what is not a picture is refused with the reason, and nothing is written.
+          printf 'not a picture\n' > /tmp/not.png
+          if /tmp/clean/bin/pscript-image-pixels /tmp/not.png /tmp/none.ppm 2> said.txt; then exit 1; fi
+          grep -q 'the file is not a picture that can be read' said.txt
+          test ! -e /tmp/none.ppm
       - working-directory: examples/hello
         run: |
           set -o pipefail
