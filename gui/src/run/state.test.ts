@@ -1,0 +1,174 @@
+import { describe, expect, it } from "vitest";
+
+import { OPENING, afterFile } from "../backend/mock";
+import type { Told } from "../backend/types";
+import { KEPT_AT_MOST, after, asked, endedWell, fresh, sentence, type Run } from "./state";
+
+const play = (lines: Told[], from: Run = fresh("starting")): Run => lines.reduce((run, told, at) => after(run, told, at), from);
+const event = (kind: string, body: Record<string, unknown>): Told => ({ is: "line", line: { is: "event", kind, body } });
+const said = (text: string): Told => ({ is: "line", line: { is: "said", text } });
+
+describe("a run as the page shows it", () => {
+  it("is what the run told, in its order", () => {
+    const run = play([...OPENING, ...afterFile("talk.mp3")]);
+    expect(run.status).toBe("ended");
+    expect(run.code).toBe(0);
+    expect(run.how).toBe("done");
+    expect(run.actors.map((actor) => [actor.id, actor.cls, actor.state, actor.sent])).toEqual([
+      ["ear", "perception", "ended", 1],
+      ["writer", "deliberative", "ended", 1],
+    ]);
+    expect(run.messages).toBe(2);
+    expect(run.writtenOut).toBe(2);
+    expect(run.takenIn).toEqual(["talk.mp3"]);
+    expect(run.denied + run.waiting).toBe(0);
+    // What it said of itself before its first record is kept apart from how it went.
+    expect(run.about).toHaveLength(4);
+    expect(run.about[1]).toContain("Landlock");
+    const kinds = run.timeline.map((entry) => entry.kind);
+    expect(kinds.slice(0, 3)).toEqual(["policy_loaded", "actor_started", "actor_started"]);
+    expect(kinds.at(-2)).toBe("run_ended");
+    // The last thing said, after the last record, is kept in the timeline as words.
+    expect(run.timeline.at(-1)).toMatchObject({ key: "said.words", kind: null, tone: "quiet" });
+    // Each entry keeps the record as it was printed, and its number rises by one.
+    expect(run.timeline[1]!.raw.startsWith('actor_started {"actor":"ear"')).toBe(true);
+    expect(run.timeline.map((entry) => entry.id)).toEqual(run.timeline.map((_, at) => at + 1));
+  });
+
+  it("goes from starting to running with the first thing told", () => {
+    expect(fresh().status).toBe("ready");
+    expect(after(fresh("starting"), OPENING[0]!, 0).status).toBe("running");
+    expect(after(fresh("ending"), OPENING[0]!, 0).status).toBe("ending");
+    expect(asked(fresh("running")).status).toBe("ending");
+    expect(asked(fresh("starting")).status).toBe("ending");
+    expect(asked(fresh("ended")).status).toBe("ended");
+  });
+
+  it("names a file written out so that it can be opened from its entry", () => {
+    const run = play([...OPENING, ...afterFile("talk.mp3")]);
+    const left = run.timeline.filter((entry) => entry.kind === "thing_left");
+    expect(left.map((entry) => [entry.file, entry.actor, entry.tone])).toEqual([
+      ["heard-1.md", "ear", "good"],
+      ["gist-1.md", "writer", "good"],
+    ]);
+    expect(run.timeline.filter((entry) => entry.kind !== "thing_left").every((entry) => entry.file === null)).toBe(true);
+  });
+
+  it("counts what was refused and what waits for a person", () => {
+    let run = play([
+      ...OPENING,
+      event("denied", { actor: "ear", what: "send", reason: "no rule" }),
+      event("message_held", { from: "ear", to: "writer", hold: 1, schema: "heard/1" }),
+      event("file_out_held", { actor: "ear", name: "a.md", hold: 2 }),
+    ]);
+    expect([run.denied, run.waiting]).toEqual([1, 2]);
+    expect(run.timeline.at(-1)).toMatchObject({ tone: "warn", key: "event.file_out_held", params: { name: "a.md", hold: "2" } });
+    run = play([event("message_released", { hold: 1, operator: "op" }), event("file_out_rejected", { hold: 2, operator: "op" })], run);
+    expect(run.waiting).toBe(0);
+    // Never fewer than none, whatever is told.
+    expect(play([event("message_rejected", { hold: 9, operator: "op" })], run).waiting).toBe(0);
+  });
+
+  it("shows how each actor stands", () => {
+    let run = play([...OPENING, event("stop_effect", { actor: "ear", state: "paused", cause: "budget" })]);
+    expect(run.actors[0]).toMatchObject({ state: "stopped", reason: "paused" });
+    run = play([event("resumed", { actor: "ear" })], run);
+    expect(run.actors[0]).toMatchObject({ state: "working", reason: null });
+    run = play([event("actor_exit", { actor: "ear", reason: "closed: exit 4" })], run);
+    expect(run.actors[0]).toMatchObject({ state: "failed", reason: "closed: exit 4" });
+    expect(run.timeline.at(-1)).toMatchObject({ tone: "bad", key: "event.actor_exit" });
+    // An actor is started once, however often it is said.
+    expect(play([OPENING[5]!], run).actors).toHaveLength(2);
+    // Whoever was still working when the run's program ended, ended with it; a failure stays one.
+    run = play([{ is: "ended", ended: { code: 5 } }], run);
+    expect(run.actors.map((actor) => actor.state)).toEqual(["failed", "ended"]);
+  });
+
+  it("marks a full stop, and how the run ended", () => {
+    const run = play([
+      ...OPENING,
+      event("full_stop", { via: "file", killed: ["ear"] }),
+      event("run_ended", { how: "full-stop" }),
+      { is: "ended", ended: { code: 3 } },
+    ]);
+    expect([run.fullStop, run.how, run.code]).toEqual([true, "full-stop", 3]);
+    expect(run.timeline.at(-2)).toMatchObject({ tone: "bad", key: "event.full_stop" });
+    expect(run.timeline.at(-1)).toMatchObject({ tone: "warn", key: "event.run_ended.full_stop" });
+    expect(sentence("run_ended", { how: "done" })).toMatchObject({ tone: "good", key: "event.run_ended.done" });
+    expect(sentence("run_ended", { how: "asked" })).toMatchObject({ tone: "plain", key: "event.run_ended.asked" });
+    expect(sentence("run_ended", { how: "actor-failed" })).toMatchObject({ tone: "warn", key: "event.run_ended.actor_failed" });
+    expect(sentence("run_ended", { how: "new" })).toMatchObject({ key: "event.run_ended.other", params: { how: "new" } });
+  });
+
+  it("tells a file that was not taken in, with why", () => {
+    const run = play([...OPENING, said("not taken in: film.mkv: no rule takes a file of its kind")]);
+    expect(run.notTaken).toEqual(["film.mkv: no rule takes a file of its kind"]);
+    expect(run.timeline.at(-1)).toMatchObject({ tone: "warn", key: "said.not_taken" });
+  });
+
+  it("shows what was said on standard error as a complaint, and nothing for an empty line", () => {
+    const run = play([said(""), { is: "line", line: { is: "complaint", text: "" } }, { is: "line", line: { is: "complaint", text: "pscript-run: no" } }]);
+    expect(run.timeline).toHaveLength(1);
+    expect(run.timeline[0]).toMatchObject({ tone: "bad", key: "said.complaint", params: { words: "pscript-run: no" } });
+  });
+
+  it("keeps the last of a long run and no more", () => {
+    let run = fresh("running");
+    for (let n = 0; n < KEPT_AT_MOST + 3; n++) run = after(run, event("delivered", { from: "a", to: "b" }), n);
+    expect(run.timeline).toHaveLength(KEPT_AT_MOST);
+    expect(run.timeline[0]!.id).toBe(4);
+    expect(run.timeline.at(-1)!.id).toBe(KEPT_AT_MOST + 3);
+  });
+
+  it("has a sentence for every kind it knows, and shows the rest by their kind", () => {
+    expect(sentence("something_new", { a: 1 })).toMatchObject({ key: "event.other", params: { kind: "something_new" }, tone: "quiet" });
+    expect(sentence("actor_exit", { actor: "a", reason: "closed: exit 0" })).toMatchObject({ key: "event.actor_done", tone: "plain" });
+    expect(sentence("thing_entered", { name: "a.png", to: "eye", size: 12 }).params).toEqual({ name: "a.png", to: "eye", size: 12 });
+    // What is not text in a record is shown as nothing, not as an object.
+    expect(sentence("message", { from: { odd: 1 }, to: null, schema: 5 }).params).toEqual({ from: "", to: "", schema: "5" });
+    expect(sentence("message_vouched", { hold: 1, operator: "op", labels: ["a", "b"] }).params.labels).toBe("a, b");
+  });
+
+  it("says why a run would not begin, where it is looked for first", () => {
+    // What the kernel prints where a stop file is in the way, and ends with 1.
+    const refused = play([said("refused: a full stop is in effect: remove /r/watch/stop to permit a start"), { is: "ended", ended: { code: 1 } }]);
+    expect(refused.refused).toBe("a full stop is in effect: remove /r/watch/stop to permit a start");
+    expect(refused.timeline.map((entry) => [entry.key, entry.tone])).toEqual([["said.refused", "bad"]]);
+    // A run that ended badly before any record: what it said of itself is shown, not put aside.
+    const early = play([said("the journal is /r/journal.pala"), { is: "ended", ended: { code: 101 } }]);
+    expect(early.timeline.map((entry) => entry.params.words)).toEqual(["the journal is /r/journal.pala"]);
+    const well = play([said("the journal is /r/journal.pala"), { is: "ended", ended: { code: 0 } }]);
+    expect(well.timeline).toEqual([]);
+  });
+
+  it("counts what waits for a person, however it stops waiting", () => {
+    const held = [event("message_held", { from: "a", to: "b", hold: 1 }), event("file_out_held", { actor: "a", name: "n", hold: 2 })];
+    expect(play(held).waiting).toBe(2);
+    expect(play([...held, event("message_vouched", { hold: 1, operator: "op", labels: ["x"] })]).waiting).toBe(1);
+    expect(play([...held, event("message_vouched", { hold: 1 }), event("file_out_vouched", { hold: 2 })]).waiting).toBe(0);
+  });
+
+  it("tells an actor that finished from one the kernel ended, and from one that failed", () => {
+    const started = [event("actor_started", { actor: "a", class: "c" })];
+    const ending = (reason: string) => play([...started, event("actor_exit", { actor: "a", reason })]);
+    expect(ending("closed: exit 0").actors[0]!.state).toBe("ended");
+    expect(ending("closed: ended by the kernel").actors[0]!.state).toBe("ended");
+    expect(ending("closed: ended by the kernel").timeline.at(-1)).toMatchObject({ key: "event.actor_ended", tone: "plain" });
+    expect(ending("closed: exit 3").actors[0]!.state).toBe("failed");
+    expect(ending("closed: signal 9").timeline.at(-1)).toMatchObject({ key: "event.actor_exit", tone: "bad" });
+    // Stopped is stopped; set going again is working; ended when the run was asked to end is no warning.
+    const effect = (state: string, cause: string) => play([...started, event("stop_effect", { actor: "a", state, cause })]);
+    expect(effect("paused", "rule:r").actors[0]).toMatchObject({ state: "stopped", reason: "paused" });
+    expect(effect("paused", "rule:r").timeline.at(-1)!.tone).toBe("warn");
+    expect(effect("running", "operator").actors[0]).toMatchObject({ state: "working", reason: null });
+    expect(effect("stopped", "operator:end-file").timeline.at(-1)!.tone).toBe("plain");
+    // What is refused may be no actor's.
+    expect(sentence("denied", { actor: null, what: "w", reason: "r" })).toMatchObject({ key: "event.denied_unnamed", actor: null });
+    expect(sentence("denied", { actor: "a", what: "w", reason: "r" })).toMatchObject({ key: "event.denied", actor: "a" });
+  });
+
+  it("knows a good ending", () => {
+    expect([0, 6].every(endedWell)).toBe(true);
+    expect([1, 2, 3, 4, 5, null].some(endedWell)).toBe(false);
+  });
+});
