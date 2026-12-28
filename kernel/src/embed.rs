@@ -529,9 +529,8 @@ fn read_rows(path: &Path, head: usize, count: usize, dims: usize, beat: &mut dyn
             return Read::NotSoLong;
         }
         for row in part.chunks_exact(dims * 4) {
-            let row = row
-                .chunks_exact(4)
-                .map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]]));
+            let (fours, _) = row.as_chunks::<4>();
+            let row = fours.iter().map(|four| f32::from_le_bytes(*four));
             match unit(row.collect()) {
                 Some(row) => rows.push(row),
                 None => return Read::NoNumbers,
