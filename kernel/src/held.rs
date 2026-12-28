@@ -75,7 +75,9 @@ const DIGEST_SHOWN: usize = 8;
 /// What this writes and what it takes as an answer.
 const SHOWN: &str = "json";
 const PARTIAL: &str = "tmp";
-const ANSWERS: [&str; 3] = ["approve", "reject", "replace"];
+const ANSWERS: [&str; 4] = ["approve", "reject", "replace", "vouch"];
+/// The most of a file that vouches for what is held: a name and the marks taken off.
+const VOUCH_AT_MOST: u64 = 1 << 17;
 /// The most of a file that puts another message in a held one's place: what a message may be
 /// and a name, written as Windows writes text, two bytes to a letter.
 const REPLACEMENT_AT_MOST: u64 = 2 * (crate::wire::MAX_REQUEST as u64 + 4096);
@@ -143,6 +145,22 @@ fn replacement_in(bytes: &[u8]) -> Option<(String, serde_json::Map<String, serde
         serde_json::Value::Object(body) if is_operator_name(&name) => Some((name, body)),
         _ => None,
     }
+}
+
+/// What a file that vouches for what is held holds: who does it, and the marks taken off.
+/// `{"as": "andrii", "off": ["secret"]}`, and nothing else in it.
+fn vouched_in(bytes: &[u8]) -> Option<(String, Vec<String>)> {
+    let Once(said) = serde_json::from_str(&text_in(bytes)?).ok()?;
+    let said = match said {
+        serde_json::Value::Object(said) if said.len() == 2 => said,
+        _ => return None,
+    };
+    let name = said.get("as")?.as_str()?.to_string();
+    let off: Option<Vec<String>> = (said.get("off")?.as_array()?.iter())
+        .map(|label| label.as_str().map(str::to_string))
+        .collect();
+    off.filter(|off| is_operator_name(&name) && !off.is_empty())
+        .map(|off| (name, off))
 }
 
 /// A value read from text, with no table in it that gives a key twice: readers differ on which
@@ -236,34 +254,58 @@ fn plain(json: &str) -> String {
 }
 
 /// A held message as its file shows it: who and what first, and what it holds, which a model wrote, last.
-fn shown_as(hold: i64, message: &crate::model::Message, digest: &str) -> String {
+/// The line of a shown file that says which of the marks an operator may take off, vouching:
+/// there only where there are any.
+fn may_line(may: &[String]) -> String {
+    if may.is_empty() {
+        return String::new();
+    }
+    format!("  \"may_vouch\": {},\n", said(may))
+}
+
+fn shown_as(hold: i64, message: &crate::model::Message, digest: &str, may: &[String]) -> String {
     let labels: Vec<&String> = message.labels.iter().collect();
     // On one line: a line for each thing in it would make of a small message a file many times its size.
     let body = said(&message.body);
     plain(&format!(
-        "{{\n  \"hold\": {hold},\n  \"from\": {},\n  \"to\": {},\n  \"schema\": {},\n  \"labels\": {},\n  \"digest\": {},\n  \"body\": {body}\n}}\n",
+        "{{\n  \"hold\": {hold},\n  \"from\": {},\n  \"to\": {},\n  \"schema\": {},\n  \"labels\": {},\n{}  \"digest\": {},\n  \"body\": {body}\n}}\n",
         said(&message.sender),
         said(&message.to),
         said(&message.schema),
         said(&labels),
+        may_line(may),
         said(digest),
     ))
 }
 
 /// A thing held before it is written out, as its file shows it: what the kernel says of it, and
 /// where its bytes can be read. The bytes are not put here: they are as large as a thing may be.
-fn shown_out(hold: i64, thing: &crate::kernel::files::Leaving, at: Option<&Path>) -> String {
+fn shown_out(
+    hold: i64,
+    thing: &crate::kernel::files::Leaving,
+    at: Option<&Path>,
+    may: &[String],
+) -> String {
     let at = at.map(|at| at.display().to_string());
     plain(&format!(
-        "{{\n  \"hold\": {hold},\n  \"file_out\": {},\n  \"from\": {},\n  \"type\": {},\n  \"size\": {},\n  \"labels\": {},\n  \"digest\": {},\n  \"thing\": {}\n}}\n",
+        "{{\n  \"hold\": {hold},\n  \"file_out\": {},\n  \"from\": {},\n  \"type\": {},\n  \"size\": {},\n  \"labels\": {},\n{}  \"digest\": {},\n  \"thing\": {}\n}}\n",
         said(&thing.name),
         said(&thing.actor),
         said(&thing.kind),
         thing.size,
         said(&thing.labels),
+        may_line(may),
         said(&thing.digest),
         said(&at),
     ))
+}
+
+/// What is said to whoever runs this of the marks that may be taken off: nothing, where none may.
+fn vouchable(may: &[String]) -> String {
+    if may.is_empty() {
+        return String::new();
+    }
+    format!("; one who vouches for it may take off {may:?}")
 }
 
 /// A value as JSON on one line.
@@ -293,7 +335,7 @@ impl Held {
             ));
         }
         say(format!(
-            "held: what a rule holds for an operator is shown in {}; answer with a file of the name of what is shown, ending in .approve or .reject, holding your name (or in .replace, to put another body in a message's place)",
+            "held: what a rule holds for an operator is shown in {}; answer with a file of the name of what is shown, ending in .approve or .reject, holding your name (or in .replace, to put another body in a message's place; or in .vouch, to let it go with marks taken off, where its rule lets them be)",
             dir.display()
         ));
         if !confined {
@@ -376,7 +418,9 @@ impl Held {
                     message.schema,
                     message.labels.iter().collect::<Vec<_>>()
                 );
-                new.push((hold, shown_as(hold, message, &digest), digest, told));
+                let may = broker.kernel().may_vouch(hold);
+                let told = told + &vouchable(&may);
+                new.push((hold, shown_as(hold, message, &digest, &may), digest, told));
             }
         }
         for (hold, thing) in broker.kernel().leaving() {
@@ -386,8 +430,9 @@ impl Held {
                     "a file {:?} ({}, {} bytes) that {:?} would have written out, carrying {:?}",
                     thing.name, thing.kind, thing.size, thing.actor, thing.labels
                 );
-                let shown = shown_out(hold, thing, at.as_deref());
-                new.push((hold, shown, thing.digest.clone(), told));
+                let may = broker.kernel().may_vouch(hold);
+                let shown = shown_out(hold, thing, at.as_deref(), &may);
+                new.push((hold, shown, thing.digest.clone(), told + &vouchable(&may)));
             }
         }
         for (hold, shown, digest, told) in new {
@@ -531,29 +576,57 @@ impl Held {
             self.remove(file, say);
             return None;
         }
-        // One found wanting is not read again until it is another.
+        let wanting = "does not say who puts what in the message's place ({\"as\": a name, \"body\": {...}}, each said once)";
+        let (name, body) = self.said_in(file, REPLACEMENT_AT_MOST, replacement_in, wanting, say)?;
+        let done = broker.replace(hold, &name, body);
+        Some((name, done))
+    }
+
+    /// What a file that says more than a name holds, once it has settled and if it says it as
+    /// it is to be said. One found wanting is said once, left as it is, and not read again until
+    /// it is another.
+    fn said_in<T>(
+        &mut self,
+        file: &str,
+        at_most: u64,
+        read: fn(&[u8]) -> Option<T>,
+        wanting: &str,
+        say: &dyn Fn(String),
+    ) -> Option<T> {
         let about = fs::symlink_metadata(self.dir.join(file)).ok();
         let now = about.map(|about| (about.len(), about.modified().ok()));
         if now.is_some() && self.judged.get(file) == now.as_ref() {
             return None;
         }
-        let Some(bytes) = self.settled(file, REPLACEMENT_AT_MOST, say)? else {
+        let Some(bytes) = self.settled(file, at_most, say)? else {
             let text = format!(
-                "held: {file} is more than a message's body and a name may be ({REPLACEMENT_AT_MOST} bytes), or cannot be read: left as it is"
+                "held: {file} is more than such a file may be ({at_most} bytes), or cannot be read: left as it is"
             );
             self.once(&format!("{file} large"), say, text);
             self.judged.extend(now.map(|now| (file.to_string(), now)));
             return None;
         };
-        let Some((name, body)) = replacement_in(&bytes) else {
-            let text = format!(
-                "held: {file} does not say who puts what in the message's place ({{\"as\": a name, \"body\": {{...}}}}, each said once): left as it is"
-            );
+        let said = read(&bytes);
+        if said.is_none() {
+            let text = format!("held: {file} {wanting}: left as it is");
             self.once(file, say, text);
             self.judged.extend(now.map(|now| (file.to_string(), now)));
-            return None;
-        };
-        let done = broker.replace(hold, &name, body);
+        }
+        said
+    }
+
+    /// Let what is held go with marks taken off it, as its file says: who vouches, and for which.
+    /// `None` while the file is not to be taken yet, or is left as it is.
+    fn vouch<J: Journal>(
+        &mut self,
+        broker: &mut Broker<J>,
+        hold: i64,
+        file: &str,
+        say: &dyn Fn(String),
+    ) -> Option<(String, Result<(), crate::error::Error>)> {
+        let wanting = "does not say who takes which marks off ({\"as\": a name, \"off\": [marks]}, each said once)";
+        let (name, off) = self.said_in(file, VOUCH_AT_MOST, vouched_in, wanting, say)?;
+        let done = broker.vouch(hold, &name, &off);
         Some((name, done))
     }
 
@@ -593,6 +666,11 @@ impl Held {
                     continue;
                 };
                 (name, done, "given another body")
+            } else if how == "vouch" {
+                let Some((name, done)) = self.vouch(broker, hold, &file, say) else {
+                    continue;
+                };
+                (name, done, "let go with marks taken off")
             } else {
                 let Some(Some(name)) = self.name_of(&file, say) else {
                     continue;
@@ -632,6 +710,41 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_vouches_says_who_and_for_which_marks_and_nothing_else() {
+        let read = |text: &str| vouched_in(text.as_bytes());
+        let both = Some((
+            "andrii".to_string(),
+            vec!["secret".to_string(), "a:b".to_string()],
+        ));
+        assert_eq!(read(r#"{"as": "andrii", "off": ["secret", "a:b"]}"#), both);
+        assert_eq!(
+            read("\u{feff}{\"off\": [\"secret\", \"a:b\"], \"as\": \"andrii\"}\n"),
+            both
+        );
+        for wrong in [
+            r#"{"as": "andrii", "off": []}"#,
+            r#"{"as": "andrii", "off": "secret"}"#,
+            r#"{"as": "andrii", "off": ["secret", 5]}"#,
+            r#"{"as": "andrii", "off": [["secret"]]}"#,
+            r#"{"as": "an drii", "off": ["secret"]}"#,
+            r#"{"as": "", "off": ["secret"]}"#,
+            r#"{"as": 5, "off": ["secret"]}"#,
+            r#"{"as": "andrii"}"#,
+            r#"{"off": ["secret"]}"#,
+            r#"{"as": "andrii", "off": ["secret"], "body": {}}"#,
+            r#"{"as": "andrii", "off": ["secret"], "off": ["other"]}"#,
+            r#"{"as": "andrii", "as": "other", "off": ["secret"]}"#,
+            r#"["andrii", ["secret"]]"#,
+            "andrii\n",
+            "",
+        ] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
+        assert!(is_ours("7-3fa9c2d1.vouch") && ANSWERS.contains(&"vouch"));
+        assert!(!is_ours("7-3fa9c2d1.vouched"));
+    }
 
     #[test]
     fn an_answer_is_taken_once_it_has_been_seen_unchanged_for_a_moment() {
@@ -713,7 +826,13 @@ mod tests {
             .unwrap(),
             labels: ["secret".to_string()].into(),
         };
-        let text = shown_as(7, &message, &message.digest());
+        let text = shown_as(7, &message, &message.digest(), &[]);
+        assert!(!text.contains("may_vouch"), "{text}");
+        let may = shown_as(7, &message, &message.digest(), &["secret".to_string()]);
+        let read: serde_json::Value = serde_json::from_str(&may).unwrap();
+        assert_eq!(read["may_vouch"], serde_json::json!(["secret"]), "{may}");
+        assert_eq!(vouchable(&[]), "");
+        assert!(vouchable(&["secret".to_string()]).ends_with("may take off [\"secret\"]"));
         assert!(
             text.bytes()
                 .all(|b| b == b'\n' || (b' '..=b'~').contains(&b)),
