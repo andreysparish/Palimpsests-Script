@@ -25,6 +25,7 @@ The kernel exists twice, on purpose.
 |---|---|
 | `kernel/` | The kernel, in Rust (`pscript-kernel`). `unsafe` is forbidden. This is the one that will run |
 | `confine/` | Confinement of an actor's process by the operating system (`pscript-confine`), on Linux, macOS and Windows. The one place with `unsafe`: the calls into the system, in one file each for Linux and Windows |
+| `gui/` | A window beside the kernel: makes a run from a profile, begins it, shows what it prints, asks it to end. It runs `pscript` and `pscript-run` and writes the two files a run looks for; it is no part of the kernel. Built by CI, not yet opened by anyone (`gui/README.md`) |
 | `src/palimpsests_script/` | The reference kernel, in Python. The rules as they are quickest to read and to change |
 | `vectors/` | Scripts of kernel calls with what the reference did; made by `tools/gen_vectors.py`, pinned by a manifest. The Rust kernel must write the same journal |
 | `tools/` | `gen_vectors.py` writes the vectors; `fuzz_kernels.py` runs random scripts through both kernels; `faults.py` checks that the tests catch a wrong kernel |
