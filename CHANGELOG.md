@@ -130,6 +130,17 @@ against version 1.
   names `.flac`, `.ogg` and `.oga`. The ear has been run with the speech
   library and a model file without weights, not with a model that has
   learned them.
+- A window (`gui/`, `docs/adr/0017-a-window-beside-the-kernel.md`): a
+  program beside the kernel that makes a run from a profile in three
+  questions, begins it, shows what it prints as sentences, takes files
+  for it, shows what it wrote out, asks it to end or stops it in full,
+  and has its journal checked. Of a run it writes the two files a run
+  looks for and the files a person gives it, and it opens only the runs
+  it made. English and Ukrainian, light and dark. A core in Rust that
+  is tested and was run against the real programs, a shell (Tauri 2)
+  that CI compiles, and a page that was driven through whole runs in a
+  browser; the window itself has not been opened yet.
+  A new command, `pscript profiles`, prints the profiles as JSON.
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
