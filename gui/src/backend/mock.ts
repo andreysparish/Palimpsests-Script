@@ -1,0 +1,239 @@
+/**
+ * A stand-in for the window's shell, for the page shown in a browser and
+ * for its tests: it has profiles, makes "runs" that are nowhere, and plays
+ * back what a real run of the sound profile printed. Nothing it shows was
+ * done; the page says so while it is used.
+ */
+
+import type { Backend, Files, Listed, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+
+export const PROFILES: Profile[] = [
+  {
+    name: "documents",
+    about:
+      "a document is put in (Word, PDF, a spreadsheet or text), a reader is given it as text and writes what it says, a checker who has not seen the document says what in that is not clear: both leave the run as files",
+    then: "put one document into things/in",
+    actors: ["reader", "checker"],
+    takes_files: true,
+    models: { language: true, vision: false, speech: false },
+  },
+  {
+    name: "pair",
+    about: "an author writes and a checker checks: two models, each sees only what the other sends",
+    then: "",
+    actors: ["author", "checker"],
+    takes_files: false,
+    models: { language: true, vision: false, speech: false },
+  },
+  {
+    name: "pictures",
+    about:
+      "a picture is put in (PNG, JPEG, WebP or GIF), an eye is given its pixels and says what is in it, a writer who has not seen the picture writes a caption from that: both leave the run as files",
+    then: "put one picture into things/in",
+    actors: ["eye", "writer"],
+    takes_files: true,
+    models: { language: true, vision: true, speech: false },
+  },
+  {
+    name: "sound",
+    about:
+      "a recording is put in (WAV, MP3, FLAC or Ogg Vorbis, up to ten minutes), an ear is given its samples and writes down what is said in it, a writer who has not heard it writes what it comes to in a few lines: both leave the run as files",
+    then: "put one recording into things/in",
+    actors: ["ear", "writer"],
+    takes_files: true,
+    models: { language: true, vision: false, speech: true },
+  },
+];
+
+const event = (kind: string, body: Record<string, unknown>): Told => ({ is: "line", line: { is: "event", kind, body } });
+const said = (text: string): Told => ({ is: "line", line: { is: "said", text } });
+
+/** What a run of the sound profile printed, as far as it goes before a file is put in. */
+export const OPENING: Told[] = [
+  said("run: policy 8bae658845c3f948, 2 actor(s), journal journal.pala at record 1, its head file marked with key 957039979133ed64"),
+  said("confinement: files and sockets (Landlock 7, seccomp), signals"),
+  said("limits, on each process and not on all that one starts: ear: NOT limited; writer: NOT limited; the converter sound: memory 1024 MiB, processor 480 s, files of 64 MiB"),
+  said("converters: sound; confined to the file they are given, the one they write"),
+  event("policy_loaded", { digest: "8bae658845c3f948d821587c5f27d3679b05ed0bf7261ce4c3b9f242c3c35b8d", run: 1, version: 1 }),
+  event("actor_started", { actor: "ear", class: "perception", fallback: null, manifest: "d372", on_stop: "halt", reads_untrusted: false }),
+  event("actor_started", { actor: "writer", class: "deliberative", fallback: null, manifest: "7818", on_stop: "halt", reads_untrusted: false }),
+];
+
+/** And what it printed once a file had been. */
+export function afterFile(name: string): Told[] {
+  return [
+    event("thing_entered", { by: "sound", digest: "5f17", message: "e3b7", name, rule: 0, size: 1280044, to: "ear", type: "audio/vnd.wave" }),
+    said(`taken in: ${name}, for "ear"`),
+    event("thing_given", { digest: "5f17", from: "@in", message: "e3b7", size: 1280044, to: "ear", type: "audio/vnd.wave" }),
+    event("delivered", { digest: "e3b7", from: "@in", labels: ["untrusted:@in"], to: "ear" }),
+    event("message", { digest: "c85d", from: "ear", labels: ["untrusted:@in"], rule: 0, schema: "heard/1", to: "writer" }),
+    event("thing_kept", { actor: "ear", digest: "4ed3", rule: 0, size: 157, type: "text/markdown" }),
+    event("thing_left", { actor: "ear", as: "heard-1.md", digest: "4ed3", labels: ["untrusted:@in"], name: "heard-1.md", rule: 0, size: 157, type: "text/markdown" }),
+    event("delivered", { digest: "c85d", from: "ear", labels: ["untrusted:@in"], to: "writer" }),
+    event("message", { digest: "bfe2", from: "writer", labels: ["untrusted:@in"], rule: 1, schema: "gist/1", to: "ear" }),
+    event("thing_kept", { actor: "writer", digest: "5b73", rule: 0, size: 29, type: "text/markdown" }),
+    event("thing_left", { actor: "writer", as: "gist-1.md", digest: "5b73", labels: ["untrusted:@in"], name: "gist-1.md", rule: 0, size: 29, type: "text/markdown" }),
+    event("actor_exit", { actor: "writer", reason: "closed: exit 0" }),
+    event("delivered", { digest: "bfe2", from: "writer", labels: ["untrusted:@in"], to: "ear" }),
+    event("actor_exit", { actor: "ear", reason: "closed: exit 0" }),
+    event("run_ended", { ended_with_it: [], how: "done", run: 1 }),
+    said("ended: every actor's process has ended; journal: 18 record(s), head 0e74c94f7626ee76"),
+    { is: "ended", ended: { code: 0 } },
+  ];
+}
+
+const TEXTS: Record<string, string> = {
+  "heard-1.md": "From 0:00 to 0:30: loud (level 8885). From 0:30 to 0:40: loud (level 8885). This was said by the toy model, which hears how loud a sound is and nothing else.",
+  "gist-1.md": "A recording of forty seconds, loud throughout.",
+};
+
+interface Going {
+  tell: (told: Told) => void;
+  timers: ReturnType<typeof setTimeout>[];
+  ended: boolean;
+  into: Listed[];
+  out: Listed[];
+}
+
+/** A stand-in. `pace` is the milliseconds between two lines of a run played back; 0 plays it at once. */
+export function mock(pace = 350, found = true): Backend {
+  let tools: Tools = found
+    ? { pscript: "/usr/local/bin/pscript", pscript_run: "/usr/local/bin/pscript-run", version: "0.2.0.dev0" }
+    : { pscript: null, pscript_run: null, version: null };
+  const made = new Map<string, Wanted>();
+  const going = new Map<string, Going>();
+  let drops: (() => void)[] = [];
+  // Where a full stop was made: its file stays until a person removes it.
+  const stopped = new Set<string>();
+  let clock = 1_767_000_000_000;
+
+  const play = (run: Going, lines: Told[]) => {
+    lines.forEach((told, at) => {
+      const one = () => {
+        if (run.ended) return;
+        if (told.is === "ended") run.ended = true;
+        if (told.is === "line" && told.line.is === "event" && told.line.kind === "thing_left") {
+          const name = String(told.line.body.as);
+          run.out = [{ name, size: Number(told.line.body.size), written_ms: (clock += 1000) }, ...run.out];
+        }
+        run.tell(told);
+      };
+      if (pace === 0) one();
+      else run.timers.push(setTimeout(one, pace * (at + 1)));
+    });
+  };
+
+  const end = (directory: string, kind: "end" | "stop") => {
+    const run = going.get(directory);
+    if (!run || run.ended) throw { what: kind, why: "that run is not going on" };
+    if (kind === "stop") stopped.add(directory);
+    run.timers.forEach(clearTimeout);
+    const lines: Told[] =
+      kind === "stop"
+        ? [
+            event("full_stop", { killed: ["ear", "writer"], left_running: [], operator: null, safe: true, stopped_at_ns: 1, via: "file" }),
+            event("run_ended", { ended_with_it: ["ear", "writer"], how: "full-stop", run: 1 }),
+            { is: "ended", ended: { code: 3 } },
+          ]
+        : [
+            event("stop_effect", { actor: "ear", cause: "asked", rule: null, state: "stopped", was: "running" }),
+            event("stop_effect", { actor: "writer", cause: "asked", rule: null, state: "stopped", was: "running" }),
+            event("run_ended", { ended_with_it: ["ear", "writer"], how: "asked", run: 1 }),
+            { is: "ended", ended: { code: 6 } },
+          ];
+    play(run, lines);
+  };
+
+  const put = (directory: string, names: string[]): string[] => {
+    const run = going.get(directory);
+    if (!run) return names;
+    const first = run.into.length === 0;
+    run.into = [...names.map((name) => ({ name, size: 7_056_044, written_ms: (clock += 1000) })), ...run.into];
+    if (first && !run.ended && names[0]) {
+      // A file the run took in is no longer among those waiting.
+      const taken = names[0];
+      run.timers.push(setTimeout(() => (run.into = run.into.filter((file) => file.name !== taken)), pace));
+      if (pace === 0) run.into = run.into.filter((file) => file.name !== taken);
+      play(run, afterFile(taken));
+    }
+    return names;
+  };
+
+  return {
+    real: false,
+    tools: async () => tools,
+    async chooseProgram(which) {
+      tools = { ...tools, [which]: which === "pscript" ? "/opt/scriptor/pscript" : "/opt/scriptor/pscript-run", version: "0.2.0.dev0" };
+      return tools;
+    },
+    async resetTools() {
+      tools = { pscript: "/usr/local/bin/pscript", pscript_run: "/usr/local/bin/pscript-run", version: "0.2.0.dev0" };
+      return tools;
+    },
+    async profiles() {
+      if (!tools.pscript) throw { what: "profiles", why: "the program could not be run" };
+      return PROFILES;
+    },
+    suggestPlace: async (profile) => `/home/you/Palimpsests Scriptor/${profile}-1`,
+    chooseDirectory: async () => "/home/you/Palimpsests Scriptor/chosen",
+    chooseFile: async (kind) => `/home/you/models/${kind}.gguf`,
+    async make(wanted) {
+      if (made.has(wanted.directory)) {
+        throw { what: "make", why: `${wanted.directory}: it is there, and is not an empty directory: name another` };
+      }
+      made.set(wanted.directory, wanted);
+      return `made ${wanted.directory}: the ${wanted.profile} profile, the toy model`;
+    },
+    async open(directory): Promise<Opened> {
+      const wanted = made.get(directory);
+      const profile = PROFILES.find((one) => one.name === wanted?.profile) ?? PROFILES[3]!;
+      return {
+        places: {
+          directory,
+          description: `${directory}/run.json`,
+          journal: `${directory}/journal.pala`,
+          key: `${directory}/keys/journal.key`,
+          watch: `${directory}/watch`,
+          files_in: profile.takes_files ? `${directory}/things/in` : null,
+          files_out: profile.takes_files ? `${directory}/things/out` : null,
+          actors: profile.actors,
+        },
+        held: { stopped: stopped.has(directory), running: false },
+      };
+    },
+    async begin(directory, tell) {
+      if (stopped.has(directory)) {
+        // What the kernel does where a stop file is: it says why on its output, and ends with 1.
+        tell({ is: "line", line: { is: "said", text: `refused: a full stop is in effect: remove ${directory}/watch/stop to permit a start` } });
+        tell({ is: "ended", ended: { code: 1 } });
+        return;
+      }
+      const run: Going = { tell, timers: [], ended: false, into: [], out: [] };
+      going.set(directory, run);
+      play(run, OPENING);
+    },
+    askToEnd: async (directory) => end(directory, "end"),
+    fullStop: async (directory) => end(directory, "stop"),
+    async files(directory): Promise<Files> {
+      const run = going.get(directory);
+      return { into: run?.into ?? [], out: run?.out ?? [] };
+    },
+    addFiles: async (directory) => put(directory, ["talk.mp3"]),
+    putDropped: async (directory) => put(directory, ["dropped.mp3"]),
+    async readOut(_directory, name): Promise<Text> {
+      const text = TEXTS[name];
+      if (text === undefined) throw { what: "files", why: "that is not the name of a file there" };
+      return { text, cut: false };
+    },
+    reveal: async () => undefined,
+    verify: async (directory) => `${directory}/journal.pala: 18 record(s), every one in its place\nits head file's marks are the key's`,
+    onDrop(dropped) {
+      drops.push(dropped);
+      return () => {
+        drops = drops.filter((one) => one !== dropped);
+      };
+    },
+    onCloseAsked: () => () => undefined,
+    closeAnyway: async () => undefined,
+  };
+}
