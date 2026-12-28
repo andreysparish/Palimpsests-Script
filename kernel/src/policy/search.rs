@@ -241,6 +241,7 @@ mod tests {
             max_bytes: 9,
             not_with: not_with.iter().map(|label| label.to_string()).collect(),
             hold,
+            vouch: Names::new(),
         };
         let mut policy = super::super::parse_policy(&json!({"version": 1})).unwrap();
         // The third lets out unheld what the second holds; the first holds no one back for a mark.
