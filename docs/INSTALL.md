@@ -424,6 +424,65 @@ max_passages = 4
   answer with no passages marks the one who asked all the same. If the
   policy lets collections be searched and the run names no `knowledge`,
   the run begins, and every search is recorded as failed.
+- By itself the search is by words: a question in other words than the
+  text's finds nothing. A run that is given an embedder finds by
+  meaning too. In `run.toml`:
+
+  ```
+  [embedder]
+  name = "bge-small"            # what its answers are kept under
+  dims = 384                    # how many numbers it gives for a text
+  program = "embed-with-my-model"
+  args = ["--model", "/srv/models/bge-small.gguf"]
+  reads = ["/srv/models"]       # what it may read besides its texts
+  index = "index"               # where its answers are kept: a directory of its own
+  wait_ms = 120000              # for one lot of texts; 120000 if left out
+  at_least = 0.3                # how alike a question a passage must be; 0 if left out
+  ```
+
+  The embedder is a program of your own: the run has no model in it and
+  fetches none. It is started as a converter is (confined to its texts
+  and the file it writes, no network, held to limits and to a time):
+
+  ```
+  <program> [<args>...] passage|query <texts> <vectors>
+  ```
+
+  Its words are given as they are written, and it starts in the place
+  it writes in, not beside `run.toml`: a file it is to read is named
+  whole, and is under `reads` (which no actor should be let write: an
+  actor that can write a model's file chooses what is found).
+  `<texts>` has one text on a line (lines end with `\n` and nothing
+  else), each written as a JSON string;
+  `<vectors>` is the file the program makes: for each text, in order,
+  `dims` numbers of four bytes (floats, low byte first) and nothing
+  else; it ends with 0. `passage` or `query` says which the texts are,
+  for models that are asked differently for the two. When a run
+  begins, the passages are given to it, up to 256 at a time, whatever
+  documents they are of; what it answers is kept in `index`, a file for
+  each document, and a document it answered for before is not asked
+  about again (the first run of a large collection is long, the next
+  ones are not; a run asked to end meanwhile ends between two lots, as
+  one asked to end, and what a lot not yet whole was answered is asked
+  for again). `index` is one run's at a time: a second run that names
+  it does not begin while the first goes on.
+  The files can be removed: they are made again. They are kept under
+  the embedder's name, `dims`, and a mark of the program and its
+  `args`, so another program's answers are not taken for this one's;
+  if the model's file changes and nothing else does, change `name` or
+  remove them. A run does not begin with an embedder
+  that fails, takes too long or writes what is not as said above.
+  Each question is given to it too, and no actor is served meanwhile:
+  count on the time your model takes to start, for each question. The
+  passages nearest the question and those with its words are put
+  together by their places in the two orders; one found by either is
+  found. With a model, texts with nothing in common are still somewhat
+  alike: set `at_least` by trying, or every question finds something.
+  If the embedder does not answer for a question, that search is by
+  words alone, and the run says so; after three questions one after
+  another that it did not answer for, it is not asked again in that
+  run. The rows of all the passages are held in memory: `dims` × 4
+  bytes and some thirty more a passage, at most 1 GiB of rows.
 - A language actor asks for itself if its description says
   `"searches": {"collection": "laws", "field": "text"}`: before it
   answers a message it searches that collection with that field of the
