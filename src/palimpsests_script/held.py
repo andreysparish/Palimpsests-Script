@@ -25,7 +25,10 @@ from pathlib import Path
 
 from .errors import ScriptError
 
-ANSWERS = ("approve", "reject", "replace")
+ANSWERS = ("approve", "reject", "replace", "vouch")
+# The most marks that are named in one answer, and the longest of them the kernel takes.
+OFF_AT_MOST = 4096
+LABEL_AT_MOST = 1024
 # The most a body put in a held message's place may be, written as the kernel writes it: what a
 # message may be. And the most that is read of a file that holds one, however it is spaced.
 BODY_AT_MOST = 256 << 10
@@ -78,6 +81,8 @@ def told(directory: Path) -> list[str]:
             who = f"a file {said(message.get('file_out'))} ({what}) that {said(message.get('from'))} would write out"
             lines.append(f"{stem}: {who}, carrying {said(message.get('labels', []))}")
             lines.append(f"    to be read at {said(message.get('thing'))}")
+            if message.get("may_vouch"):
+                lines.append(f"    one who vouches for it may take off {said(message['may_vouch'])}")
             continue
         who = f"from {said(message.get('from'))} to {said(message.get('to'))} ({said(message.get('schema'))})"
         lines.append(f"{stem}: {who}, carrying {said(message.get('labels', []))}")
@@ -85,6 +90,8 @@ def told(directory: Path) -> list[str]:
         lines.append(
             "    " + (body if len(body) <= SHOWN_AT_MOST else body[:SHOWN_AT_MOST] + " ... (more in its file)")
         )
+        if message.get("may_vouch"):
+            lines.append(f"    one who vouches for it may take off {said(message['may_vouch'])}")
     return lines or ["nothing is held"]
 
 
@@ -125,11 +132,13 @@ def read_body(source: Path) -> object:
         raise ScriptError(f"{source}: not a file of JSON that can be read: {exc}") from exc
 
 
-def answer(directory: Path, which: str, how: str, name: str, body: object = None) -> Path:
+def answer(directory: Path, which: str, how: str, name: str, body: object = None, off: object = None) -> Path:
     """Answer a held message, named as its file is: a file the run takes, written whole. Gives the file.
 
     `replace` puts another body in the message's place: `body` is that body, a table. The run has
     the kernel look at it as it looked at the one it replaces, and the message stays held if it will not do.
+    `vouch` lets it go with marks taken off: `off` is the list of them, each one that its file shows may
+    be taken off (`may_vouch`). The kernel looks again, and what it refuses stays held.
     """
     if how not in ANSWERS:
         raise ScriptError(f"an answer is one of {', '.join(ANSWERS)}")
@@ -167,6 +176,28 @@ def answer(directory: Path, which: str, how: str, name: str, body: object = None
             raise ScriptError("the body is larger than a message may be")
     elif body is not None:
         raise ScriptError("a body goes with replace")
+    if how == "vouch":
+        # What the run or the kernel would not take is not written: it would stand there unanswered.
+        marks = list(off) if isinstance(off, (list, tuple)) else []
+        if not marks or len(marks) > OFF_AT_MOST or len(set(map(repr, marks))) != len(marks):
+            raise ScriptError(f"vouching names the marks taken off: 1 to {OFF_AT_MOST}, each once")
+        if not all(isinstance(mark, str) and 0 < len(mark) <= LABEL_AT_MOST for mark in marks):
+            raise ScriptError("a mark taken off is named as it is shown: a text")
+        may = found[0][1].get("may_vouch")
+        may = may if isinstance(may, list) else []
+        wrong = [mark for mark in marks if mark not in may]
+        if wrong:
+            raise ScriptError(
+                f"{which}: {json.dumps(wrong, ensure_ascii=True)} cannot be taken off it: "
+                + (f"those that can are {json.dumps(may, ensure_ascii=True)}" if may else "its rule lets none be")
+            )
+        try:
+            said = json.dumps({"as": name, "off": marks}, ensure_ascii=False) + "\n"
+            said.encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ScriptError(f"the marks cannot be written as JSON: {exc}") from exc
+    elif off is not None:
+        raise ScriptError("marks to take off go with vouch")
     written = directory / f"{stems[0]}.{how}"
     if any((directory / f"{stems[0]}.{other}").exists() for other in ANSWERS):
         raise ScriptError(
