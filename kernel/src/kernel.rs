@@ -114,6 +114,8 @@ impl SystemState {
 
 struct Held {
     message: Message,
+    /// The rule that holds it.
+    rule: usize,
 }
 
 struct OpenCall {
@@ -883,7 +885,11 @@ impl<J: Journal> Kernel<J> {
             event.insert("hold".into(), json!(hold));
             self.record(j::MESSAGE_HELD, Value::Object(event))?;
             self.run.next_id += 1;
-            self.run.held.insert(hold, Held { message: stamped });
+            let held = Held {
+                message: stamped,
+                rule,
+            };
+            self.run.held.insert(hold, held);
             return Ok(Some(hold));
         }
         self.record(j::MESSAGE, Value::Object(event))?;
