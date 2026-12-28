@@ -318,8 +318,10 @@ impl Embedder {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
-        // A place for this one asking, made for it and cleared after it.
-        let place = self.index.join("work").join(crate::store::once());
+        // A place for this one asking, made for it and cleared after it; named as it really is,
+        // which is how a process is confined to it.
+        let index = crate::place::really(&self.index);
+        let place = index.join("work").join(crate::store::once());
         let (reads, writes) = (place.join("in"), place.join("out"));
         let made = fs::create_dir_all(&reads).and_then(|()| fs::create_dir_all(&writes));
         let answered = made
@@ -672,7 +674,8 @@ mod tests {
         assert_eq!(texts.file_name().unwrap(), "texts");
         assert_eq!(vectors.parent(), spawn.dir.as_deref());
         assert_ne!(texts.parent(), vectors.parent());
-        assert!(texts.starts_with(dir.join("work")) && vectors.starts_with(dir.join("work")));
+        let work = crate::place::really(&dir).join("work");
+        assert!(texts.starts_with(&work) && vectors.starts_with(&work));
         assert!(spawn.confine.is_none() && spawn.env.is_empty());
         assert_eq!(fs::read_dir(dir.join("work")).unwrap().count(), 0);
         // Confined: to read the place of its texts and what the run lets it, to write its own place.
