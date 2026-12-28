@@ -15,6 +15,7 @@ import pytest
 from conftest import build
 from palimpsests_script import starter
 from palimpsests_script.cli import main
+from palimpsests_script.ear.actor import read_config as read_ear
 from palimpsests_script.errors import ScriptError
 from palimpsests_script.eye.actor import read_config as read_eye
 from palimpsests_script.language.actor import LanguageActor, read_config
@@ -34,7 +35,7 @@ SAID = {
 
 
 # Every profile there is: those above, whose actors only write to each other, and those that are given a file.
-GIVEN = ["documents", "investigation", "pictures"]
+GIVEN = ["documents", "investigation", "pictures", "sound"]
 PROFILES = sorted([*SAID, *GIVEN])
 
 
@@ -49,7 +50,7 @@ def read(profile: str) -> tuple[dict, list[dict], dict[str, dict]]:
 
 def reader_of(actor: dict):
     """What checks an actor's description: the program the actor is."""
-    return read_eye if actor.get("module") == starter.EYE else read_config
+    return {starter.EYE: read_eye, starter.EAR: read_ear}.get(actor.get("module"), read_config)
 
 
 def test_there_are_the_profiles_that_are_said_to_be() -> None:
@@ -66,7 +67,7 @@ def test_there_are_the_profiles_that_are_said_to_be() -> None:
             # A manifest is the manifest of the actor it is kept under, and ends as a file does.
             # And, of an actor that is not a model that writes, which program it is.
             assert {"id", "manifest", "told"} <= set(actor) <= {"id", "manifest", "told", "module"}, name
-            assert actor.get("module", starter.EYE) == starter.EYE, name
+            assert actor.get("module", starter.EYE) in (starter.EYE, starter.EAR), name
             assert tomllib.loads(actor["manifest"])["actor"]["id"] == actor["id"]
             assert actor["manifest"].endswith("\n") and kept["policy"].endswith("\n")
 
@@ -464,3 +465,49 @@ def test_a_profile_with_an_actor_that_looks_is_made_with_the_program_that_looks(
         patch.setattr(starter, "profiles", lambda: {"pictures": {**odd, "actor": spoilt}})
         with pytest.raises(ScriptError, match="a model that writes, or"):
             starter.make(tmp_path / "odd", "pictures")
+
+
+def test_a_profile_with_an_actor_that_listens_is_made_with_the_program_that_listens(tmp_path, capsys) -> None:
+    packed = starter.make(tmp_path / "desk", "sound")
+    where = packed.parent
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    ear, writer = run["actors"]
+    assert ear["args"] == ["-m", "palimpsests_script.ear", "ear.json"]
+    assert writer["args"] == ["-m", "palimpsests_script.language", "writer.json"]
+    assert ear["manifest"]["actor"]["class"] == "perception"
+    # A recording comes in only as the samples the converter made of it, and all of those are read.
+    most = 44 + 600 * 16000 * 2
+    assert run["converters"]["sound"]["args"][:2] == ["-m", "palimpsests_script.convert.sound"]
+    assert run["converters"]["sound"]["args"][2:] == ["--at-most", str(most), "--seconds", "600"]
+    policy = parse_policy(tomllib.loads((where / "policy.toml").read_text(encoding="utf-8")))
+    (rule,) = policy.files_in
+    assert rule.made == ("sound", "audio/vnd.wave", most)
+    told = read_ear((where / "ear.json").read_text(encoding="utf-8"))
+    assert told["backend"] == {"kind": "toy", "window_s": 30} and told["max_sound_bytes"] == most
+    # As many stretches as the longest recording has, and room for what is said in them.
+    assert told["max_windows"] * told["backend"]["window_s"] == 600 and told["max_text"] == 16000
+    assert (told["turns"], told["then_hears"], told["report"]) == (1, 1, "out/ear.json")
+    # A model that writes, and one that takes pictures, are not what listens.
+    model, hears, mmproj = (tmp_path / name for name in ("m.gguf", "ggml-base.bin", "p.gguf"))
+    for file in (model, hears, mmproj):
+        file.write_bytes(b"x")
+    packed = starter.make(tmp_path / "one", "sound", model)
+    assert json.loads((packed.parent / "ear.json").read_text(encoding="utf-8"))["backend"] == {"kind": "toy"}
+    with pytest.raises(ScriptError, match="no actor that looks"):
+        starter.make(tmp_path / "two", "sound", eye=(model, mmproj))
+    # A model that writes down speech is the ear's, and nobody else's.
+    packed = starter.make(tmp_path / "three", "sound", ear=hears)
+    told = json.loads((packed.parent / "ear.json").read_text(encoding="utf-8"))
+    assert told["backend"] == {"kind": "whispercpp", "model": str(hears)}
+    read_ear(json.dumps(told))
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    assert run["actors"][0]["reads"][:2] == ["ear.json", str(hears)] and str(hears) not in run["actors"][1]["reads"]
+    with pytest.raises(ScriptError, match="no such file"):
+        starter.make(tmp_path / "four", "sound", ear=tmp_path / "none.bin")
+    with pytest.raises(ScriptError, match="no actor that listens"):
+        starter.make(tmp_path / "five", "pictures", ear=hears)
+    assert not (tmp_path / "four").exists() and not (tmp_path / "five").exists()
+    capsys.readouterr()
+    assert main(["init", str(tmp_path / "six"), "--profile", "sound", "--speech-model", str(hears)]) == 0
+    said = capsys.readouterr().out
+    assert f"what listens is {hears}" in said and "into things/in" in said
