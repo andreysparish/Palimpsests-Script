@@ -76,6 +76,20 @@ against version 1.
 - `pscript marks <policy> <actors>`: before a run, which marks each
   actor can come to carry and by what way, and what the rules that name
   marks then close, hold or leave open to it.
+- An operator who vouches (`docs/adr/0013-what-an-actor-carries.md`): a
+  rule that holds may say which marks an operator may take off what it
+  holds (`vouch` beside `hold = true`, on `[[allow.message]]` and
+  `[[allow.file_out]]`). Letting a held message or file go, the operator
+  names the marks taken off (`pscript held --vouch NAME --as WHO --off
+  MARK...`, or a file ending in `.vouch`): the message is delivered
+  without them and the file recorded as leaving without them; the
+  sender carries what it carried. What is from outside (`untrusted:`)
+  is not vouched away, and a message that names things is not vouched
+  for. Two events more in the profile
+  (`message_vouched`, `file_out_vouched`); what is shown of what is
+  held names the marks that may be taken off (`may_vouch`); `pscript
+  marks` counts it in. A policy in which nothing may be vouched for has
+  the digest it had.
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
