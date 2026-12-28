@@ -110,7 +110,7 @@ OUT = [
     (
         "kernel/files",
         "            self.run.leaving.insert(hold, thing);\n",
-        "            self.write_out(&thing, None)?;\n            self.run.leaving.insert(hold, thing);\n",
+        "            self.write_out(&thing, None, &[])?;\n            self.run.leaving.insert(hold, thing);\n",
     ),
     (
         "kernel/files",
