@@ -324,6 +324,8 @@ pub fn kind_of(name: &str) -> &'static str {
         "webp" => "image/webp",
         "wav" => "audio/wav",
         "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "ogg" | "oga" => "audio/ogg",
         "mp4" => "video/mp4",
         _ => "application/octet-stream",
     }
