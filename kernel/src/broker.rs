@@ -338,6 +338,70 @@ pub struct Broker<J: Journal> {
     things: Option<std::sync::Arc<crate::store::Things>>,
     /// What the run keeps to be read, if it keeps any.
     shelf: Option<Box<crate::shelf::Shelf>>,
+    /// The program that says where a question lies among what is kept, in a run that has one.
+    embedder: Option<crate::embed::Embedder>,
+    /// What is to be said to whoever runs this, of what was done for an actor.
+    said: std::cell::RefCell<Vec<String>>,
+    /// For how many questions, one after another, the embedder has not answered.
+    unanswered: std::cell::Cell<u32>,
+}
+
+/// After so many questions one after another that the embedder did not answer for, it is not
+/// asked again in the run: each asking is a program started and waited for, with no actor served.
+const UNANSWERED_AT_MOST: u32 = 3;
+
+/// What a search is made with: the watchdog is told that the kernel is alive, and the embedder,
+/// if the run has one, says where the question lies.
+struct Searching<'a> {
+    link: &'a std::cell::RefCell<&'a mut Option<Link>>,
+    watch: Option<&'a Watch>,
+    embedder: Option<&'a crate::embed::Embedder>,
+    said: &'a std::cell::RefCell<Vec<String>>,
+    unanswered: &'a std::cell::Cell<u32>,
+}
+
+impl crate::shelf::Aid for Searching<'_> {
+    fn beat(&mut self) {
+        if let Some(link) = self.link.borrow_mut().as_mut() {
+            link.beat();
+        }
+    }
+
+    fn embed(&mut self, question: &str) -> Option<Vec<f32>> {
+        let embedder = self.embedder?;
+        if self.unanswered.get() >= UNANSWERED_AT_MOST {
+            return None;
+        }
+        let (link, watch) = (self.link, self.watch);
+        let mut run = |spawn: &Spawn, wait: Duration| {
+            run_once_with(watch, &mut link.borrow_mut(), spawn, wait)
+        };
+        let mut beat = || {
+            if let Some(link) = link.borrow_mut().as_mut() {
+                link.beat();
+            }
+        };
+        let kind = crate::embed::Kind::Query;
+        match embedder.embed(&[question], kind, &mut run, &mut beat) {
+            Ok(mut rows) => {
+                self.unanswered.set(0);
+                rows.pop()
+            }
+            Err(why) => {
+                self.unanswered.set(self.unanswered.get() + 1);
+                let mut said = self.said.borrow_mut();
+                said.push(format!(
+                    "knowledge: the embedder did not answer for a question ({why}): it was searched for by words alone"
+                ));
+                if self.unanswered.get() >= UNANSWERED_AT_MOST {
+                    said.push(format!(
+                        "knowledge: the embedder did not answer for {UNANSWERED_AT_MOST} questions one after another: it is not asked again in this run, and what is asked is searched for by words alone"
+                    ));
+                }
+                None
+            }
+        }
+    }
 }
 
 impl<J: Journal> Broker<J> {
@@ -383,6 +447,9 @@ impl<J: Journal> Broker<J> {
             closed: false,
             things: None,
             shelf: None,
+            embedder: None,
+            said: Default::default(),
+            unanswered: Default::default(),
         };
         broker.link = broker.watchdog()?;
         for index in 0..broker.spawns.len() {
@@ -569,6 +636,41 @@ impl<J: Journal> Broker<J> {
         self.shelf = Some(Box::new(shelf));
     }
 
+    /// Have an embedder say where every passage of what is kept lies, and where each question
+    /// does from now on. It is started as a converter is, once for some hundreds of passages, and
+    /// no actor is served meanwhile. Fails if it does not answer: nothing is found by meaning then.
+    pub fn keep_embedder(
+        &mut self,
+        embedder: crate::embed::Embedder,
+        stop: &dyn Fn() -> bool,
+        say: &dyn Fn(String),
+    ) -> Result<(), String> {
+        let Some(mut shelf) = self.shelf.take() else {
+            return Err(
+                "an embedder is for what a run keeps to be read, and this run keeps nothing".into(),
+            );
+        };
+        let link = std::cell::RefCell::new(&mut self.link);
+        let watch = self.watch.as_ref();
+        let mut run = |spawn: &Spawn, wait: Duration| {
+            run_once_with(watch, &mut link.borrow_mut(), spawn, wait)
+        };
+        let mut beat = || {
+            if let Some(link) = link.borrow_mut().as_mut() {
+                link.beat();
+            }
+        };
+        let embedded = shelf.embed_with(&embedder, &mut run, &mut beat, stop, say);
+        self.shelf = Some(shelf);
+        self.embedder = embedded.is_ok().then_some(embedder);
+        embedded
+    }
+
+    /// What there is to say of what was done for the actors since this was last asked.
+    pub fn take_said(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.said.borrow_mut())
+    }
+
     pub fn keep_things(&mut self, things: std::sync::Arc<crate::store::Things>) {
         self.things = Some(things);
     }
@@ -686,8 +788,20 @@ impl<J: Journal> Broker<J> {
     /// too, and confined if `spawn` says how. It is given no input, and what
     /// it writes to its output goes nowhere.
     pub fn run_once(&mut self, spawn: &Spawn, wait: Duration) -> Result<Option<i32>, String> {
+        run_once_with(self.watch.as_ref(), &mut self.link, spawn, wait)
+    }
+}
+
+/// `Broker::run_once`, with the broker's watchdog and its link to it.
+fn run_once_with(
+    watch: Option<&Watch>,
+    link: &mut Option<Link>,
+    spawn: &Spawn,
+    wait: Duration,
+) -> Result<Option<i32>, String> {
+    {
         let name = spawn.actor.as_str();
-        let launcher = self.watch.as_ref().map(|watch| &watch.launcher);
+        let launcher = watch.map(|watch| &watch.launcher);
         if (spawn.confine.is_some() || !spawn.limits.is_none()) && launcher.is_none() {
             return Err(format!(
                 "{name:?} is to be confined, or limited, and that takes a watchdog"
@@ -699,13 +813,13 @@ impl<J: Journal> Broker<J> {
             .spawn()
             .map_err(|error| format!("cannot start {name:?}: {error}"))?;
         let input = process.stdin.take();
-        let mut started = match self.link.as_mut() {
+        let mut started = match link.as_mut() {
             Some(link) => link
                 .register(name, process.id(), false)
                 .map_err(|why| format!("cannot give {name:?} to the watchdog: {why}")),
             None => Ok(()),
         };
-        if let (Ok(()), true, Some(mut input)) = (&started, self.watch.is_some(), input) {
+        if let (Ok(()), true, Some(mut input)) = (&started, watch.is_some(), input) {
             use std::io::Write as _;
             if input.write_all(&[GO]).and_then(|()| input.flush()).is_err() {
                 started = Err(format!("{name:?} would not be started"));
@@ -719,19 +833,20 @@ impl<J: Journal> Broker<J> {
                 Ok(Some(status)) => {
                     code = Some(status.code().unwrap_or(-1));
                     // It is gone: the watchdog is told so before anything else is done.
-                    if let Some(link) = self.link.as_mut() {
+                    if let Some(link) = link.as_mut() {
                         link.forget(name);
                     }
                 }
                 Ok(None) => {
-                    if self
-                        .link
+                    if link
                         .as_mut()
                         .is_some_and(|link| link.ended() || link.lost())
                     {
                         break;
                     }
-                    self.beat();
+                    if let Some(link) = link.as_mut() {
+                        link.beat();
+                    }
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(_) => break,
@@ -744,13 +859,15 @@ impl<J: Journal> Broker<J> {
             end_tree(process.id());
         }
         // One that ended by itself was forgotten as it was seen to end.
-        if let (None, Some(link)) = (code, self.link.as_mut()) {
+        if let (None, Some(link)) = (code, link.as_mut()) {
             link.forget(name);
         }
         let _ = process.wait();
         started.map(|()| code)
     }
+}
 
+impl<J: Journal> Broker<J> {
     /// Say that the kernel is alive, while something long is done for it.
     pub fn beat(&mut self) {
         if let Some(link) = self.link.as_mut() {
@@ -1095,7 +1212,14 @@ impl<J: Journal> Broker<J> {
                 link.beat();
             }
         };
-        let (mut beat, mut searching) = (alive, alive);
+        let mut beat = alive;
+        let mut searching = Searching {
+            link: &link,
+            watch: self.watch.as_ref(),
+            embedder: self.embedder.as_ref(),
+            said: &self.said,
+            unanswered: &self.unanswered,
+        };
         let things = self
             .things
             .as_deref()
@@ -1103,7 +1227,7 @@ impl<J: Journal> Broker<J> {
         let shelf = self
             .shelf
             .as_deref()
-            .map(|shelf| (shelf, &mut searching as &mut dyn FnMut()));
+            .map(|shelf| (shelf, &mut searching as &mut dyn crate::shelf::Aid));
         let answer = wire::serve_with(&mut self.kernel, things, shelf, &channel.actor, &frame);
         let sent = channel
             .answers
