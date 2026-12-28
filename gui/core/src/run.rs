@@ -166,6 +166,7 @@ pub fn verify(pscript_run: &Path, journal: &Path, key: Option<&Path>) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::sync::{Arc, Mutex};
 
     #[test]
