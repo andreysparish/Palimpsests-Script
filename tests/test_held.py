@@ -221,3 +221,47 @@ def test_a_run_packed_from_toml_names_where_what_is_held_is_shown(tmp_path: Path
         (tmp_path / "run.toml").write_text(run.format(held=wrong), encoding="utf-8")
         assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "again.json")]) == 2
         assert "'knowledge' is a directory" in capsys.readouterr().err
+
+
+def test_an_operator_vouches_with_a_file_that_names_the_marks_taken_off(tmp_path: Path, capsys) -> None:
+    shown(tmp_path, 7, labels=["secret", "untrusted:@in"], may_vouch=["secret"])
+    shown(tmp_path, 8, "ffffffff", labels=["secret"])
+    shown(tmp_path, 9, "eeeeeeee", file_out="a.txt", labels=["secret"], may_vouch=["secret"], thing="/t/x")
+    assert main(["held", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert out.count('    one who vouches for it may take off ["secret"]') == 2
+    args = ["held", str(tmp_path), "--vouch", "7-ab12cd34", "--as", "andrii", "--off", "secret"]
+    assert main(args) == 0
+    assert "7-ab12cd34.vouch: the run takes it" in capsys.readouterr().out
+    assert json.loads((tmp_path / "7-ab12cd34.vouch").read_bytes()) == {"as": "andrii", "off": ["secret"]}
+    assert main(args) == 2
+    assert "has an answer already" in capsys.readouterr().err
+    (tmp_path / "7-ab12cd34.vouch").unlink()
+    assert main([*args[:2], "--vouch", "9-eeeeeeee", "--as", "andrii", "--off", "secret"]) == 0
+    capsys.readouterr()
+    for more, said in [
+        (["--vouch", "7-ab12cd34", "--as", "andrii"], "--vouch goes with --off"),
+        (["--approve", "7-ab12cd34", "--as", "andrii", "--off", "secret"], "--vouch goes with --off"),
+        (["--off", "secret"], "--vouch goes with --off"),
+        (["--vouch", "7-ab12cd34", "--off", "secret"], "needs --as"),
+        (["--vouch", "7-ab12cd34", "--as", "andrii", "--off", "secret", "secret"], "each once"),
+        (["--vouch", "7-ab12cd34", "--as", "andrii", "--off", ""], "a text"),
+        (["--vouch", "7-ab12cd34", "--as", "andrii", "--off", "x" * 1025], "a text"),
+        (
+            ["--vouch", "7-ab12cd34", "--as", "andrii", "--off", "secret", "untrusted:@in"],
+            '["untrusted:@in"] cannot be taken off it: those that can are ["secret"]',
+        ),
+        (["--vouch", "8-ffffffff", "--as", "andrii", "--off", "secret"], "its rule lets none be"),
+        (["--as", "andrii"], "--as goes with --approve, --reject, --replace or --vouch"),
+    ]:
+        assert main([*args[:2], *more]) == 2, more
+        assert said in capsys.readouterr().err, more
+    for off in ([], None, "secret", [5], [["secret"]], ["s"] * 2, [str(n) for n in range(65)]):
+        with pytest.raises(ScriptError):
+            held.answer(tmp_path, "7-ab12cd34", "vouch", "andrii", off=off)
+    with pytest.raises(ScriptError, match="marks to take off go with vouch"):
+        held.answer(tmp_path, "7-ab12cd34", "approve", "andrii", off=["secret"])
+    with pytest.raises(ScriptError, match="cannot be written as JSON"):
+        shown(tmp_path, 6, "dddddddd", labels=["\ud800"], may_vouch=["\ud800"])
+        held.answer(tmp_path, "6-dddddddd", "vouch", "andrii", off=["\ud800"])
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.name.endswith(".json")) == ["9-eeeeeeee.vouch"]
