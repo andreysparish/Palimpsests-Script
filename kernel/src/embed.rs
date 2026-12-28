@@ -895,7 +895,11 @@ mod tests {
             )
             .unwrap()
         );
-        assert!(limits.memory.is_some());
+        // On a system that can hold a process to so much memory, it is held to it.
+        assert_eq!(
+            limits.memory.is_some(),
+            pscript_confine::limits::available().memory
+        );
     }
 
     fn place(test: &str) -> PathBuf {
