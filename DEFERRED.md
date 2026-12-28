@@ -440,6 +440,16 @@ after the fact.
   to break miniaudio (it was tried with files that are not sound, cut
   short, and too long); FLAC is not among the files the tests carry;
   sound without end, which waits for streams; a model that speaks.
+- The window (`docs/adr/0017`), not done: opened by a person, on any
+  system; an installer with the Python package and the kernel in it;
+  the lock files of the shell's crates and of the page's packages in
+  the repository; answering what
+  a run holds from the window; the topology, stops and budgets as
+  pictures; opening a run the window did not make; tests of the page in
+  a browser as part of CI; macOS; a reader of the screen listened to;
+  plainer words for someone new in place of the programs' own; a removed
+  run put back in the list; a sign when a run ends while another window
+  is looked at.
 
 ## Not started on purpose
 
