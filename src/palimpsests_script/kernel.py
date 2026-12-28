@@ -62,7 +62,7 @@ from .model import (
     is_media_type,
     type_matches,
 )
-from .policy import ALL, Policy, StopLevel, check, kept_back
+from .policy import ALL, Policy, StopLevel, check, kept_back, label_matches
 from .watchdog import Watchdog
 
 
@@ -801,6 +801,52 @@ class Kernel(Files, Search):
         self._record(j.MESSAGE_RELEASED, {"hold": hold_id, "operator": operator})
         del self._held[hold_id]
         self._queues[held.message.to].append(held.message)
+
+    def vouch(self, hold_id: int, operator: str, off: Iterable[str]) -> None:
+        """An operator lets what is held go and vouches for it: these marks are taken off it.
+
+        A held message is delivered without them, and the one that takes it is not marked with them by
+        it; a held thing is written out and recorded as leaving without them. The sender, or the actor
+        that asked, carries what it carried. Each mark is one the held message or thing carries and one
+        its rule lets be taken off (`vouch`), named once, and at least one is named: otherwise nothing
+        is taken off or let go, and what is held stays held. A message that names things is not vouched for.
+        """
+        self._serving()
+        self._operator(operator)
+        off = list(off) if isinstance(off, (list, tuple)) else [off]
+        self._operator(*off)
+        named = sorted(set(off))
+        if not named or len(named) != len(off):
+            raise ScriptError("vouching names the marks taken off: one or more, each once")
+        if _is_id(hold_id) and hold_id in self._leaving:
+            thing = self._leaving[hold_id]
+            carried, may = list(thing["labels"]), self.policy.files_out[thing["rule"]].vouch  # type: ignore[call-overload,index]
+        elif _is_id(hold_id) and hold_id in self._held:
+            held = self._held[hold_id]
+            carried, may = list(held.message.labels), self.policy.messages[held.rule].vouch
+        else:
+            raise ScriptError(f"no held message {hold_id}")
+        wrong = [
+            label
+            for label in named
+            if label not in carried or not any(label_matches(pattern, label) for pattern in may)
+        ]
+        if wrong:
+            reason = "marks it does not carry, or its rule does not let be taken off"
+            raise self._deny(f"operator:{operator}", "vouch", reason, hold=hold_id, labels=wrong)
+        if hold_id in self._leaving:
+            return self._let_leave_vouched(hold_id, operator, named)
+        # A message's things go with it under its marks, and what is shown of a held message is its
+        # body, not what the things it names hold: what was not read is not vouched for.
+        if self._things_of(self._held[hold_id].message):
+            reason = "it names things, and what they hold is not shown to be vouched for"
+            raise self._deny(f"operator:{operator}", "vouch", reason, hold=hold_id)
+        held = self._take_held(hold_id, operator)
+        self._record(j.MESSAGE_VOUCHED, {"hold": hold_id, "operator": operator, "labels": named})
+        del self._held[hold_id]
+        message = held.message
+        left = frozenset(label for label in message.labels if label not in named)
+        self._queues[message.to].append(Message(message.sender, message.to, message.schema, message.body, left))
 
     def reject(self, hold_id: int, operator: str) -> None:
         self._serving()
