@@ -330,7 +330,7 @@ impl<J: Journal> Kernel<J> {
             self.run.leaving.insert(hold, thing);
             return Ok(Left::Held(hold));
         }
-        self.write_out(&thing, None).map(Left::As)
+        self.write_out(&thing, None, &[]).map(Left::As)
     }
 
     /// The things that wait for an operator before they are written out: each by the number of its hold.
@@ -347,9 +347,33 @@ impl<J: Journal> Kernel<J> {
         let Some(thing) = self.run.leaving.get(&hold).cloned() else {
             return Err(Error::Script(format!("no held message {hold}")));
         };
-        self.write_out(&thing, Some((hold, operator)))?;
+        self.write_out(&thing, Some((hold, operator)), &[])?;
         self.run.leaving.remove(&hold);
         Ok(())
+    }
+
+    /// The same, with an operator's word for it: these marks are taken off what is recorded of
+    /// the thing as it leaves. The caller has looked that each is one the thing carries and its
+    /// rule lets be taken off.
+    pub(super) fn let_leave_vouched(
+        &mut self,
+        hold: i64,
+        operator: &str,
+        off: &[String],
+    ) -> Result<()> {
+        let Some(mut thing) = self.run.leaving.get(&hold).cloned() else {
+            return Err(Error::Script(format!("no held message {hold}")));
+        };
+        thing.labels.retain(|label| !off.contains(label));
+        self.write_out(&thing, Some((hold, operator)), off)?;
+        self.run.leaving.remove(&hold);
+        Ok(())
+    }
+
+    /// The thing that waits under a hold: what it carries, and the rule that holds it.
+    pub(super) fn leaving_under(&self, hold: i64) -> Option<(&[String], usize)> {
+        let thing = self.run.leaving.get(&hold)?;
+        Some((&thing.labels, thing.rule))
     }
 
     /// An operator does not let a held thing be written out. The caller has
@@ -364,8 +388,13 @@ impl<J: Journal> Kernel<J> {
     }
 
     /// Write a thing out and record that it left; and before that, if it was
-    /// held, who let it go.
-    fn write_out(&mut self, thing: &Leaving, released: Option<(i64, &str)>) -> Result<String> {
+    /// held, who let it go, and what that one took off it.
+    fn write_out(
+        &mut self,
+        thing: &Leaving,
+        released: Option<(i64, &str)>,
+        off: &[String],
+    ) -> Result<String> {
         let (actor, digest, name) = (
             thing.actor.as_str(),
             thing.digest.as_str(),
@@ -394,10 +423,17 @@ impl<J: Journal> Kernel<J> {
             }
         };
         if let Some((hold, operator)) = released {
-            self.record(
-                j::FILE_OUT_RELEASED,
-                json!({"hold": hold, "operator": operator}),
-            )?;
+            if off.is_empty() {
+                self.record(
+                    j::FILE_OUT_RELEASED,
+                    json!({"hold": hold, "operator": operator}),
+                )?;
+            } else {
+                self.record(
+                    j::FILE_OUT_VOUCHED,
+                    json!({"hold": hold, "operator": operator, "labels": off}),
+                )?;
+            }
         }
         let mut event = thing.said();
         event["as"] = json!(written);
