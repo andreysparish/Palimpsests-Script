@@ -16,6 +16,7 @@ from conftest import build
 from palimpsests_script import starter
 from palimpsests_script.cli import main
 from palimpsests_script.errors import ScriptError
+from palimpsests_script.eye.actor import read_config as read_eye
 from palimpsests_script.language.actor import LanguageActor, read_config
 from palimpsests_script.language.toy import ToyBackend
 from palimpsests_script.model import parse_manifest
@@ -33,7 +34,7 @@ SAID = {
 
 
 # Every profile there is: those above, whose actors only write to each other, and those that are given a file.
-GIVEN = ["documents", "investigation"]
+GIVEN = ["documents", "investigation", "pictures"]
 PROFILES = sorted([*SAID, *GIVEN])
 
 
@@ -42,8 +43,13 @@ def read(profile: str) -> tuple[dict, list[dict], dict[str, dict]]:
     kept = starter.profiles()[profile]
     policy = tomllib.loads(kept["policy"])
     manifests = [tomllib.loads(actor["manifest"]) for actor in kept["actor"]]
-    told = {actor["id"]: read_config(json.dumps(actor["told"])) for actor in kept["actor"]}
+    told = {actor["id"]: reader_of(actor)(json.dumps(actor["told"])) for actor in kept["actor"]}
     return policy, manifests, told
+
+
+def reader_of(actor: dict):
+    """What checks an actor's description: the program the actor is."""
+    return read_eye if actor.get("module") == starter.EYE else read_config
 
 
 def test_there_are_the_profiles_that_are_said_to_be() -> None:
@@ -58,7 +64,9 @@ def test_there_are_the_profiles_that_are_said_to_be() -> None:
         assert ("run" in kept) == ("then" in kept) == (name in GIVEN), name
         for actor in kept["actor"]:
             # A manifest is the manifest of the actor it is kept under, and ends as a file does.
-            assert set(actor) == {"id", "manifest", "told"}, name
+            # And, of an actor that is not a model that writes, which program it is.
+            assert {"id", "manifest", "told"} <= set(actor) <= {"id", "manifest", "told", "module"}, name
+            assert actor.get("module", starter.EYE) == starter.EYE, name
             assert tomllib.loads(actor["manifest"])["actor"]["id"] == actor["id"]
             assert actor["manifest"].endswith("\n") and kept["policy"].endswith("\n")
 
@@ -73,7 +81,12 @@ def test_a_profile_passes_the_check_and_its_actors_are_told_what_its_policy_allo
     for name, config in told.items():
         # As it comes, a profile is the toy model, and what an actor sends is what the policy has.
         assert config["backend"]["kind"] == "toy"
-        assert config["fields"] == policy["schema"][config["schema"]]
+        if "fields" in config:
+            assert config["fields"] == policy["schema"][config["schema"]]
+        else:
+            # An actor that looks writes one field of text, and carries others on as they came.
+            assert set(policy["schema"][config["schema"]]) == {config["field"], *config["carries"]}
+            assert set(policy["schema"][config["schema"]].values()) == {"str"}
         for to in config["to"] if isinstance(config["to"], list) else [config["to"]]:
             assert any(
                 name in rule.senders and to in rule.receivers and rule.schema == config["schema"]
@@ -391,3 +404,63 @@ def test_a_profile_whose_converters_are_this_packages_own_runs_them_with_this_py
         patch.setattr(starter, "profiles", lambda: {"documents": {**odd, "run": spoilt}})
         with pytest.raises(ScriptError, match="`program` or `module`"):
             starter.make(tmp_path / "odd", "documents")
+
+
+def test_a_profile_with_an_actor_that_looks_is_made_with_the_program_that_looks(tmp_path, capsys) -> None:
+    packed = starter.make(tmp_path / "desk", "pictures")
+    where = packed.parent
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    eye, writer = run["actors"]
+    assert eye["args"] == ["-m", "palimpsests_script.eye", "eye.json"]
+    assert writer["args"] == ["-m", "palimpsests_script.language", "writer.json"]
+    assert eye["manifest"]["actor"]["class"] == "perception"
+    # A picture comes in only as the pixels the converter made of it, and all of those are read.
+    assert run["converters"]["image"]["args"][:2] == ["-m", "palimpsests_script.convert.image"]
+    policy = parse_policy(tomllib.loads((where / "policy.toml").read_text(encoding="utf-8")))
+    (rule,) = policy.files_in
+    assert rule.made == ("image", "image/x-portable-pixmap", 3_200_000)
+    assert run["converters"]["image"]["args"][2:] == ["--at-most", "3200000", "--side", "1024"]
+    told = read_eye((where / "eye.json").read_text(encoding="utf-8"))
+    assert told["backend"] == {"kind": "toy"} and told["max_image_bytes"] == 3_200_000
+    assert (told["turns"], told["then_hears"], told["report"]) == (1, 1, "out/eye.json")
+    # The largest picture the converter writes at that side is one the rule and the actor take.
+    assert len(b"P6\n1024 1024\n255\n") + 1024 * 1024 * 3 <= 3_200_000
+    # A model that writes is not what looks: the eye is left as it was.
+    model, sees, mmproj = (tmp_path / name for name in ("m.gguf", "v.gguf", "p.gguf"))
+    for file in (model, sees, mmproj):
+        file.write_bytes(b"GGUF")
+    packed = starter.make(tmp_path / "one", "pictures", model)
+    assert json.loads((packed.parent / "eye.json").read_text(encoding="utf-8"))["backend"] == {"kind": "toy"}
+    assert json.loads((packed.parent / "writer.json").read_text(encoding="utf-8"))["backend"]["kind"] == "llamacpp"
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    assert str(model) not in run["actors"][0]["reads"] and str(model) in run["actors"][1]["reads"]
+    # A model that takes pictures is the eye's, both its files, and nobody else's.
+    packed = starter.make(tmp_path / "two", "pictures", n_ctx=8192, eye=(sees, mmproj))
+    told = json.loads((packed.parent / "eye.json").read_text(encoding="utf-8"))
+    assert told["backend"] == {"kind": "llamacpp", "model": str(sees), "mmproj": str(mmproj), "n_ctx": 8192}
+    read_eye(json.dumps(told))
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    assert run["actors"][0]["reads"][:3] == ["eye.json", str(sees), str(mmproj)]
+    assert str(sees) not in run["actors"][1]["reads"]
+    assert json.loads((packed.parent / "writer.json").read_text(encoding="utf-8"))["backend"]["kind"] == "toy"
+    # It is two files that are there, and for a profile in which something looks.
+    with pytest.raises(ScriptError, match="no such file"):
+        starter.make(tmp_path / "three", "pictures", eye=(sees, tmp_path / "none.gguf"))
+    with pytest.raises(ScriptError, match="no actor that looks"):
+        starter.make(tmp_path / "four", "pair", eye=(sees, mmproj))
+    assert not (tmp_path / "three").exists() and not (tmp_path / "four").exists()
+    # By the command, the two are named together.
+    capsys.readouterr()
+    given = ["--vision-model", str(sees), "--mmproj", str(mmproj)]
+    assert main(["init", str(tmp_path / "five"), "--profile", "pictures", *given]) == 0
+    said = capsys.readouterr().out
+    assert f"what looks is {sees}, with {mmproj}" in said and "into things/in" in said
+    assert main(["init", str(tmp_path / "six"), "--profile", "pictures", "--mmproj", str(mmproj)]) == 2
+    assert "name both" in capsys.readouterr().err and not (tmp_path / "six").exists()
+    # An actor of a profile is a model that writes or the program that looks, and nothing else.
+    odd = starter.profiles()["pictures"]
+    spoilt = [{**odd["actor"][0], "module": "os"}, odd["actor"][1]]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(starter, "profiles", lambda: {"pictures": {**odd, "actor": spoilt}})
+        with pytest.raises(ScriptError, match="a model that writes, or"):
+            starter.make(tmp_path / "odd", "pictures")
