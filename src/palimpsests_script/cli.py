@@ -390,13 +390,15 @@ def _held(args: argparse.Namespace) -> int:
     from . import held
 
     directory = Path(args.dir)
-    given = {"approve": args.approve, "reject": args.reject, "replace": args.replace}
+    given = {"approve": args.approve, "reject": args.reject, "replace": args.replace, "vouch": args.vouch}
     how, hold = next(((how, hold) for how, hold in given.items() if hold is not None), (None, None))
     if (how == "replace") != (args.body is not None):
         raise ScriptError("--replace goes with --body, the file that holds the body to put in the message's place")
+    if (how == "vouch") != (args.off is not None):
+        raise ScriptError("--vouch goes with --off, the marks to take off what is let go")
     if hold is None:
         if args.name is not None:
-            raise ScriptError("--as goes with --approve, --reject or --replace")
+            raise ScriptError("--as goes with --approve, --reject, --replace or --vouch")
         print("\n".join(held.told(directory)))
         return 0
     if args.name is None:
@@ -405,7 +407,7 @@ def _held(args: argparse.Namespace) -> int:
     if how == "replace":
         # The body as a file of JSON: a table, as the message's schema has it.
         body = held.read_body(Path(args.body))
-    written = held.answer(directory, hold, how, args.name, body)
+    written = held.answer(directory, hold, how, args.name, body, args.off)
     print(f"{written.name}: the run takes it within a second or so, and removes it when it has")
     return 0
 
@@ -516,7 +518,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_cmd.set_defaults(run=_init)
 
     held_cmd = commands.add_parser(
-        "held", help="what a run holds for an operator: show it, or answer one of them (--approve, --reject, --replace)"
+        "held",
+        help="what a run holds for an operator: show it, or answer one of them (--approve, --reject, --replace, --vouch)",
     )
     held_cmd.add_argument("dir", help="the run's directory for what is held ('held' in run.toml)")
     how = held_cmd.add_mutually_exclusive_group()
@@ -524,6 +527,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     how.add_argument("--reject", metavar="NAME", help="do not let this one through")
     how.add_argument("--replace", metavar="NAME", help="let this message through with another body (--body)")
     held_cmd.add_argument("--body", metavar="FILE", help="with --replace: a file of JSON, the body to put in its place")
+    how.add_argument("--vouch", metavar="NAME", help="let this one through with marks taken off it (--off)")
+    held_cmd.add_argument("--off", metavar="MARK", nargs="+", help="with --vouch: the marks to take off, as shown")
     held_cmd.add_argument("--as", dest="name", help="the name to answer under: recorded with the answer")
     held_cmd.set_defaults(run=_held)
 
