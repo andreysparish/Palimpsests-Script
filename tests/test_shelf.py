@@ -329,3 +329,22 @@ def test_an_actors_description_says_what_it_searches(tmp_path: Path) -> None:
     del plain["searches"]
     path.write_text(json.dumps(plain), encoding="utf-8")
     assert "searches" not in actors.describe(path)
+
+
+def test_a_run_packed_from_toml_carries_its_embedder(tmp_path: Path, capsys) -> None:
+    (tmp_path / "policy.toml").write_text("version = 1\n", encoding="utf-8")
+    (tmp_path / "a.toml").write_text('[actor]\nid = "a"\nclass = "tool"\n', encoding="utf-8")
+    run = 'policy = "policy.toml"\njournal = "j.pala"\n{more}\n[watchdog]\ndir = "watch"\nsilence_ms = 2000\n'
+    run += '[[actor]]\nmanifest = "a.toml"\nprogram = "x"\n'
+    embedder = 'embedder = {name = "m", dims = 8, program = "embed", index = "index", at_least = 0.25}'
+    (tmp_path / "run.toml").write_text(run.format(more=f'knowledge = "knowledge"\n{embedder}'), encoding="utf-8")
+    assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "run.json")]) == 0
+    packed = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
+    assert packed["embedder"] == {"name": "m", "dims": 8, "program": "embed", "index": "index", "at_least": 0.25}
+    capsys.readouterr()
+    # It is a table, and it is for what the run keeps to be read.
+    for wrong in (embedder, 'knowledge = "knowledge"\nembedder = "embed"', 'knowledge = "k"\nembedder = ["embed"]'):
+        (tmp_path / "run.toml").write_text(run.format(more=wrong), encoding="utf-8")
+        assert main(["pack", str(tmp_path / "run.toml"), "-o", str(tmp_path / "again.json")]) == 2
+        assert "'embedder' is a table" in capsys.readouterr().err
+    assert not (tmp_path / "again.json").exists()
