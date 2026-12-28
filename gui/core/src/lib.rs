@@ -105,17 +105,21 @@ pub fn ran(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| Failed::new(what, format!("the program could not be run: {error}")))?;
-    // What it prints is read as it comes, so that it is never held up for want of a reader.
+    // What it prints is read as it comes, so that it is never held up for want of a reader;
+    // and is waited for no longer than the program is: a program can end and leave another
+    // behind it that keeps its output open.
     let reader = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut text = Vec::new();
             if let Some(mut pipe) = pipe {
                 let _ = pipe.by_ref().take(8 << 20).read_to_end(&mut text);
+                let _ = tell.send(String::from_utf8_lossy(&text).into_owned());
                 // What is past what is kept is read and let go, so that the program can end.
                 let _ = std::io::copy(&mut pipe, &mut std::io::sink());
             }
-            String::from_utf8_lossy(&text).into_owned()
-        })
+        });
+        told
     };
     let out = reader(
         child
@@ -130,6 +134,15 @@ pub fn ran(
             .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
     );
     let until = std::time::Instant::now() + within;
+    let late = || {
+        Failed::new(
+            what,
+            format!(
+                "the program had not ended after {} seconds",
+                within.as_secs()
+            ),
+        )
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -139,21 +152,21 @@ pub fn ran(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(Failed::new(
-                    what,
-                    format!(
-                        "the program had not ended after {} seconds",
-                        within.as_secs()
-                    ),
-                ));
+                return Err(late());
             }
             Err(error) => return Err(Failed::new(what, error.to_string())),
         }
     };
+    let left = |told: std::sync::mpsc::Receiver<String>| {
+        let wait = until
+            .saturating_duration_since(std::time::Instant::now())
+            .max(std::time::Duration::from_millis(200));
+        told.recv_timeout(wait).map_err(|_| late())
+    };
     Ok(Ran {
         well: status.success(),
-        out: out.join().unwrap_or_default(),
-        err: err.join().unwrap_or_default(),
+        out: left(out)?,
+        err: left(err)?,
     })
 }
 
@@ -237,6 +250,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(much.out.len(), 3_000_000);
+        // One that ends and leaves another behind it holding its output is not waited for past its time.
+        let began = std::time::Instant::now();
+        let left = super::ran(
+            "x",
+            Command::new("sh").args(["-c", "sleep 6 & exit 0"]),
+            Duration::from_secs(1),
+        );
+        assert!(
+            left.err().unwrap().why.contains("had not ended")
+                && began.elapsed() < Duration::from_secs(4)
+        );
         assert_eq!(
             super::ran(
                 "x",
