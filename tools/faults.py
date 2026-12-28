@@ -24,6 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from faults_embed import EMBED
 from faults_files import FILES
 from faults_held import HELD
 from faults_labels import LABELS
@@ -538,17 +539,17 @@ FAULTS = [
         "    if !head::is_there(head) {\n        return Err(format!(",
         "    if false {\n        return Err(format!(",
     ),
-    ("run", "        With::Alone => return Ok(None),", "        With::Alone | With::Beside => return Ok(None),"),
-    ("run", "    if head::is_there(&head) {\n        Ok(Some(head))", "    if true {\n        Ok(None)"),
+    ("run/kept", "        With::Alone => return Ok(None),", "        With::Alone | With::Beside => return Ok(None),"),
+    ("run/kept", "    if head::is_there(&head) {\n        Ok(Some(head))", "    if true {\n        Ok(None)"),
     ("run", "    if head == journal {", "    if false {"),
-    ("run", "    if sound && !matches!(agreed, Some(Err(_))) && !refused {", "    if sound && !refused {"),
+    ("run/kept", "    if sound && !matches!(agreed, Some(Err(_))) && !refused {", "    if sound && !refused {"),
     (
-        "run",
+        "run/kept",
         "            set_aside_torn_tail_with_keyed_head(path, head, key.as_ref())",
         "            set_aside_torn_tail(path)",
     ),
     (
-        "run",
+        "run/kept",
         "    let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);",
         "    let head = head_beside(path);",
     ),
@@ -617,7 +618,7 @@ FAULTS = [
     ),
     ("kernel", "            Err(error) if self.system == SystemState::Ready => Some(error),\n", ""),
     ("head", "        let _ = std::fs::remove_file(&being_made);\n        let written", "        let written"),
-    ("run", "if alone && head::is_there(&beside) {", "if !alone && head::is_there(&beside) {"),
+    ("run/kept", "if alone && head::is_there(&beside) {", "if !alone && head::is_there(&beside) {"),
     ("confine:linux/sys", "pub const REFUSE: u32 = 0x0005_0000 | 1;", "pub const REFUSE: u32 = 0x7fff_0000;"),
     ("confine:linux/sys", "step(RETURN, 0, 0, NOT_THERE)", "step(RETURN, 0, 0, ALLOW)"),
     ("confine:linux/sys", "step(JUMP_IF_EQUAL, 1, 0, 0)", "step(JUMP_IF_EQUAL, 1, 1, 0)"),
@@ -825,9 +826,9 @@ FAULTS = [
     ),
     ("run", '        Ended::FullStop => Some("full-stop"),', "        Ended::FullStop => None,"),
     ("run", '        Ended::Done => Some("done"),', "        Ended::Done => None,"),
-    ("run", "    if changed == 0 {\n        Ended::Done", "    if true {\n        Ended::Done"),
+    ("run/kept", "    if changed == 0 {\n        Ended::Done", "    if true {\n        Ended::Done"),
     (
-        "run",
+        "run/kept",
         "            crate::bodies::Kept::Missing => {\n                missing += 1;",
         "            crate::bodies::Kept::Missing => {\n                changed += 1;",
     ),
@@ -837,13 +838,13 @@ FAULTS = [
     ("run", '            kept.push((bodies, "what the journal names is kept", true));', ""),
     ("run", "        if dir.starts_with(&watched) || watched.starts_with(&dir) {", "        if false {"),
     (
-        "run",
+        "run/kept",
         "    if !(report.chain_ok() && report.whole() && report.bad_bodies.is_empty()) || report.count == 0 {",
         "    if report.count == 0 {",
     ),
-    ("run", '    ("tool_call", &["digest"]),', '    ("tool_call", &[]),'),
-    ("run", '    ("tool_result", &["digest"]),', '    ("tool_result", &[]),'),
-    ("run", '    ("board_patch", &["digest"]),', '    ("board_patch", &[]),'),
+    ("run/kept", '    ("tool_call", &["digest"]),', '    ("tool_call", &[]),'),
+    ("run/kept", '    ("tool_result", &["digest"]),', '    ("tool_result", &[]),'),
+    ("run/kept", '    ("board_patch", &["digest"]),', '    ("board_patch", &[]),'),
     (
         "kernel",
         "            && self.system != SystemState::Ready\n        {\n            self.system = SystemState::FullStop;\n        }\n        // Who was still there",
@@ -922,22 +923,22 @@ FAULTS = [
         "        } else if false {",
     ),
     (
-        "run",
+        "run/kept",
         "    let refused = unmarked || (unchecked && !matches!(check, Check::Without));",
         "    let refused = unmarked;",
     ),
     (
-        "run",
+        "run/kept",
         "    let sound = sound && events.off == 0 && events.unnamed == 0;",
         "    let sound = sound && events.unnamed == 0;",
     ),
     (
-        "run",
+        "run/kept",
         "    let sound = sound && events.off == 0 && events.unnamed == 0;",
         "    let sound = sound && events.off == 0;",
     ),
     (
-        "run",
+        "run/kept",
         "    let unmarked = keyed != Some(Keyed::No) && agreed == Some(Ok(Agreement::OneAhead));",
         "    let unmarked = false;",
     ),
@@ -954,7 +955,11 @@ FAULTS = [
         "        .is_some_and(|_| false)",
     ),
     ("run", "        Ok(journal) => journal.under_profile(),", "        Ok(journal) => journal,"),
-    ("run", "            Check::With(file) => Key::read(file).map(Some),", "            Check::With(_) => Ok(None),"),
+    (
+        "run/kept",
+        "            Check::With(file) => Key::read(file).map(Some),",
+        "            Check::With(_) => Ok(None),",
+    ),
     (
         "run",
         "    PalaJournal::open_with_keyed_head(path, head, key, boot_id()).map_err(|why| {",
@@ -1028,14 +1033,14 @@ FAULTS = [
     ("head", "    if keyed != Keyed::No && mark.count == 0 {", "    if false {"),
     ("head", "        if key.is_some() && mark.count == 0 {", "        if false {"),
     ("head", "        other_spoilt: !before && !emptied,", "        other_spoilt: !before || !emptied,"),
-    ("run", "    if fs::metadata(journal).is_ok_and(|found| !found.is_file()) {", "    if false {"),
+    ("run/kept", "    if fs::metadata(journal).is_ok_and(|found| !found.is_file()) {", "    if false {"),
     (
         "broker",
         "        self.by_itself = self.by_itself || self.exited();",
         "        self.by_itself = self.by_itself || false;",
     ),
     ("run", "            .any(|part| matches!(part, std::path::Component::ParentDir))", "            .any(|_| false)"),
-    ("run", " || report.count == 0 {", " {"),
+    ("run/kept", " || report.count == 0 {", " {"),
     # Things: who may have one kept, who holds one, and where the bytes are.
     *THINGS,
     *FILES,
@@ -1048,6 +1053,7 @@ FAULTS = [
     *SHELF,
     *OUT,
     *VOUCH,
+    *EMBED,
 ]
 
 
@@ -1058,7 +1064,20 @@ NEAREST = {
     "key": ["--lib", "--test", "keyed"],
     "profile": ["--lib", "--test", "profiled", "--test", "vectors"],
     "wire": ["--lib", "--test", "wire", "--test", "things", "--test", "files", "--test", "shelf", "--test", "held"],
-    "broker": ["--test", "broker", "--test", "fallback", "--test", "files", "--test", "shelf", "--test", "held"],
+    "broker": [
+        "--test",
+        "broker",
+        "--test",
+        "fallback",
+        "--test",
+        "files",
+        "--test",
+        "shelf",
+        "--test",
+        "held",
+        "--test",
+        "embed",
+    ],
     "watch": ["--test", "watch"],
     "run": [
         "--test",
@@ -1077,7 +1096,11 @@ NEAREST = {
         "things",
         "--test",
         "files",
+        "--test",
+        "embed",
     ],
+    "run/kept": ["--test", "kept", "--test", "keyed", "--test", "profiled", "--test", "run"],
+    "embed": ["--lib", "--test", "embed"],
     "bodies": ["--lib", "--test", "kept"],
     "store": ["--lib", "--test", "things", "--test", "files"],
     "intake": ["--lib", "--test", "files"],
@@ -1089,7 +1112,7 @@ NEAREST = {
     "held": ["--lib", "--test", "held"],
     "place": ["--lib", "--test", "held", "--test", "run"],
     "kernel/search": ["--test", "vectors", "--test", "shelf"],
-    "shelf": ["--lib", "--test", "shelf"],
+    "shelf": ["--lib", "--test", "shelf", "--test", "embed"],
     "policy/search": ["--lib", "--test", "vectors"],
     "kernel/labels": ["--test", "vectors", "--test", "api"],
     "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
