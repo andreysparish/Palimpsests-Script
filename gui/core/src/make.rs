@@ -1,0 +1,350 @@
+//! Making a run: which profiles there are, and a run from one of them.
+//!
+//! Both are the Python package's doing (`pscript profiles`, `pscript
+//! init`); the window asks for them and reads the answer.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{ran, shown, Failed};
+
+/// Which kinds of model a profile's actors can be given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Models {
+    pub language: bool,
+    pub vision: bool,
+    pub speech: bool,
+}
+
+/// A profile, as the window offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub name: String,
+    pub about: String,
+    pub then: String,
+    pub actors: Vec<String>,
+    pub takes_files: bool,
+    pub models: Models,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    profiles: Vec<Profile>,
+}
+
+/// What `pscript profiles` printed, read.
+pub fn read_profiles(printed: &str) -> Result<Vec<Profile>, Failed> {
+    serde_json::from_str::<Listed>(printed)
+        .map(|listed| listed.profiles)
+        .map_err(|error| {
+            Failed::new(
+                "profiles",
+                format!("what pscript printed is not a list of profiles: {error}"),
+            )
+        })
+}
+
+/// Run a program to its end and take what it printed: `Failed` with what it
+/// said on standard error if it could not be run or ended with a failure.
+fn printed(what: &'static str, command: &mut Command, within: Duration) -> Result<String, Failed> {
+    // What Python prints is read as UTF-8 here, whatever the system's own way of writing is.
+    let out = ran(what, command.env("PYTHONUTF8", "1"), within)?;
+    if !out.well {
+        let said = shown(&out.err, 1200);
+        let said = if said.is_empty() {
+            "the program failed, and did not say why".to_string()
+        } else {
+            said
+        };
+        return Err(Failed::new(what, said));
+    }
+    Ok(out.out)
+}
+
+/// The profiles there are.
+pub fn profiles(pscript: &Path) -> Result<Vec<Profile>, Failed> {
+    read_profiles(&printed(
+        "profiles",
+        Command::new(pscript).arg("profiles"),
+        Duration::from_secs(30),
+    )?)
+}
+
+/// A place for a new run of a profile under a directory: `<profile>-1`, or the
+/// first after it that is not there yet.
+pub fn suggest(under: &Path, profile: &str) -> PathBuf {
+    (1..10_000u32)
+        .map(|n| under.join(format!("{profile}-{n}")))
+        .find(|place| !place.exists())
+        .unwrap_or_else(|| under.join(format!("{profile}-new")))
+}
+
+/// What a run is to be made from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wanted {
+    /// Where: a directory that is not there yet, or is empty.
+    pub directory: PathBuf,
+    pub profile: String,
+    /// A model that writes, for the actors that write. None: the toy model.
+    pub model: Option<PathBuf>,
+    /// A model that takes pictures and the file that goes with it: both or neither.
+    pub vision_model: Option<PathBuf>,
+    pub mmproj: Option<PathBuf>,
+    /// A model that writes down speech.
+    pub speech_model: Option<PathBuf>,
+    /// How many tokens a model holds at once. None: what `pscript init` takes unless told.
+    pub n_ctx: Option<u32>,
+}
+
+/// The arguments `pscript` is given to make this run.
+pub fn arguments(wanted: &Wanted, pscript_run: &Path) -> Result<Vec<std::ffi::OsString>, Failed> {
+    if wanted.profile.is_empty() || wanted.profile.starts_with('-') {
+        return Err(Failed::new("make", "no profile is named"));
+    }
+    if wanted.directory.as_os_str().is_empty() || !wanted.directory.is_absolute() {
+        return Err(Failed::new(
+            "make",
+            "where the run is made is named in full, from the root",
+        ));
+    }
+    if wanted.vision_model.is_some() != wanted.mmproj.is_some() {
+        return Err(Failed::new(
+            "make",
+            "a model that takes pictures is two files: name both",
+        ));
+    }
+    let mut args: Vec<std::ffi::OsString> =
+        vec!["init".into(), "--profile".into(), (&wanted.profile).into()];
+    let files = [
+        ("--model", &wanted.model),
+        ("--vision-model", &wanted.vision_model),
+        ("--mmproj", &wanted.mmproj),
+        ("--speech-model", &wanted.speech_model),
+    ];
+    for (flag, file) in files {
+        if let Some(file) = file {
+            if !file.is_absolute() {
+                return Err(Failed::new(
+                    "make",
+                    "a model is named by its file, in full, from the root",
+                ));
+            }
+            args.push(flag.into());
+            args.push(file.into());
+        }
+    }
+    if let Some(n_ctx) = wanted.n_ctx {
+        if !(256..=10_000_000).contains(&n_ctx) {
+            return Err(Failed::new(
+                "make",
+                "how much a model holds at once is from 256 to 10,000,000 tokens",
+            ));
+        }
+        args.push("--n-ctx".into());
+        args.push(n_ctx.to_string().into());
+    }
+    args.push("--program".into());
+    args.push(pscript_run.into());
+    // Last, and after `--`: a directory whose name begins with a dash is a directory.
+    args.push("--".into());
+    args.push((&wanted.directory).into());
+    Ok(args)
+}
+
+/// Make the run. What `pscript init` said when it had.
+pub fn make(pscript: &Path, pscript_run: &Path, wanted: &Wanted) -> Result<String, Failed> {
+    let args = arguments(wanted, pscript_run)?;
+    printed(
+        "make",
+        Command::new(pscript).args(args),
+        Duration::from_secs(120),
+    )
+    .map(|said| shown(&said, 4000))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wanted() -> Wanted {
+        Wanted {
+            directory: root("runs/desk"),
+            profile: "sound".into(),
+            ..Wanted::default()
+        }
+    }
+
+    /// A path from the root, on whichever system this is.
+    fn root(rest: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(format!("C:\\{}", rest.replace('/', "\\")))
+        } else {
+            PathBuf::from(format!("/{rest}"))
+        }
+    }
+
+    fn told(wanted: &Wanted) -> Vec<String> {
+        let args = arguments(wanted, &root("bin/pscript-run")).unwrap();
+        args.into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_profiles_are_read_as_they_are_printed() {
+        let printed = r#"{"profiles": [{"about": "an ear", "actors": ["ear", "writer"],
+            "models": {"language": true, "speech": true, "vision": false},
+            "name": "sound", "takes_files": true, "then": "put one recording in"}]}"#;
+        let profiles = read_profiles(printed).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].name, "sound");
+        assert_eq!(
+            profiles[0].models,
+            Models {
+                language: true,
+                vision: false,
+                speech: true
+            }
+        );
+        assert!(profiles[0].takes_files);
+        assert_eq!(read_profiles("made /tmp/x").unwrap_err().what, "profiles");
+        assert_eq!(
+            read_profiles(r#"{"profiles": [{"name": "x"}]}"#)
+                .unwrap_err()
+                .what,
+            "profiles"
+        );
+    }
+
+    #[test]
+    fn a_run_is_asked_for_by_its_profile_its_place_and_the_models_named() {
+        let run = root("bin/pscript-run").to_string_lossy().into_owned();
+        let desk = root("runs/desk").to_string_lossy().into_owned();
+        assert_eq!(
+            told(&wanted()),
+            ["init", "--profile", "sound", "--program", &run, "--", &desk]
+        );
+        let all = Wanted {
+            model: Some(root("m/w.gguf")),
+            vision_model: Some(root("m/v.gguf")),
+            mmproj: Some(root("m/p.gguf")),
+            speech_model: Some(root("m/s.bin")),
+            n_ctx: Some(8192),
+            ..wanted()
+        };
+        let said = told(&all);
+        let at = |flag: &str| {
+            said.iter()
+                .position(|arg| arg == flag)
+                .map(|i| said[i + 1].clone())
+        };
+        assert_eq!(
+            at("--model"),
+            Some(root("m/w.gguf").to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            at("--vision-model"),
+            Some(root("m/v.gguf").to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            at("--mmproj"),
+            Some(root("m/p.gguf").to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            at("--speech-model"),
+            Some(root("m/s.bin").to_string_lossy().into_owned())
+        );
+        assert_eq!(at("--n-ctx"), Some("8192".into()));
+        assert_eq!(said[said.len() - 2..], ["--".to_string(), desk]);
+    }
+
+    #[test]
+    fn what_cannot_be_asked_for_is_not_asked_for() {
+        let run = root("bin/pscript-run");
+        let refused = |wanted: Wanted| arguments(&wanted, &run).unwrap_err().why;
+        assert!(refused(Wanted {
+            profile: String::new(),
+            ..wanted()
+        })
+        .contains("no profile"));
+        assert!(refused(Wanted {
+            profile: "--start".into(),
+            ..wanted()
+        })
+        .contains("no profile"));
+        assert!(refused(Wanted {
+            directory: PathBuf::from("desk"),
+            ..wanted()
+        })
+        .contains("in full"));
+        assert!(refused(Wanted {
+            directory: PathBuf::new(),
+            ..wanted()
+        })
+        .contains("in full"));
+        assert!(refused(Wanted {
+            vision_model: Some(root("v.gguf")),
+            ..wanted()
+        })
+        .contains("two files"));
+        assert!(refused(Wanted {
+            mmproj: Some(root("p.gguf")),
+            ..wanted()
+        })
+        .contains("two files"));
+        assert!(refused(Wanted {
+            model: Some(PathBuf::from("w.gguf")),
+            ..wanted()
+        })
+        .contains("by its file"));
+        assert!(refused(Wanted {
+            n_ctx: Some(255),
+            ..wanted()
+        })
+        .contains("256"));
+        assert!(refused(Wanted {
+            n_ctx: Some(10_000_001),
+            ..wanted()
+        })
+        .contains("256"));
+        assert!(arguments(
+            &Wanted {
+                n_ctx: Some(256),
+                ..wanted()
+            },
+            &run
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_place_is_suggested_that_is_not_there_yet() {
+        let under =
+            std::env::temp_dir().join(format!("pscript-gui-suggest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&under);
+        assert_eq!(suggest(&under, "sound"), under.join("sound-1"));
+        std::fs::create_dir_all(under.join("sound-1")).unwrap();
+        std::fs::write(under.join("sound-2"), b"").unwrap();
+        assert_eq!(suggest(&under, "sound"), under.join("sound-3"));
+        assert_eq!(suggest(&under, "pair"), under.join("pair-1"));
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_run_is_said_to_be_so() {
+        assert_eq!(
+            profiles(Path::new("/nowhere/pscript")).unwrap_err().what,
+            "profiles"
+        );
+        let failed = make(
+            Path::new("/nowhere/pscript"),
+            Path::new("/nowhere/run"),
+            &wanted(),
+        )
+        .unwrap_err();
+        assert_eq!(failed.what, "make");
+        assert!(failed.why.contains("could not be run"));
+    }
+}
