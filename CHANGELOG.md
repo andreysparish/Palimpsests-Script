@@ -114,6 +114,22 @@ against version 1.
   own (`palimpsests_script.adapter`). The kernel, the journal and the
   profile of events are as they were. The eye has not been run with a
   model that has learned weights.
+- Sound (`docs/adr/0016-sound-as-samples-and-an-actor-that-listens.md`).
+  A converter, `pscript-sound-samples`, makes of a WAV, MP3, FLAC or
+  Ogg Vorbis file its samples and nothing else the file held (a WAV
+  file of one form: one channel, 16,000 samples a second); it needs
+  miniaudio (`pip install ".[sound]"`). Sound longer than it is told
+  to take is refused, not cut short. An actor that listens,
+  `python -m palimpsests_script.ear`, is handed such sound and writes
+  down what is said in it, thirty seconds at a time: with a toy that
+  has no weights, or with a model in whisper.cpp's form through
+  `pywhispercpp` (`pip install ".[speech]"`). The `sound` profile for
+  `pscript init`, with `--speech-model`. The actor that takes one kind
+  of thing in is one module (`palimpsests_script.perceive`), of which
+  the eye and the ear are each a kind. A run knows the endings of file
+  names `.flac`, `.ogg` and `.oga`. The ear has been run with the speech
+  library and a model file without weights, not with a model that has
+  learned them.
 - Fixed, on Windows: the launchers of a run's confined actors changed
   the access list of the same places at the same time, and one actor
   could be left without what it was given and fail when it began. They
