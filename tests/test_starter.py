@@ -511,3 +511,21 @@ def test_a_profile_with_an_actor_that_listens_is_made_with_the_program_that_list
     assert main(["init", str(tmp_path / "six"), "--profile", "sound", "--speech-model", str(hears)]) == 0
     said = capsys.readouterr().out
     assert f"what listens is {hears}" in said and "into things/in" in said
+
+
+def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
+    assert main(["profiles"]) == 0
+    printed = capsys.readouterr().out
+    assert printed.count("\n") == 1
+    told = {profile["name"]: profile for profile in json.loads(printed)["profiles"]}
+    assert sorted(told) == sorted(starter.profiles())
+    for name, profile in told.items():
+        assert set(profile) == {"name", "about", "then", "actors", "takes_files", "models"}, name
+        assert profile["about"] == starter.profiles()[name]["about"] and profile["actors"], name
+        assert set(profile["models"]) == {"language", "vision", "speech"}, name
+    # Which models a profile's actors can be given, and whether files are put in.
+    assert told["pair"]["models"] == {"language": True, "vision": False, "speech": False}
+    assert told["pictures"]["models"] == {"language": True, "vision": True, "speech": False}
+    assert told["sound"]["models"] == {"language": True, "vision": False, "speech": True}
+    assert told["sound"]["actors"] == ["ear", "writer"] and "things/in" in told["sound"]["then"]
+    assert told["documents"]["takes_files"] and not told["pair"]["takes_files"] and told["pair"]["then"] == ""
