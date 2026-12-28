@@ -35,7 +35,6 @@ EMBED = [
         "            .filter(|table| table.keys().all(|key| keys.contains(&key.as_str())))",
         "            .filter(|_| true)",
     ),
-    ("embed", "        let makes = (AT_ONCE as u64) * dims * 4;", "        let makes = dims * 4;"),
     (
         "run",
         "        Some(given) if knowledge.is_some() => Some(crate::embed::Embedder::read(",
