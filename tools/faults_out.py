@@ -5,13 +5,13 @@ OUT = [
     # The rule.
     (
         "policy",
-        '            hold: flag(rule, "hold", false, &place)?,\n        });\n    }\n\n    let mut signals',
-        "            hold: false,\n        });\n    }\n\n    let mut signals",
+        '        let (types, max_bytes) = kinds(rule, &place)?;\n        let hold = flag(rule, "hold", false, &place)?;\n        files_out.push',
+        "        let (types, max_bytes) = kinds(rule, &place)?;\n        let hold = false;\n        files_out.push",
     ),
     (
         "policy",
-        '            hold: flag(rule, "hold", false, &place)?,\n        });\n    }\n\n    let mut signals',
-        '            hold: flag(rule, "hold", true, &place)?,\n        });\n    }\n\n    let mut signals',
+        '        let (types, max_bytes) = kinds(rule, &place)?;\n        let hold = flag(rule, "hold", false, &place)?;\n        files_out.push',
+        '        let (types, max_bytes) = kinds(rule, &place)?;\n        let hold = flag(rule, "hold", true, &place)?;\n        files_out.push',
     ),
     ("policy", "                .filter(|&at| self.files_out[at].hold)\n", ""),
     (
@@ -131,18 +131,18 @@ OUT = [
     ),
     (
         "kernel/files",
-        "        self.write_out(&thing, Some((hold, operator)))?;\n        self.run.leaving.remove(&hold);",
-        "        self.write_out(&thing, Some((hold, operator)))?;",
+        "        self.write_out(&thing, Some((hold, operator)), &[])?;\n        self.run.leaving.remove(&hold);",
+        "        self.write_out(&thing, Some((hold, operator)), &[])?;",
     ),
     (
         "kernel/files",
-        "        self.write_out(&thing, Some((hold, operator)))?;\n        self.run.leaving.remove(&hold);",
-        "        self.run.leaving.remove(&hold);\n        self.write_out(&thing, Some((hold, operator)))?;",
+        "        self.write_out(&thing, Some((hold, operator)), &[])?;\n        self.run.leaving.remove(&hold);",
+        "        self.run.leaving.remove(&hold);\n        self.write_out(&thing, Some((hold, operator)), &[])?;",
     ),
     (
         "kernel/files",
-        "        self.write_out(&thing, Some((hold, operator)))?;\n",
-        "        self.write_out(&thing, None)?;\n",
+        "        self.write_out(&thing, Some((hold, operator)), &[])?;\n",
+        "        self.write_out(&thing, None, &[])?;\n",
     ),
     (
         "kernel/files",
@@ -156,7 +156,12 @@ OUT = [
     ),
     (
         "kernel/files",
-        '        if let Some((hold, operator)) = released {\n            self.record(\n                j::FILE_OUT_RELEASED,\n                json!({"hold": hold, "operator": operator}),\n            )?;\n        }\n',
+        '            if off.is_empty() {\n                self.record(\n                    j::FILE_OUT_RELEASED,\n                    json!({"hold": hold, "operator": operator}),\n                )?;\n            } else {',
+        "            if off.is_empty() {\n            } else {",
+    ),
+    (
+        "kernel/files",
+        '                self.record(\n                    j::FILE_OUT_VOUCHED,\n                    json!({"hold": hold, "operator": operator, "labels": off}),\n                )?;\n',
         "",
     ),
     (
@@ -260,8 +265,8 @@ OUT = [
     ),
     (
         "held",
-        "new.push((hold, shown, thing.digest.clone(), told));",
-        'new.push((hold, shown, String::from("00000000"), told));',
+        "new.push((hold, shown, thing.digest.clone(), told + &vouchable(&may)));",
+        'new.push((hold, shown, String::from("00000000"), told + &vouchable(&may)));',
     ),
     (
         "held",
@@ -275,8 +280,8 @@ OUT = [
     ),
     (
         "held",
-        "        said(&thing.labels),\n        said(&thing.digest),",
-        "        said(&thing.digest),\n        said(&thing.labels),",
+        "        said(&thing.labels),\n        may_line(may),\n        said(&thing.digest),",
+        "        said(&thing.digest),\n        may_line(may),\n        said(&thing.labels),",
     ),
     (
         "broker",
