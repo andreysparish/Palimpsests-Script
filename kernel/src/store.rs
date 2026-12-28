@@ -141,7 +141,7 @@ const CLEARED_PLACES: usize = 16;
 /// A name for one conversion's place: not used before, and not to be known
 /// beforehand. The time, the process and a count go into it, and a number
 /// the standard library keys with what it drew from the system's randomness.
-fn once() -> String {
+pub(crate) fn once() -> String {
     use std::hash::{BuildHasher, RandomState};
     let mut hash = Sha256::new();
     hash.update(b"pscript conversion");
@@ -159,11 +159,17 @@ fn once() -> String {
 /// Remove a directory and what is in it, following no link, at most so
 /// many files and directories of it, and saying that the kernel is alive
 /// as it goes. Says whether all of it went.
-fn cleared(dir: &Path, at_most: u64, beat: &mut dyn FnMut()) -> bool {
+pub(crate) fn cleared(dir: &Path, at_most: u64, beat: &mut dyn FnMut()) -> bool {
     let mut done = 0u64;
     // Directories still to be emptied; one that was looked into is removed when it comes up again.
     let mut open = vec![(dir.to_path_buf(), false)];
+    let mut taken = 0u64;
     while let Some((path, looked)) = open.pop() {
+        // Said while directories with nothing in them are removed too, however many there are.
+        taken += 1;
+        if taken.is_multiple_of(256) {
+            beat();
+        }
         if looked {
             if fs::remove_dir(&path).is_err() {
                 return false;
