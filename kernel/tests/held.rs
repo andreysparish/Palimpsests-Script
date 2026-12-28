@@ -556,3 +556,163 @@ fn a_file_that_is_to_leave_waits_for_an_operator_and_leaves_as_it_was_asked_for(
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// An operator vouches for what is held with a file that names the marks taken off: a message
+/// goes on without them, a file leaves recorded without them, and what its rule does not let be
+/// taken off stays on, with the message still held.
+#[test]
+fn an_operator_vouches_for_what_is_held_with_a_file_that_names_the_marks() {
+    let dir = dir("vouched");
+    let (held, things) = (dir.join("held"), dir.join("things"));
+    let own = dir.join("writer-own");
+    fs::create_dir_all(&own).unwrap();
+    fs::create_dir_all(dir.join("reader-own")).unwrap();
+    fs::create_dir_all(things.join("in")).unwrap();
+    // A file that comes in marks the one that takes it: with what its rule says, and as from outside.
+    let text = "the client's notes";
+    fs::write(things.join("in").join("notes.txt"), text).unwrap();
+    let digest = pscript_kernel::canon::digest_of(text.as_bytes());
+    let report = |text: &str| json!({"op": "send", "to": "reader", "schema": "report/1", "body": {"text": text}});
+    let recv = json!({"stub": "until", "request": {"op": "recv"}});
+    let steps = json!([
+        recv,
+        report("one"),
+        report("two"),
+        report("three"),
+        {"op": "file_out", "name": "report.txt", "digest": digest},
+        {"stub": "sleep", "ms": 6000},
+    ]);
+    fs::write(own.join("steps.json"), steps.to_string()).unwrap();
+    fs::write(
+        dir.join("reader-own").join("steps.json"),
+        json!([recv, recv]).to_string(),
+    )
+    .unwrap();
+    let actor = |id: &str, manifest: Value| {
+        json!({
+            "manifest": manifest,
+            "program": STUB,
+            "args": [format!("{id}-own/steps.json"), format!("{id}-own/answers.json")],
+            "writes": [format!("{id}-own")],
+        })
+    };
+    let run = json!({
+        "policy": {
+            "version": 1,
+            "schema": {"report/1": {"text": "str"}, "file/1": {"name": "str", "file": "thing:text/*"}},
+            "allow": {
+                "message": [{"from": "writer", "to": "reader", "schema": "report/1", "hold": true, "vouch": "sec*"}],
+                "file_in": [{"to": "writer", "schema": "file/1", "types": "text/*", "max_bytes": 1000, "labels": "secret"}],
+                "file_out": [{"actor": "writer", "types": "text/*", "max_bytes": 1000, "hold": true, "vouch": ["secret"]}],
+            },
+        },
+        "actors": [
+            actor("writer", json!({
+                "actor": {"id": "writer", "class": "deliberative"},
+                "ports": {"in": {"f": "file/1"}, "out": {"r": "report/1"}},
+            })),
+            actor("reader", json!({
+                "actor": {"id": "reader", "class": "deliberative"},
+                "ports": {"in": {"r": "report/1"}},
+            })),
+        ],
+        "journal": "journal.pala",
+        "things": "things",
+        "held": "held",
+        "confine": "none",
+        "watchdog": {"dir": "watch", "silence_ms": 5000},
+    });
+    let run = begin(&dir, &run);
+    wait_for(|| shown(&held).len() == 4, "four held");
+    let stems = shown(&held);
+    let file = |stem: &str, end: &str| held.join(format!("{stem}.{end}"));
+    // What is shown says which of the marks may be taken off.
+    for stem in &stems {
+        let first: Value = serde_json::from_slice(&fs::read(file(stem, "json")).unwrap()).unwrap();
+        assert_eq!(
+            first["labels"],
+            json!(["secret", "untrusted:@in"]),
+            "{first}"
+        );
+        assert_eq!(first["may_vouch"], json!(["secret"]), "{first}");
+    }
+    let vouch = r#"{"as": "andrii", "off": ["secret"]}"#;
+    fs::write(file(&stems[0], "vouch"), vouch).unwrap();
+    wait_for(|| !file(&stems[0], "json").exists(), "the first let go");
+    // A mark it does not carry: refused on the record, and held still; then let go as it is.
+    fs::write(
+        file(&stems[1], "vouch"),
+        r#"{"as": "andrii", "off": ["secret", "untrusted:@in"]}"#,
+    )
+    .unwrap();
+    wait_for(|| !file(&stems[1], "vouch").exists(), "the refusal");
+    assert!(file(&stems[1], "json").exists());
+    fs::write(file(&stems[1], "approve"), "andrii").unwrap();
+    // Not said as it is to be said: left as it is.
+    fs::write(file(&stems[2], "vouch"), r#"{"as": "andrii", "off": []}"#).unwrap();
+    fs::write(file(&stems[3], "vouch"), vouch).unwrap();
+    wait_for(|| shown(&held).len() == 1, "the answers taken");
+    assert_eq!(
+        fs::read_to_string(things.join("out").join("report.txt")).unwrap(),
+        text
+    );
+    let done = run.wait_with_output().unwrap();
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert_eq!(done.status.code(), Some(0), "{said}");
+    let hold = |stem: &str| stem.split('-').next().unwrap().to_string();
+    for line in [
+        format!(
+            "held: {}.json, a message from \"writer\" to \"reader\" (report/1), carrying [\"secret\", \"untrusted:@in\"]; one who vouches for it may take off [\"secret\"]: approve or reject it",
+            stems[0]
+        ),
+        format!("held: {} let go with marks taken off by \"andrii\"", stems[0]),
+        format!("held: {} let go with marks taken off by \"andrii\"", stems[3]),
+        format!("held: {}.vouch was not taken: ", stems[1]),
+        format!("held: {} approved by \"andrii\"", stems[1]),
+        format!(
+            "held: {}.vouch does not say who takes which marks off",
+            stems[2]
+        ),
+        format!(
+            "message_vouched {{\"hold\":{},\"labels\":[\"secret\"],\"operator\":\"andrii\"",
+            hold(&stems[0])
+        ),
+        format!(
+            "file_out_vouched {{\"hold\":{},\"labels\":[\"secret\"],\"operator\":\"andrii\"",
+            hold(&stems[3])
+        ),
+        format!(
+            "\"hold\":{},\"labels\":[\"untrusted:@in\"],\"reason\":\"marks it does not carry, or its rule does not let be taken off\",\"what\":\"vouch\"",
+            hold(&stems[1])
+        ),
+        "held: 1 of what was held was not answered when the run ended".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}: {said}");
+    }
+    assert_eq!(said.matches("\nmessage_vouched ").count(), 1, "{said}");
+    assert_eq!(said.matches("\nfile_out_vouched ").count(), 1, "{said}");
+    assert!(!said.contains("file_out_released"), "{said}");
+    // The file is recorded as leaving without the mark; the reader was handed the first message
+    // without it, and the second with it.
+    let left = said
+        .lines()
+        .find(|line| line.starts_with("thing_left "))
+        .unwrap();
+    assert!(left.contains("\"labels\":[\"untrusted:@in\"]"), "{left}");
+    let answers: Value =
+        serde_json::from_slice(&fs::read(dir.join("reader-own").join("answers.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        answers[0]["v"]["labels"],
+        json!(["untrusted:@in"]),
+        "{answers}"
+    );
+    assert_eq!(answers[0]["v"]["body"], json!({"text": "one"}), "{answers}");
+    assert_eq!(
+        answers[1]["v"]["labels"],
+        json!(["secret", "untrusted:@in"]),
+        "{answers}"
+    );
+    assert!(file(&stems[2], "vouch").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
