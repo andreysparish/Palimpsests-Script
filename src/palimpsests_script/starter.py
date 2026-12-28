@@ -11,7 +11,8 @@ As a profile comes, its actors are the toy model, which has no weights:
 the run is the same everywhere and needs nothing but Python. With a model
 in a file, every actor that writes is that model. An actor that is not
 a model that writes says which program it is (`module`); one that looks
-is given a model that takes pictures, in its two files, if one is named.
+is given a model that takes pictures, in its two files, if one is named;
+one that listens, a model that writes down speech, in its file.
 
 A profile may say what its run has besides actors (`[run]`): a directory
 for `things`, and `converters`, each a program by its name. Such a program
@@ -43,6 +44,7 @@ KEY = "keys/journal.key"
 # The programs an actor of a profile can be: a model that writes, unless it says it is one that looks.
 LANGUAGE = "palimpsests_script.language"
 EYE = "palimpsests_script.eye"
+EAR = "palimpsests_script.ear"
 
 
 def _root() -> Path:
@@ -79,15 +81,17 @@ def make(
     n_ctx: int = 4096,
     beside: Path | None = None,
     eye: tuple[Path, Path] | None = None,
+    ear: Path | None = None,
 ) -> Path:
     """Make the run in `where`, which is not there yet or is empty. Gives the packed run's file.
 
     `beside` is a directory in which the programs a profile needs are looked for first.
     `eye` is a model that takes pictures, as its two files: the model and what
-    makes a picture into what the model takes (`mmproj`).
+    makes a picture into what the model takes (`mmproj`). `ear` is a model that
+    writes down speech, as its file.
     """
     try:
-        return _make(where, profile, model, n_ctx, beside, eye)
+        return _make(where, profile, model, n_ctx, beside, eye, ear)
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
 
@@ -99,6 +103,7 @@ def _make(
     n_ctx: int = 4096,
     beside: Path | None = None,
     eye: tuple[Path, Path] | None = None,
+    ear: Path | None = None,
 ) -> Path:
     known = profiles()
     if profile not in known:
@@ -121,6 +126,14 @@ def _make(
         for file in eye:
             if not file.is_file():
                 raise ScriptError(f"{file}: no such file: a model that takes pictures is named by its two files")
+    if ear is not None:
+        if not any(actor.get("module") == EAR for actor in known[profile]["actor"]):
+            raise ScriptError(
+                f"the {profile} profile has no actor that listens: a model that writes down speech is not for it"
+            )
+        ear = ear.resolve()
+        if not ear.is_file():
+            raise ScriptError(f"{ear}: no such file: a model that writes down speech is named by its file")
     # Made beside where it is to be, and put there whole: what cannot be
     # made leaves nothing behind.
     # Under a name of its own length, whatever the run's directory is called.
@@ -133,7 +146,7 @@ def _make(
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
     try:
-        _fill(making, profile, known[profile], model, n_ctx, beside, eye)
+        _fill(making, profile, known[profile], model, n_ctx, beside, eye, ear)
         if where.exists():
             # An empty directory that is there is filled as it is: whoever stands in it stays in it.
             for made in sorted(making.iterdir()):
@@ -158,12 +171,15 @@ def _fill(
     n_ctx: int,
     beside: Path | None = None,
     eye: tuple[Path, Path] | None = None,
+    ear: Path | None = None,
 ) -> None:
     """Put the run's files into `where`, which is empty, and pack the run."""
     # Which program each actor is, and which files of a model it reads.
     modules = {actor["id"]: actor.get("module", LANGUAGE) for actor in about["actor"]}
-    if set(modules.values()) - {LANGUAGE, EYE}:
-        raise ScriptError(f"the {profile} profile: an actor is a model that writes, or `module = {EYE!r}`")
+    if set(modules.values()) - {LANGUAGE, EYE, EAR}:
+        raise ScriptError(
+            f"the {profile} profile: an actor is a model that writes, or `module = {EYE!r}`, or `module = {EAR!r}`"
+        )
     models: dict[str, list[Path]] = {}
     actors = [actor["id"] for actor in about["actor"]]
     besides = about.get("run", {})
@@ -208,6 +224,10 @@ def _fill(
             if eye is not None:
                 described["backend"] = {"kind": "llamacpp", "model": str(eye[0]), "mmproj": str(eye[1]), "n_ctx": n_ctx}
                 models[actor] = list(eye)
+        elif modules[actor] == EAR:
+            if ear is not None:
+                described["backend"] = {"kind": "whispercpp", "model": str(ear)}
+                models[actor] = [ear]
         elif model is not None:
             described["backend"] = {"kind": "llamacpp", "model": str(model), "n_ctx": n_ctx}
             models[actor] = [model]
