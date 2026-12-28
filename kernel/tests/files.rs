@@ -1044,3 +1044,21 @@ fn a_long_conversion_is_not_taken_for_silence_and_is_ended_by_a_full_stop() {
         }
     }
 }
+
+#[test]
+fn a_file_is_taken_for_what_the_end_of_its_name_says() {
+    use pscript_kernel::intake::kind_of;
+    for (name, kind) in [
+        ("a.wav", "audio/wav"),
+        ("a.MP3", "audio/mpeg"),
+        ("a.flac", "audio/flac"),
+        ("a.ogg", "audio/ogg"),
+        ("a.oga", "audio/ogg"),
+        ("a.b.png", "image/png"),
+        ("a.md", "text/markdown"),
+        ("flac", "application/octet-stream"),
+        ("a.opus", "application/octet-stream"),
+    ] {
+        assert_eq!(kind_of(name), kind, "{name}");
+    }
+}
