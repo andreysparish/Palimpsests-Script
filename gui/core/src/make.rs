@@ -3,6 +3,7 @@
 //! Both are the Python package's doing (`pscript profiles`, `pscript
 //! init`); the window asks for them and reads the answer.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -28,6 +29,9 @@ pub struct Profile {
     pub actors: Vec<String>,
     pub takes_files: bool,
     pub models: Models,
+    /// Which kind of model each actor is given, by its name: `language`, `vision` or `speech`.
+    #[serde(default)]
+    pub kinds: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +101,9 @@ pub struct Wanted {
     pub speech_model: Option<PathBuf>,
     /// How many tokens a model holds at once. None: what `pscript init` takes unless told.
     pub n_ctx: Option<u32>,
+    /// A model of its own for an actor that writes, by the actor's name, in place of `model`.
+    #[serde(default)]
+    pub models_for: BTreeMap<String, PathBuf>,
 }
 
 /// The arguments `pscript` is given to make this run.
@@ -135,6 +142,28 @@ pub fn arguments(wanted: &Wanted, pscript_run: &Path) -> Result<Vec<std::ffi::Os
             args.push(flag.into());
             args.push(file.into());
         }
+    }
+    for (actor, file) in &wanted.models_for {
+        // An actor's name as a manifest writes it: nothing that could be read as anything else.
+        let plain = !actor.is_empty()
+            && actor.len() <= 64
+            && actor
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            && !actor.starts_with('-');
+        if !plain {
+            return Err(Failed::new("make", "that is not an actor's name"));
+        }
+        if !file.is_absolute() {
+            return Err(Failed::new(
+                "make",
+                "a model is named by its file, in full, from the root",
+            ));
+        }
+        let mut given = std::ffi::OsString::from(format!("{actor}="));
+        given.push(file);
+        args.push("--model-for".into());
+        args.push(given);
     }
     if let Some(n_ctx) = wanted.n_ctx {
         if !(256..=10_000_000).contains(&n_ctx) {
@@ -265,6 +294,41 @@ mod tests {
     fn what_cannot_be_asked_for_is_not_asked_for() {
         let run = root("bin/pscript-run");
         let refused = |wanted: Wanted| arguments(&wanted, &run).unwrap_err().why;
+        // A model of its own for an actor: its name, `=`, and the file, as one argument.
+        let own = Wanted {
+            models_for: [
+                ("checker".to_string(), root("m/a=b.gguf")),
+                ("author".to_string(), root("m/c.gguf")),
+            ]
+            .into(),
+            ..wanted()
+        };
+        let said = told(&own);
+        let given: Vec<_> = said
+            .iter()
+            .enumerate()
+            .filter(|(_, arg)| *arg == "--model-for")
+            .map(|(i, _)| said[i + 1].clone())
+            .collect();
+        assert_eq!(
+            given,
+            [
+                format!("author={}", root("m/c.gguf").display()),
+                format!("checker={}", root("m/a=b.gguf").display())
+            ]
+        );
+        for name in ["", "-x", "a=b", "a b", "a/b", &"x".repeat(65)] {
+            let wrong = Wanted {
+                models_for: [(name.to_string(), root("m/c.gguf"))].into(),
+                ..wanted()
+            };
+            assert!(refused(wrong).contains("not an actor's name"), "{name}");
+        }
+        let near = Wanted {
+            models_for: [("checker".to_string(), PathBuf::from("c.gguf"))].into(),
+            ..wanted()
+        };
+        assert!(refused(near).contains("in full"));
         assert!(refused(Wanted {
             profile: String::new(),
             ..wanted()
