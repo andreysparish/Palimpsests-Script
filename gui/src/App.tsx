@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { Backend, Profile, Tools } from "./backend/types";
+import type { Backend, Model, Profile, Tools } from "./backend/types";
 import { t, useLocale, verbatim } from "./i18n";
 import { after, asked, endedWell, fresh, type Run } from "./run/state";
 import { About } from "./ui/About";
+import { Models } from "./ui/Models";
 import { Dialog } from "./ui/Dialog";
 import { day } from "./ui/format";
 import { Icon } from "./ui/Icon";
@@ -12,7 +13,7 @@ import { lastPart, readRecent, withRecent, withoutRecent, writeRecent, type Rece
 import { Problem, whyOf, type Why } from "./ui/Problem";
 import { RunView } from "./ui/RunView";
 
-type View = { is: "new" } | { is: "about" } | { is: "run"; directory: string };
+type View = { is: "new" } | { is: "models" } | { is: "about" } | { is: "run"; directory: string };
 
 const NO_TOOLS: Tools = { pscript: null, pscript_run: null, version: null };
 
@@ -21,6 +22,8 @@ export default function App({ backend }: { backend: Backend }) {
   const [tools, setTools] = useState<Tools | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loadFailed, setLoadFailed] = useState<Why | null>(null);
+  // The catalog of models: kept by the shell, shown here.
+  const [models, setModels] = useState<Model[]>([]);
   // Why a run could not be begun, by its directory: said on its page, whenever that is looked at.
   const [notBegun, setNotBegun] = useState<Record<string, Why>>({});
   // A new run's page is made anew once its run is made: until then what was chosen in it is kept.
@@ -89,6 +92,20 @@ export default function App({ backend }: { backend: Backend }) {
   }, [view]);
 
   useEffect(() => backend.onCloseAsked(() => setClosing("asked")), [backend]);
+
+  useEffect(() => {
+    let current = true;
+    backend
+      .listModels()
+      .then((found) => {
+        if (current) setModels(found);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+    // Asked for again whenever the models are about to be shown or chosen from: a file may have gone.
+  }, [backend, view.is === "models" || view.is === "new"]);
 
   const begin = useCallback(
     async (directory: string) => {
@@ -186,6 +203,16 @@ export default function App({ backend }: { backend: Backend }) {
         <div className="sidebar-foot">
           <button
             type="button"
+            className={view.is === "models" ? "ghost current" : "ghost"}
+            aria-current={view.is === "models" ? "page" : undefined}
+            onClick={() => setView({ is: "models" })}
+          >
+            <Icon name="shield" />
+            {t("app.models")}
+            <span className="count">{models.length}</span>
+          </button>
+          <button
+            type="button"
             className={view.is === "about" ? "ghost current" : "ghost"}
             aria-current={view.is === "about" ? "page" : undefined}
             onClick={() => setView({ is: "about" })}
@@ -211,6 +238,8 @@ export default function App({ backend }: { backend: Backend }) {
         ) : null}
         {tools === null ? (
           <p className="empty">{t("app.loading")}</p>
+        ) : view.is === "models" ? (
+          <Models backend={backend} models={models} onModels={setModels} />
         ) : view.is === "about" ? (
           <About backend={backend} tools={tools} onTools={(found) => void load(found)} />
         ) : view.is === "run" ? (
@@ -241,7 +270,7 @@ export default function App({ backend }: { backend: Backend }) {
                 </div>
               </div>
             ) : null}
-            <NewRun key={wizard} backend={backend} tools={tools} profiles={profiles} onMade={made} />
+            <NewRun key={wizard} backend={backend} tools={tools} profiles={profiles} models={models} onModels={setModels} onMade={made} />
           </div>
         ) : null}
       </main>
