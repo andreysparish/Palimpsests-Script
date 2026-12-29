@@ -130,6 +130,17 @@ against version 1.
   names `.flac`, `.ogg` and `.oga`. The ear has been run with the speech
   library and a model file without weights, not with a model that has
   learned them.
+- A run that takes many files, read as a conversation
+  (`docs/adr/0019-a-run-that-takes-many-files.md`). An actor can be
+  told which messages it answers (`answers`): the rest are heard and
+  are not turns. `pscript init --files N` makes a run that takes up to
+  N files, one after another, and ends when it has answered them all
+  or is asked to. The window
+  makes such runs, shows what was given and what came of it in one
+  place with the models' text read into the page, and gives a word
+  written there to the run as a text file. Each file is answered by
+  itself: nothing of an earlier one is remembered. Tried with the toy
+  models; `pscript profiles` says whether a profile takes text.
 - A catalog of models in the window, and a model for each actor
   (`docs/adr/0018-a-catalog-of-models.md`): model files are added from
   the disk, what kind each is (one that writes, a picture part, one
