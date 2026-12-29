@@ -108,7 +108,7 @@ pub fn is_operator_name(name: &str) -> bool {
 }
 
 /// The name in an answer file: its first line, in UTF-8 or as Windows writes text (UTF-16 with its mark).
-fn name_in(bytes: &[u8]) -> Option<String> {
+pub(crate) fn name_in(bytes: &[u8]) -> Option<String> {
     let text = text_in(bytes)?;
     let name = text.lines().next().unwrap_or("").trim();
     is_operator_name(name).then(|| name.to_string())
