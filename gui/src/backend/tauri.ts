@@ -47,6 +47,7 @@ export const tauri: Backend = {
   files: (directory) => invoke<Files>("list_files", { directory }),
   addFiles: (directory) => invoke<string[]>("add_files", { directory }),
   putDropped: (directory) => invoke<string[]>("put_dropped", { directory }),
+  putNote: (directory, text) => invoke<string>("put_note", { directory, text }),
   readOut: (directory, name) => invoke<Text>("read_out", { directory, name }),
   reveal: (directory, which) => invoke("reveal", { directory, which }),
   verify: (directory) => invoke<string>("verify", { directory }),
