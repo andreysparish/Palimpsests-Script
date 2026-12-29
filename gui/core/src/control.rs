@@ -2,11 +2,13 @@
 //!
 //! A run is a directory: `run.json` says where its journal, its things and
 //! its watchdog's directory are. In the watchdog's directory the run looks
-//! for two files, and the window writes those two and no other: `end` asks
-//! the run to end in order, `stop` is a full stop. The window also says
+//! for three files, and the window writes those three and no other: `end`
+//! asks the run to end in order, `stop` is a full stop, and `resume` asks
+//! it to let go on what is paused. The window also says
 //! whether `stop` or `running` is there, since no run begins while one is.
 
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
@@ -17,6 +19,9 @@ use crate::Failed;
 pub const END_FILE: &str = "end";
 pub const STOP_FILE: &str = "stop";
 pub const RUNNING_FILE: &str = "running";
+pub const RESUME_FILE: &str = "resume";
+/// Under what name the window asks for what was paused to go on: the run records it.
+pub const AS_WINDOW: &str = "window";
 /// A run's description is not read past this.
 const DESCRIPTION_AT_MOST: u64 = 16 << 20;
 
@@ -193,6 +198,28 @@ pub fn full_stop(places: &Places) -> Result<(), Failed> {
     ask(places, STOP_FILE, "stop")
 }
 
+/// Ask the run to let go on what is paused. The file holds who asks,
+/// which the run records; the run removes it when it has heeded it. One
+/// that is there already was not heeded yet, and is left as it is, with
+/// the name it holds: `false` then, `true` if this made the file.
+pub fn set_going(places: &Places) -> Result<bool, Failed> {
+    let failed = |error: std::io::Error| Failed::new("resume", error.to_string());
+    std::fs::create_dir_all(&places.watch).map_err(failed)?;
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(places.watch.join(RESUME_FILE))
+    {
+        Ok(mut made) => made
+            .write_all(format!("{AS_WINDOW}\n").as_bytes())
+            .and_then(|()| made.sync_all())
+            .map(|()| true)
+            .map_err(failed),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(failed(error)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +389,14 @@ mod tests {
                 running: true
             }
         );
+        // What was paused is asked to go on under the window's name, and one not yet heeded is left.
+        assert!(set_going(&places).unwrap());
+        let resume = dir.join("watch").join("resume");
+        assert_eq!(std::fs::read(&resume).unwrap(), b"window\n");
+        std::fs::write(&resume, b"anna\n").unwrap();
+        assert!(!set_going(&places).unwrap());
+        assert_eq!(std::fs::read(&resume).unwrap(), b"anna\n");
+        std::fs::remove_file(&resume).unwrap();
         // Nothing else was written there.
         let mut there: Vec<_> = std::fs::read_dir(dir.join("watch"))
             .unwrap()
