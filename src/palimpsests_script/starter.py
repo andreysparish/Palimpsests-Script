@@ -45,6 +45,9 @@ KEY = "keys/journal.key"
 LANGUAGE = "palimpsests_script.language"
 EYE = "palimpsests_script.eye"
 EAR = "palimpsests_script.ear"
+# How many files a run can be made to take, and how long its actors then wait for the next.
+FILES_AT_MOST = 1000
+WAITS_AT_MOST = 86_400
 
 
 def _root() -> Path:
@@ -62,6 +65,13 @@ def profiles() -> dict[str, dict]:
     return {file.stem: tomllib.loads(file.read_text(encoding="utf-8")) for file in sorted(_root().glob("*.toml"))}
 
 
+def _takes_text(policy: str) -> bool:
+    """Whether a policy lets a text file in from outside."""
+    rules = tomllib.loads(policy).get("allow", {}).get("file_in", [])
+    types = [rule.get("types") for rule in rules if isinstance(rule, dict)]
+    return any("text/markdown" in (kinds if isinstance(kinds, list) else [kinds]) for kinds in types)
+
+
 def listed() -> list[dict]:
     """The profiles there are, as what a program that offers them shows: one table each, in the order of their names.
 
@@ -69,7 +79,8 @@ def listed() -> list[dict]:
     `actors`, their names; `takes_files`, whether files are put in and written out;
     `models`, which kinds of model its actors can be given: one that writes
     (`language`), one that takes pictures (`vision`), one that writes down speech
-    (`speech`); and `kinds`, which of those each actor is given, by its name.
+    (`speech`); `kinds`, which of those each actor is given, by its name; and
+    `takes_text`, whether a text file is among the files it takes.
     """
     kind = {LANGUAGE: "language", EYE: "vision", EAR: "speech"}
     told = []
@@ -84,6 +95,7 @@ def listed() -> list[dict]:
                 "takes_files": "things" in about.get("run", {}),
                 "models": {"language": LANGUAGE in modules, "vision": EYE in modules, "speech": EAR in modules},
                 "kinds": {actor["id"]: kind.get(actor.get("module", LANGUAGE), "") for actor in about["actor"]},
+                "takes_text": _takes_text(about["policy"]),
             }
         )
     return told
@@ -110,6 +122,7 @@ def make(
     eye: tuple[Path, Path] | None = None,
     ear: Path | None = None,
     models_for: dict[str, Path] | None = None,
+    files: int = 1,
 ) -> Path:
     """Make the run in `where`, which is not there yet or is empty. Gives the packed run's file.
 
@@ -117,10 +130,12 @@ def make(
     `eye` is a model that takes pictures, as its two files: the model and what
     makes a picture into what the model takes (`mmproj`). `ear` is a model that
     writes down speech, as its file. `models_for` gives an actor that writes a
-    model of its own, by the actor's name: the others have `model`.
+    model of its own, by the actor's name: the others have `model`. `files` is
+    how many files the run takes in, one after another, before it ends by
+    itself: one, unless told more, in a profile that takes files.
     """
     try:
-        return _make(where, profile, model, n_ctx, beside, eye, ear, models_for)
+        return _make(where, profile, model, n_ctx, beside, eye, ear, models_for, files)
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
 
@@ -134,6 +149,7 @@ def _make(
     eye: tuple[Path, Path] | None = None,
     ear: Path | None = None,
     models_for: dict[str, Path] | None = None,
+    files: int = 1,
 ) -> Path:
     known = profiles()
     if profile not in known:
@@ -147,6 +163,10 @@ def _make(
         model = model.resolve()
         if not model.is_file():
             raise ScriptError(f"{model}: no such file: a model is named by its file")
+    if not 1 <= files <= FILES_AT_MOST:
+        raise ScriptError(f"a run takes from 1 to {FILES_AT_MOST} files, not {files}")
+    if files > 1 and known[profile].get("run", {}).get("things") is None:
+        raise ScriptError(f"the {profile} profile takes no files: how many is not for it to be told")
     own: dict[str, Path] = {}
     for actor, file in (models_for or {}).items():
         writes = [kept["id"] for kept in known[profile]["actor"] if kept.get("module", LANGUAGE) == LANGUAGE]
@@ -186,7 +206,7 @@ def _make(
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
     try:
-        _fill(making, profile, known[profile], model, n_ctx, beside, eye, ear, own)
+        _fill(making, profile, known[profile], model, n_ctx, beside, eye, ear, own, files)
         if where.exists():
             # An empty directory that is there is filled as it is: whoever stands in it stays in it.
             for made in sorted(making.iterdir()):
@@ -213,6 +233,7 @@ def _fill(
     eye: tuple[Path, Path] | None = None,
     ear: Path | None = None,
     own: dict[str, Path] | None = None,
+    files: int = 1,
 ) -> None:
     """Put the run's files into `where`, which is empty, and pack the run."""
     # Which program each actor is, and which files of a model it reads.
@@ -259,6 +280,13 @@ def _fill(
     (where / "policy.toml").write_text(about["policy"], encoding="utf-8", newline="\n")
     for kept in about["actor"]:
         actor, described = kept["id"], dict(kept["told"])
+        if files > 1:
+            # Each actor does for every file what it did for the one, and waits as long as a
+            # run may be left open for the next: such a run is ended by whoever began it.
+            described["turns"] = files * described.get("turns", 1)
+            if "then_hears" in described:
+                described["then_hears"] = files * described["then_hears"]
+            described["wait_s"] = WAITS_AT_MOST
         (where / f"{actor}.toml").write_text(kept["manifest"], encoding="utf-8", newline="\n")
         models[actor] = []
         if modules[actor] == EYE:
