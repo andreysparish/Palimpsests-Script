@@ -13,6 +13,11 @@ interface Props {
   backend: Backend;
   directory: string;
   run: Run;
+  /** Whether the run takes words written here, as a text file. */
+  takesText: boolean;
+  /** What the person wrote to this run, by the name each was given; kept while the window is open. */
+  notes: Record<string, string>;
+  onNote: (name: string, words: string) => void;
   /** Why the run could not be begun, if it could not. */
   notBegun: Why | null;
   /** Begin the run, ask it to end, or stop it in full. Each says why if it could not. */
@@ -22,9 +27,11 @@ interface Props {
   onForget: () => void;
 }
 
-const TONE_ICON: Record<Entry["tone"], string> = { plain: "dot", good: "check", warn: "warn", bad: "cross", quiet: "dot" };
+const TONE_ICON: Record<Entry["tone"], string> = { plain: "dot", good: "check", warn: "warn", bad: "cross", quiet: "dot", mine: "in" };
 // What each mark says, for a reader of the screen: the picture is not read out.
 const TONE_WORD: Partial<Record<Entry["tone"], string>> = { warn: "run.tone.warn", bad: "run.tone.bad" };
+// What is always told of a run read as a conversation, whatever its tone: how it stopped and how it ended.
+const ENDINGS = new Set(["run_ended", "full_stop", "stop_effect"]);
 
 /** How the run stands, in a word and a picture: never by colour alone. */
 function StatusPill({ run }: { run: Run }) {
@@ -86,7 +93,82 @@ function ActorRow({ actor }: { actor: Actor }) {
   );
 }
 
-export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd, onFullStop, onForget }: Props) {
+/** How many letters of what a model wrote are shown in the page before the rest is asked for. */
+const SHOWN_AT_MOST = 900;
+
+/**
+ * What a model wrote, in its place among what happened: read from the run's folder when it
+ * is first shown, and shown as text, whatever is in it.
+ */
+function Answer({
+  backend,
+  directory,
+  name,
+  actor,
+  onAll,
+  onRead,
+}: {
+  backend: Backend;
+  directory: string;
+  name: string;
+  actor: string | null;
+  onAll: () => void;
+  /** Its text has come, and it is taller than it was. */
+  onRead: () => void;
+}) {
+  const [text, setText] = useState<Text | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    backend
+      .readOut(directory, name)
+      .then((read) => {
+        if (current) setText(read);
+      })
+      .then(() => {
+        if (current) onRead();
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+    // Asked for once for a file: what is done when it has come may change, the file does not.
+  }, [backend, directory, name]);
+  const long = text !== null && (text.cut || text.text.length > SHOWN_AT_MOST);
+  return (
+    <div className="answer">
+      <div className="answer-head">
+        <span className="sr-only">{t("run.theirs")}</span>
+        {actor ? (
+          <span className="chip quiet" lang="en">
+            {verbatim(actor)}
+          </span>
+        ) : null}
+        <span className="answer-name">
+          <Icon name="file" /> {verbatim(name)}
+        </span>
+      </div>
+      {text !== null ? (
+        // What a model wrote is in whatever language it wrote: the page does not say which.
+        <p className="answer-text" lang="">
+          {verbatim(long ? `${text.text.slice(0, SHOWN_AT_MOST)}…` : text.text)}
+        </p>
+      ) : (
+        <p className="hint">{failed ? t("run.answer.unread") : t("run.answer.reading")}</p>
+      )}
+      {long || failed ? (
+        <button type="button" className="link" onClick={onAll}>
+          {t("run.answer.all")}
+          <span className="sr-only"> {verbatim(name)}</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function RunView({ backend, directory, run, takesText, notes, onNote, notBegun, onBegin, onAskToEnd, onFullStop, onForget }: Props) {
   useLocale();
   const [opened, setOpened] = useState<Opened | null>(null);
   const [files, setFiles] = useState<Files>({ into: [], out: [] });
@@ -97,6 +179,12 @@ export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd
   const [checked, setChecked] = useState<{ said: string; held: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
+  // What the person is writing to the run, and what they wrote before, by the name it was given.
+  const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
+  const write = useRef<HTMLTextAreaElement>(null);
+  // The moment, told again each second while the run goes: for saying whether anything is still being done.
+  const [now, setNow] = useState(() => Date.now());
   const log = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
 
@@ -148,10 +236,11 @@ export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd
   }, [refresh, run.writtenOut, run.takenIn.length, run.notTaken.length, run.status]);
 
   // The timeline follows what is newest, unless the person has scrolled back to read.
-  useEffect(() => {
+  const follow = useCallback(() => {
     const list = log.current;
     if (list && atEnd.current) list.scrollTop = list.scrollHeight;
-  }, [run.timeline.length, every]);
+  }, []);
+  useEffect(follow, [follow, run.timeline.length, every]);
 
   const takesFiles = opened?.places.files_in != null;
 
@@ -174,6 +263,32 @@ export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd
     if (!takesFiles) return;
     return backend.onDrop(() => void put(true), setOver);
   }, [backend, put, takesFiles]);
+
+  // What was written is given to the run as a text file, which the shell names.
+  const send = async () => {
+    const words = note.trim();
+    if (words === "" || sending) return;
+    setSending(true);
+    setProblem(null);
+    try {
+      const name = await backend.putNote(directory, words);
+      onNote(name, words);
+      setNote("");
+      await refresh();
+    } catch (error) {
+      fail(error);
+    } finally {
+      setSending(false);
+      // Back where it was written, for the next.
+      write.current?.focus();
+    }
+  };
+
+  useEffect(() => {
+    if (run.status !== "running") return;
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [run.status]);
 
   const act = async (what: () => Promise<void>) => {
     setBusy(true);
@@ -206,7 +321,28 @@ export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd
       }
     });
 
-  const entries = every ? run.timeline : run.timeline.filter((entry) => entry.tone !== "quiet");
+  // A run that takes files is read as a conversation: what was given, what came of it, and
+  // what went wrong. Every step between is there to be shown, and is not shown unasked.
+  const entries = every
+    ? run.timeline
+    : run.timeline.filter((entry) =>
+        takesFiles
+          ? entry.tone === "mine" || entry.file !== null || entry.tone === "warn" || entry.tone === "bad" || ENDINGS.has(entry.kind ?? "")
+          : entry.tone !== "quiet",
+      );
+  // The models are at it: something was given that nothing has come of yet, or the run did
+  // something a moment ago; and no actor is held, which a person would wait on in vain.
+  let last: Entry | undefined;
+  for (let at = run.timeline.length - 1; at >= 0 && last === undefined; at -= 1) {
+    const entry = run.timeline[at]!;
+    if (entry.tone === "mine" || entry.file !== null) last = entry;
+  }
+  const newest = run.timeline.at(-1);
+  const held = run.actors.some((actor) => actor.state === "stopped");
+  const working =
+    takesFiles && run.status === "running" && !held && last !== undefined && (last.tone === "mine" || (newest !== undefined && now - newest.at < 4000));
+  // What was written or given and is not taken in yet: shown at once, as waiting.
+  const waitingIn = files.into.map((file) => file.name).filter((name) => !run.takenIn.includes(name));
   const hidden = run.timeline.length - entries.length;
   // A stop file is in the way: seen in the folder, or made by this run and not looked for since it ended.
   const stopped = !going && (opened?.held.stopped === true || (run.fullStop && lookedFor.current !== "ended"));
@@ -362,7 +498,29 @@ export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd
               <p className="empty">{run.status === "ready" ? t("run.timeline.ready") : t("run.timeline.nothing")}</p>
             ) : (
               <ol>
-                {entries.map((entry) => (
+                {entries.map((entry) =>
+                  entry.tone === "mine" ? (
+                    // What the person gave: on their side, as they gave it.
+                    <li key={entry.id} className="entry mine">
+                      <div className="bubble">
+                        <span className="sr-only">{t("run.mine")} </span>
+                        {notes[String(entry.params.name)] !== undefined ? (
+                          <span className="bubble-text">{verbatim(notes[String(entry.params.name)]!)}</span>
+                        ) : (
+                          <span className="bubble-file">
+                            <Icon name="file" /> {verbatim(String(entry.params.name))}
+                          </span>
+                        )}
+                        <time className="entry-time" dateTime={new Date(entry.at).toISOString()}>
+                          {clock(entry.at)}
+                        </time>
+                      </div>
+                    </li>
+                  ) : takesFiles && entry.file !== null ? (
+                    <li key={entry.id} className="entry theirs">
+                      <Answer backend={backend} directory={directory} name={entry.file} actor={entry.actor} onAll={() => void show(entry.file!)} onRead={follow} />
+                    </li>
+                  ) : (
                   <li key={entry.id} className={`entry ${entry.tone}`}>
                     <time className="entry-time" dateTime={new Date(entry.at).toISOString()}>
                       {clock(entry.at)}
@@ -389,9 +547,38 @@ export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd
                       ) : null}
                     </div>
                   </li>
-                ))}
+                  ),
+                )}
               </ol>
             )}
+            {takesFiles && waitingIn.length > 0 ? (
+              <ul className="pending" aria-label={t("run.pending")}>
+                {waitingIn.map((name) => (
+                  <li key={name} className="entry mine">
+                    <div className="bubble waits">
+                      {notes[name] !== undefined ? (
+                        <span className="bubble-text">{verbatim(notes[name]!)}</span>
+                      ) : (
+                        <span className="bubble-file">
+                          <Icon name="file" /> {verbatim(name)}
+                        </span>
+                      )}
+                      <span className="entry-time">{going ? t("run.pending.going") : t("run.pending.before")}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {working ? (
+              <p className="at-work">
+                <span className="dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                {t("run.working")}
+              </p>
+            ) : null}
           </div>
 
           {takesFiles ? (
@@ -402,14 +589,44 @@ export function RunView({ backend, directory, run, notBegun, onBegin, onAskToEnd
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => event.preventDefault()}
             >
-              <div className="composer-text">
-                <strong>{t("run.files.add.title")}</strong>
+              {takesText ? (
+                <label className="composer-write">
+                  <span className="sr-only">{t("run.note.label")}</span>
+                  <textarea
+                    ref={write}
+                    rows={2}
+                    value={note}
+                    // As many letters as a run reads of a text it is given, in any script.
+                    maxLength={4000}
+                    placeholder={t("run.note.placeholder")}
+                    onChange={(event) => setNote(event.target.value)}
+                    onKeyDown={(event) => {
+                      // Enter gives it; with Shift it is a new line, as in other places where one writes to be answered.
+                      // Not while a letter is being put together from several keys, however the webview says so.
+                      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                        event.preventDefault();
+                        void send();
+                      }
+                    }}
+                  />
+                </label>
+              ) : (
+                <div className="composer-text">
+                  <strong>{t("run.files.add.title")}</strong>
+                </div>
+              )}
+              <div className="composer-actions">
                 <span className="hint">{going ? t("run.files.add.going") : t("run.files.add.before")}</span>
+                <button type="button" onClick={() => void put(false)}>
+                  <Icon name="in" />
+                  {t("run.files.add")}
+                </button>
+                {takesText ? (
+                  <button type="button" className="primary" disabled={sending || note.trim() === ""} onClick={() => void send()}>
+                    {t("run.note.send")}
+                  </button>
+                ) : null}
               </div>
-              <button type="button" onClick={() => void put(false)}>
-                <Icon name="in" />
-                {t("run.files.add")}
-              </button>
             </div>
           ) : null}
         </div>
