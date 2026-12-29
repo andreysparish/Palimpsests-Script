@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { OPENING, afterFile } from "../backend/mock";
+import { OPENING, afterFile, turnFor } from "../backend/mock";
 import type { Told } from "../backend/types";
 import { KEPT_AT_MOST, after, asked, endedWell, fresh, sentence, type Run } from "./state";
 
@@ -21,6 +21,8 @@ describe("a run as the page shows it", () => {
     expect(run.messages).toBe(2);
     expect(run.writtenOut).toBe(2);
     expect(run.takenIn).toEqual(["talk.mp3"]);
+    // What the person gave is told as theirs, where it came among what happened.
+    expect(run.timeline.filter((entry) => entry.tone === "mine").map((entry) => [entry.key, entry.params.name])).toEqual([["said.taken_in", "talk.mp3"]]);
     expect(run.denied + run.waiting).toBe(0);
     // What it said of itself before its first record is kept apart from how it went.
     expect(run.about).toHaveLength(4);
@@ -165,6 +167,16 @@ describe("a run as the page shows it", () => {
     // What is refused may be no actor's.
     expect(sentence("denied", { actor: null, what: "w", reason: "r" })).toMatchObject({ key: "event.denied_unnamed", actor: null });
     expect(sentence("denied", { actor: "a", what: "w", reason: "r" })).toMatchObject({ key: "event.denied", actor: "a" });
+  });
+
+  it("goes on through several files when the run was made to take them", () => {
+    const run = play([...OPENING, ...turnFor("a.mp3", 1), ...turnFor("b.mp3", 2)]);
+    expect(run.status).toBe("running");
+    expect(run.takenIn).toEqual(["a.mp3", "b.mp3"]);
+    // What was given and what came of it, in the order they came.
+    const told = run.timeline.filter((entry) => entry.tone === "mine" || entry.file !== null).map((entry) => entry.file ?? entry.params.name);
+    expect(told).toEqual(["a.mp3", "heard-1.md", "gist-1.md", "b.mp3", "heard-2.md", "gist-2.md"]);
+    expect(run.actors.every((actor) => actor.state === "working")).toBe(true);
   });
 
   it("knows a good ending", () => {
