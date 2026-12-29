@@ -71,8 +71,13 @@ could go wrong. What it can ask of the shell is held to this:
   the shell.
 - It names no file to put into a run. Files come from a dialog the shell
   opens, or from what the system says was dropped on the window.
+- It names no model's file that the person did not add. Models are
+  added to the shell's catalog (`models.json`) from a dialog the shell
+  opens, and what kind each is, is read from the file by the shell
+  (`docs/adr/0018`). The page can ask for one to be taken out of the
+  catalog, which touches no file.
 - A run is made where the shell suggested or the person chose in a
-  dialog, from model files chosen the same way.
+  dialog, from models of the catalog.
 - It names a run by its directory, and the shell opens it only if the
   shell itself made that run (it keeps its own list, `runs.json`, in the
   application's configuration directory), its `run.json` reads as a
