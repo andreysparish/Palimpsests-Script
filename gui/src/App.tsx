@@ -13,6 +13,8 @@ import { lastPart, readRecent, withRecent, withoutRecent, writeRecent, type Rece
 import { Problem, whyOf, type Why } from "./ui/Problem";
 import { RunView } from "./ui/RunView";
 
+const NO_NOTES: Record<string, string> = {};
+
 type View = { is: "new" } | { is: "models" } | { is: "about" } | { is: "run"; directory: string };
 
 const NO_TOOLS: Tools = { pscript: null, pscript_run: null, version: null };
@@ -22,6 +24,8 @@ export default function App({ backend }: { backend: Backend }) {
   const [tools, setTools] = useState<Tools | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loadFailed, setLoadFailed] = useState<Why | null>(null);
+  // What the person wrote to each run, by the name it was given: kept while the window is open.
+  const [notes, setNotes] = useState<Record<string, Record<string, string>>>({});
   // The catalog of models: kept by the shell, shown here.
   const [models, setModels] = useState<Model[]>([]);
   // Why a run could not be begun, by its directory: said on its page, whenever that is looked at.
@@ -248,6 +252,9 @@ export default function App({ backend }: { backend: Backend }) {
             backend={backend}
             directory={view.directory}
             run={runs[view.directory] ?? fresh()}
+            notes={notes[view.directory] ?? NO_NOTES}
+            onNote={(name, words) => setNotes((all) => ({ ...all, [view.directory]: { ...all[view.directory], [name]: words } }))}
+            takesText={profiles.find((one) => one.name === recent.find((run) => run.directory === view.directory)?.profile)?.takes_text === true}
             notBegun={notBegun[view.directory] ?? null}
             onBegin={() => begin(view.directory)}
             onAskToEnd={() => ask(view.directory, "end")}
