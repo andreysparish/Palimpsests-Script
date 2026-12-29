@@ -104,6 +104,80 @@ pub fn list(directory: &Path) -> Result<Vec<Listed>, Failed> {
     Ok(files)
 }
 
+/// A word a person wrote is no longer than this, as bytes.
+pub const NOTE_AT_MOST: usize = 64 << 10;
+
+/// Put what a person wrote into a run's `in`, as a text file. The name it has there.
+///
+/// It is written whole beside `in` and then moved into it, so that a run that looks while it
+/// is being written does not take half of it. `when` is the time, in milliseconds: the file is
+/// named by it, and a name already there is not written over.
+pub fn put_text(files_in: &Path, text: &str, when: u64) -> Result<String, Failed> {
+    let fail = |why: String| Failed::new("put", why);
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(fail("there is nothing written to give the run".to_string()));
+    }
+    if text.len() > NOTE_AT_MOST {
+        return Err(fail(format!(
+            "what is written is longer than {NOTE_AT_MOST} bytes: give it as a file"
+        )));
+    }
+    if text.chars().any(|c| c == '\0') {
+        return Err(fail("what is written is not text".to_string()));
+    }
+    let Some(beside) = files_in.parent() else {
+        return Err(fail("this run takes no files".to_string()));
+    };
+    std::fs::create_dir_all(files_in).map_err(|error| fail(error.to_string()))?;
+    // Under a name of its own, which no other writing of this program or another has.
+    static WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nth = WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let whole = beside.join(format!(".note-{when}-{}-{nth}.tmp", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&whole)
+        .and_then(|mut made| std::io::Write::write_all(&mut made, format!("{text}\n").as_bytes()));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&whole);
+        return Err(fail(error.to_string()));
+    }
+    for n in 1..=999u32 {
+        let name = if n == 1 {
+            format!("note-{when}.md")
+        } else {
+            format!("note-{when} ({n}).md")
+        };
+        let target = files_in.join(&name);
+        // A link to it under the new name, which fails if the name is taken; then its first
+        // name is let go. Where files cannot have two names, it is written under the new one.
+        let put = std::fs::hard_link(&whole, &target).or_else(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(error);
+            }
+            let mut made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)?;
+            std::io::Write::write_all(&mut made, format!("{text}\n").as_bytes())
+        });
+        match put {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&whole);
+                return Ok(name);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                let _ = std::fs::remove_file(&whole);
+                return Err(fail(error.to_string()));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&whole);
+    Err(fail("there are too many notes of that moment".to_string()))
+}
+
 /// Copy a file into a run's `in`, under its own name. The name it has there.
 ///
 /// A file of that name already there is not written over: the copy is given
@@ -389,5 +463,55 @@ mod tests {
                 .why
                 .contains("not a file"));
         }
+    }
+
+    #[test]
+    fn what_a_person_wrote_is_put_in_whole_as_a_text_file() {
+        let dir = std::env::temp_dir().join(format!("pscript-gui-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let files_in = dir.join("things").join("in");
+        assert_eq!(
+            put_text(&files_in, "  What does it say?\n\n", 1_767_000_000).unwrap(),
+            "note-1767000000.md"
+        );
+        assert_eq!(
+            std::fs::read_to_string(files_in.join("note-1767000000.md")).unwrap(),
+            "What does it say?\n"
+        );
+        // A second of the same moment is put beside the first, not over it; and in any language.
+        assert_eq!(
+            put_text(&files_in, "Що тут сказано?", 1_767_000_000).unwrap(),
+            "note-1767000000 (2).md"
+        );
+        assert_eq!(
+            std::fs::read_to_string(files_in.join("note-1767000000 (2).md")).unwrap(),
+            "Що тут сказано?\n"
+        );
+        // Nothing is left beside `in` of the writing.
+        let beside: Vec<_> = std::fs::read_dir(dir.join("things"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, ["in"]);
+        for (text, why) in [
+            ("", "nothing written"),
+            ("  \n ", "nothing written"),
+            ("a\0b", "not text"),
+        ] {
+            assert!(
+                put_text(&files_in, text, 1).unwrap_err().why.contains(why),
+                "{text:?}"
+            );
+        }
+        let long = "x".repeat(NOTE_AT_MOST + 1);
+        assert!(put_text(&files_in, &long, 1)
+            .unwrap_err()
+            .why
+            .contains("longer than"));
+        assert_eq!(
+            put_text(&files_in, &"x".repeat(NOTE_AT_MOST), 2).unwrap(),
+            "note-2.md"
+        );
+        assert_eq!(list(&files_in).unwrap().len(), 3);
     }
 }
