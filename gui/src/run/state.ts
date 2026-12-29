@@ -9,7 +9,8 @@
 import type { Line, Told } from "../backend/types";
 
 export type Status = "ready" | "starting" | "running" | "ending" | "ended";
-export type Tone = "plain" | "good" | "warn" | "bad" | "quiet";
+/** `mine` is what the person gave the run: it is shown on their side of the page. */
+export type Tone = "plain" | "good" | "warn" | "bad" | "quiet" | "mine";
 
 export interface Entry {
   id: number;
@@ -309,7 +310,10 @@ const NOT_TAKEN = /^not taken in: (.+)$/;
 
 function said(run: Run, words: string, at: number): Run {
   const taken = TAKEN.exec(words);
-  if (taken) return { ...run, takenIn: [...run.takenIn, taken[1]!] };
+  if (taken) {
+    const read: Read = { tone: "mine", key: "said.taken_in", params: { name: taken[1]! }, actor: null, file: null };
+    return { ...entry(run, read, null, words, at), takenIn: [...run.takenIn, taken[1]!] };
+  }
   const not = NOT_TAKEN.exec(words);
   if (not) {
     const read: Read = { tone: "warn", key: "said.not_taken", params: { what: not[1]! }, actor: null, file: null };
