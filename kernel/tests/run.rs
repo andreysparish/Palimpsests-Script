@@ -134,7 +134,12 @@ fn a_run_goes_from_its_description_to_a_journal_that_holds() {
     // The same run again continues the same journal, as a second opening, and says less when asked to.
     let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
-    assert_eq!(said.lines().count(), 5, "{said}");
+    assert_eq!(said.lines().count(), 6, "{said}");
+    // An unconfined run says what its `resume` file is worth.
+    assert!(
+        said.contains("sets itself and the others going again"),
+        "{said}"
+    );
     let again = verify_file(&journal).unwrap();
     assert!(again.chain_ok() && again.whole());
     assert_eq!(again.boot_ids.len(), 2);
