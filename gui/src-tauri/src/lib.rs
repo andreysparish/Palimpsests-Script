@@ -14,7 +14,11 @@
 //! - a run is made where this shell suggested or the person chose, from
 //!   models of the catalog (`make_run`);
 //! - files are put into a run from a dialog here (`add_files`) or from what
-//!   the system says was dropped on the window (`put_dropped`);
+//!   the system says was dropped on the window (`put_dropped`); words the
+//!   person wrote on the page are put in as a text file this shell names
+//!   (`put_note`): the page gives those without the person choosing
+//!   anything in a dialog, so they are bounded in length and in how
+//!   often, and the kernel marks them, as every file, as come from outside;
 //! - a run is opened by its directory, which the page does name, and only
 //!   if this shell made that run: the runs made are kept here, in
 //!   `runs.json` beside `programs.json`, and not on the page's word. A
@@ -47,6 +51,9 @@ struct Said {
     pscript_run: Option<PathBuf>,
 }
 
+/// How many times in a minute words written on the page are put into runs.
+const NOTES_A_MINUTE: usize = 30;
+
 #[derive(Default)]
 struct Shell {
     said: Mutex<Said>,
@@ -58,6 +65,8 @@ struct Shell {
     made: Mutex<HashSet<PathBuf>>,
     /// The runs that are going on.
     going: Mutex<HashSet<PathBuf>>,
+    /// When words written on the page were last put into a run: no more than so many a minute.
+    notes: Mutex<Vec<Instant>>,
     /// What was last dropped on the window, as the system said it, and when.
     dropped: Mutex<Option<(Instant, Vec<PathBuf>)>>,
     /// Whether the window is closing because the person said to, with runs going on.
@@ -589,6 +598,37 @@ mod now {
         put(&places, &paths)
     }
 
+    /// Put what the person wrote into a run, as a text file. The page gives the words and
+    /// nothing of where they go: the file is named here, in the run's own place for files.
+    pub(super) fn put_note(
+        app: tauri::AppHandle,
+        directory: String,
+        text: String,
+    ) -> Result<String, Failed> {
+        let places = run_of(&app, &directory)?;
+        let Some(files_in) = &places.files_in else {
+            return Err(Failed::new("put", "this run takes no files"));
+        };
+        let when = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        // No more often than a person writes: a page that went wrong does not fill a run.
+        {
+            let shell = app.state::<Shell>();
+            let mut notes = shell.notes.lock().map_err(|_| spoilt("put"))?;
+            notes.retain(|at| at.elapsed() < Duration::from_secs(60));
+            if notes.len() >= NOTES_A_MINUTE {
+                return Err(Failed::new(
+                    "put",
+                    "that is more than is written in a minute: wait a little",
+                ));
+            }
+            notes.push(Instant::now());
+        }
+        core_files::put_text(files_in, &text, when)
+    }
+
     pub(super) fn read_out(
         app: tauri::AppHandle,
         directory: String,
@@ -752,6 +792,15 @@ async fn put_dropped(app: tauri::AppHandle, directory: String) -> Result<Vec<Str
 }
 
 #[tauri::command]
+async fn put_note(
+    app: tauri::AppHandle,
+    directory: String,
+    text: String,
+) -> Result<String, Failed> {
+    aside(move || now::put_note(app, directory, text)).await?
+}
+
+#[tauri::command]
 async fn read_out(app: tauri::AppHandle, directory: String, name: String) -> Result<Text, Failed> {
     aside(move || now::read_out(app, directory, name)).await?
 }
@@ -839,6 +888,7 @@ pub fn run() {
             list_files,
             add_files,
             put_dropped,
+            put_note,
             read_out,
             reveal,
             verify,
