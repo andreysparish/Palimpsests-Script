@@ -49,7 +49,8 @@ makes a run ready in `my-run/` from a profile (a policy to begin from,
 with its actors: `pair`, `pipeline`, `hierarchy`, `investigation` or
 `documents`; with
 no `--profile` it asks) and begins it. `--model /path/to/model.gguf` makes every actor that
-model, after `pip install ".[native]"`. Without `--start` it says how to
+model, after `pip install ".[native]"`; `--model-for author=/path/to/other.gguf` gives one
+actor that writes a model of its own, and may be given for several. Without `--start` it says how to
 begin the run. Or, from the examples:
 
 ```
