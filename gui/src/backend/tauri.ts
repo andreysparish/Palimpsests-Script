@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
-import type { Backend, Files, Kind, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { Added, Backend, Files, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
 
 interface Carried {
   directory: string;
@@ -23,7 +23,9 @@ export const tauri: Backend = {
   profiles: () => invoke<Profile[]>("profiles"),
   suggestPlace: (profile) => invoke<string>("suggest_place", { profile }),
   chooseDirectory: () => invoke<string | null>("choose_directory"),
-  chooseFile: (kind: Kind) => invoke<string | null>("choose_file", { kind }),
+  listModels: () => invoke<Model[]>("list_models"),
+  addModels: () => invoke<Added>("add_models"),
+  forgetModel: (path) => invoke<Model[]>("forget_model", { path }),
   make: (wanted: Wanted) => invoke<string>("make_run", { wanted }),
   open: (directory) => invoke<Opened>("open_run", { directory }),
   async begin(directory, tell) {
