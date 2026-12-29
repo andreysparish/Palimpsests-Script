@@ -515,6 +515,12 @@ mod now {
         control::full_stop(&going_places(&app, &directory, "stop")?)
     }
 
+    /// Ask a run that goes on to let go on what is paused. A run that does not go on is
+    /// not asked: the file would be there for nobody. False if one was there already.
+    pub(super) fn set_going(app: tauri::AppHandle, directory: String) -> Result<bool, Failed> {
+        control::set_going(&going_places(&app, &directory, "resume")?)
+    }
+
     pub(super) fn list_files(app: tauri::AppHandle, directory: String) -> Result<Files, Failed> {
         let places = run_of(&app, &directory)?;
         let list = |dir: &Option<PathBuf>| {
@@ -777,6 +783,11 @@ async fn full_stop(app: tauri::AppHandle, directory: String) -> Result<(), Faile
 }
 
 #[tauri::command]
+async fn set_going(app: tauri::AppHandle, directory: String) -> Result<bool, Failed> {
+    aside(move || now::set_going(app, directory)).await?
+}
+
+#[tauri::command]
 async fn list_files(app: tauri::AppHandle, directory: String) -> Result<Files, Failed> {
     aside(move || now::list_files(app, directory)).await?
 }
@@ -885,6 +896,7 @@ pub fn run() {
             begin,
             ask_to_end,
             full_stop,
+            set_going,
             list_files,
             add_files,
             put_dropped,
