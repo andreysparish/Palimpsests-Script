@@ -389,8 +389,19 @@ def _init(args: argparse.Namespace) -> int:
     beside = Path(program).resolve().parent if program is not None else None
     eye = (Path(args.vision_model), Path(args.mmproj)) if args.vision_model else None
     ear = Path(args.speech_model) if args.speech_model else None
-    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside, eye, ear)
-    print(f"made {packed.parent}: the {profile} profile, {'the toy model' if model is None else model}")
+    own: dict[str, Path] = {}
+    for given in args.model_for or []:
+        actor, equals, file = given.partition("=")
+        if not actor or not equals or not file or actor in own:
+            raise ScriptError(f"--model-for {given}: it is an actor's name, `=`, and a model's file; once for an actor")
+        own[actor] = Path(file)
+    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside, eye, ear, own)
+    others = "the toy model" if model is None else str(model)
+    print(
+        f"made {packed.parent}: the {profile} profile, {others if not own else others + ' for those not named below'}"
+    )
+    for actor, file in own.items():
+        print(f"{actor} has a model of its own: {file.resolve()}")
     if eye is not None:
         print(f"what looks is {eye[0]}, with {eye[1]}")
     if ear is not None:
@@ -535,6 +546,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_cmd.add_argument("directory", help="where the run is made: not there yet, or empty")
     init_cmd.add_argument("--profile", help="which profile (asked for if not given and someone is there to ask)")
     init_cmd.add_argument("--model", help="a model in a GGUF file, for every actor (default: the toy model)")
+    init_cmd.add_argument(
+        "--model-for",
+        action="append",
+        metavar="ACTOR=FILE",
+        help="a model in a GGUF file for one actor that writes, in place of --model; may be given for several",
+    )
     init_cmd.add_argument("--n-ctx", type=int, default=4096, help="how many tokens the model holds at once")
     init_cmd.add_argument("--vision-model", help="a model that takes pictures, in a GGUF file, for an actor that looks")
     init_cmd.add_argument("--mmproj", help="the file that goes with --vision-model (its mmproj GGUF file)")
