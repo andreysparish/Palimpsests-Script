@@ -205,9 +205,10 @@ Both have the same parts:
   it is held against it. Events of a version this program does not have,
   those written before the first release among them, are counted and not
   judged.
-- While a run goes on, an operator can stop everything (the `stop` file)
-  or ask the run to end in order (the `end` file), and nothing else: no
-  approving of a held message, no stopping or resuming of one actor, no
+- While a run goes on, an operator can stop everything (the `stop` file),
+  ask the run to end in order (the `end` file), let go on every actor that
+  is paused (the `resume` file) and answer what is held, and nothing
+  else: no stopping or resuming of one actor alone, no
   repair of the journal. A run whose journal fails is ended. A run that
   did not end in order (the journal failed, its program was ended, the
   machine lost power) leaves the file `running`, and no run begins there
