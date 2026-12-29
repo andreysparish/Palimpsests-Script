@@ -6,6 +6,16 @@ The profile of events is at version 2 while this is worked on, and is not
 fixed until the next release; a journal of version 1 is still read
 against version 1.
 
+- What is paused is set going again by a person
+  (`docs/adr/0020-set-going-again.md`). A run looks for a file `resume`
+  in its watchdog's directory, beside `end` and `stop`: it holds who
+  asks, and every actor that was paused, holding or switched then goes
+  on, whatever set it so, with what was counted against it counted
+  afresh, each recorded with that name (`resumed`, an event the profile
+  had). Before, a run in which a budget paused an actor could only be
+  ended. A run whose actors are not confined says as it begins that one
+  of them could write the file. The window shows which actors are paused
+  and by what, and has a button for it; it asks under the name `window`.
 - Things: bytes the kernel knows by their SHA-256, a media type and a size
   (`docs/adr/0007-things.md`). A rule of the policy says who may have what
   kept (`[[allow.thing]]`); a field of a schema can take a thing (`thing`,
