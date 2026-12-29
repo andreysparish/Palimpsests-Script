@@ -52,6 +52,9 @@
 //! when a run begins. An actor that is not confined can make the file, as
 //! it can make the `stop` file.
 //!
+//! An actor that a rule paused is set going again by the `resume` file in
+//! the same directory, which holds who asks: see `again`.
+//!
 //! While a run goes on, the file `running` is in that directory. It is made
 //! before any actor is started and removed when the run has come to an end
 //! it can tell of: every process ended, a full stop with the `stop` file
@@ -1094,6 +1097,14 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         return Ended::Refused;
     }
     let _ = fs::remove_file(&end_file).or_else(|_| fs::remove_dir(&end_file));
+    let mut resume = crate::again::Resume::new(&plan.watch.dir);
+    resume.clear();
+    if !plan.confined {
+        say(format!(
+            "the actors' processes are not confined: one that writes {} sets itself and the others going again, under any name",
+            resume.file().display()
+        ));
+    }
     // Nothing was started: the mark is taken back, unless the journal is
     // what failed, which is for someone to look at.
     let unmark = |journal_failed: bool| {
@@ -1189,6 +1200,43 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             }
             _ => {}
         }
+        // Asked to let go on what is paused: by whoever the file names, and on the record.
+        // A run that is being stopped or asked to end sets nothing going.
+        if !stopped() && !crate::watch::present(&end_file) {
+            for said in resume.take_said() {
+                say(said);
+            }
+            if let Some(operator) = resume.asked() {
+                let standing = |broker: &Broker<_>| -> Vec<(String, &'static str)> {
+                    let states = broker.kernel().states();
+                    states
+                        .map(|(id, state)| (id.to_string(), state.name()))
+                        .collect()
+                };
+                let before = standing(&broker);
+                let done = broker.operator_resume(&operator, ALL);
+                let now = standing(&broker);
+                let going: Vec<String> = before
+                    .iter()
+                    .zip(&now)
+                    .filter(|(was, is)| was.1 != is.1)
+                    .map(|(was, _)| format!("{} (was {})", was.0, was.1))
+                    .collect();
+                let by = format!(
+                    "asked to go on by {}, as {operator}",
+                    resume.file().display()
+                );
+                say(match (done, going.is_empty()) {
+                    (Ok(()), true) => format!("{by}: no actor was paused, and nothing is changed"),
+                    (Ok(()), false) => format!("{by}: running again: {}", going.join(", ")),
+                    (Err(error), true) => format!("{by}: {error}; nothing is changed"),
+                    (Err(error), false) => {
+                        format!("{by}: {error}; running again: {}", going.join(", "))
+                    }
+                });
+                resume.heeded();
+            }
+        }
         if !crate::watch::present(&end_file) {
             continue;
         }
@@ -1246,6 +1294,11 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             "the journal could not be written: {}. The run is ended",
             plan.journal.display()
         ));
+    }
+    // Nor is a wish to go on that this run did not come to heed.
+    resume.clear();
+    for said in resume.take_said() {
+        say(said);
     }
     // A wish to end that was heeded is not one for the next run.
     if crate::watch::present(&end_file) {
