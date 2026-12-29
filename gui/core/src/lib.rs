@@ -18,6 +18,7 @@ pub mod control;
 pub mod files;
 pub mod line;
 pub mod make;
+pub mod models;
 pub mod run;
 pub mod tools;
 
