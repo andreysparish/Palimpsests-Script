@@ -4,7 +4,7 @@
 about = "the journal of an earlier run is put in, an analyst reads it as text and writes what it finds, a reviewer who has not seen the journal says what in the finding is not clear: both leave the run as files"
 
 # What is said when the run has been made.
-then = "put one journal (a .pala file) into things/in, before the run begins or while it goes: the finding and what the reviewer said of it are written into things/out. One journal a run: a second is not read"
+then = "put one journal (a .pala file) into things/in, before the run begins or while it goes: the finding and what the reviewer said of it are written into things/out. One journal a run, and a second is not read, unless the run was made to take more (`pscript init --files`)"
 
 policy = '''
 # A journal of an earlier run, put into `things/in`, is made into text by a
@@ -13,7 +13,8 @@ policy = '''
 # journal, says what in the finding is not clear. Both also leave the run
 # as files. Neither can do anything else.
 #
-# One journal a run: the analyst answers the first that comes and no other.
+# One journal a run, unless the run is made to take more: the analyst answers the
+# first that comes and no other, or as many as it was made for, each by itself.
 version = 1
 
 [schema."journal/1"]
@@ -116,6 +117,9 @@ fields = { text = "str" }
 # asked to write again: by then it holds neither the journal nor what it wrote.
 turns = 1
 then_hears = 1
+# Only what comes in from outside is its to answer: what is said back of its answer is
+# heard, so that a run made to take several files does not go round in a circle.
+answers = ["journal/1"]
 max_tokens = 300
 max_text = 2000
 # Which field of what it is handed names a thing, and how many letters of the thing it
