@@ -4,7 +4,7 @@
 about = "a recording is put in (WAV, MP3, FLAC or Ogg Vorbis, up to ten minutes), an ear is given its samples and writes down what is said in it, a writer who has not heard it writes what it comes to in a few lines: both leave the run as files"
 
 # What is said when the run has been made.
-then = "put one recording (.wav, .mp3, .flac or .ogg, no longer than ten minutes) into things/in, before the run begins or while it goes: what the ear wrote down and the writer's few lines are written into things/out. One recording a run: a second is not listened to. It needs the miniaudio library (pip install \"palimpsests-script[sound]\"): without it no recording is taken in. As it comes the ear is the toy model, which hears how loud a sound is and nothing else: a model that writes down speech is named with --speech-model"
+then = "put one recording (.wav, .mp3, .flac or .ogg, no longer than ten minutes) into things/in, before the run begins or while it goes: what the ear wrote down and the writer's few lines are written into things/out. One recording a run, and a second is not listened to, unless the run was made to take more (`pscript init --files`). It needs the miniaudio library (pip install \"palimpsests-script[sound]\"): without it no recording is taken in. As it comes the ear is the toy model, which hears how loud a sound is and nothing else: a model that writes down speech is named with --speech-model"
 
 policy = '''
 # A recording put into `things/in` is taken apart by a program of its
@@ -15,7 +15,8 @@ policy = '''
 # a few lines. Both also leave the run as files. Neither can do anything
 # else.
 #
-# One recording a run: the ear answers the first that comes and no other.
+# One recording a run, unless the run is made to take more: the ear answers the
+# first that comes and no other, or as many as it was made for, each by itself.
 version = 1
 
 [schema."sound/1"]
@@ -122,6 +123,9 @@ field = "text"
 # It answers the recording, and hears the few lines the writer made of its answer.
 turns = 1
 then_hears = 1
+# Only what comes in from outside is its to answer: what is said back of its answer is
+# heard, so that a run made to take several files does not go round in a circle.
+answers = ["sound/1"]
 # Ten minutes in stretches of thirty seconds, and as many letters as are spoken in them and more.
 max_windows = 20
 max_text = 16000
