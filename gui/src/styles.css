@@ -173,6 +173,15 @@ button:disabled {
   opacity: 0.55;
 }
 
+/* Pressed and waiting: it stays where the keyboard is and says what it waits for, and does nothing. */
+button[aria-disabled="true"] {
+  cursor: progress;
+}
+
+button[aria-disabled="true"]:hover {
+  background: inherit;
+}
+
 button.primary {
   border-color: var(--accent);
   background: var(--accent);
