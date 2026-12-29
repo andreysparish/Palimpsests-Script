@@ -37,6 +37,8 @@ export interface Actor {
   state: ActorState;
   /** What its process ended with, or how it was stopped, in the run's words. */
   reason: string | null;
+  /** What set it aside, in the run's words (a budget, a signal, someone's request), while it is set aside. */
+  cause: string | null;
   readsUntrusted: boolean;
   sent: number;
 }
@@ -246,6 +248,7 @@ function event(run: Run, kind: string, body: Record<string, unknown>, at: number
           cls: text(body.class),
           state: "working",
           reason: null,
+          cause: null,
           readsUntrusted: body.reads_untrusted === true,
           sent: 0,
         };
@@ -282,12 +285,14 @@ function event(run: Run, kind: string, body: Record<string, unknown>, at: number
       next = {
         ...next,
         actors: withActor(next, id, (actor) =>
-          text(body.state) === "running" ? { ...actor, state: "working", reason: null } : { ...actor, state: "stopped", reason: text(body.state) },
+          text(body.state) === "running"
+            ? { ...actor, state: "working", reason: null, cause: null }
+            : { ...actor, state: "stopped", reason: text(body.state), cause: text(body.cause) || null },
         ),
       };
       break;
     case "resumed":
-      next = { ...next, actors: withActor(next, id, (actor) => ({ ...actor, state: "working", reason: null })) };
+      next = { ...next, actors: withActor(next, id, (actor) => ({ ...actor, state: "working", reason: null, cause: null })) };
       break;
     case "actor_exit": {
       const reason = text(body.reason);
