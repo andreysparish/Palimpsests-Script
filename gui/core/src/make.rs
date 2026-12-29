@@ -32,6 +32,9 @@ pub struct Profile {
     /// Which kind of model each actor is given, by its name: `language`, `vision` or `speech`.
     #[serde(default)]
     pub kinds: BTreeMap<String, String>,
+    /// Whether a text file is among the files it takes.
+    #[serde(default)]
+    pub takes_text: bool,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +107,9 @@ pub struct Wanted {
     /// A model of its own for an actor that writes, by the actor's name, in place of `model`.
     #[serde(default)]
     pub models_for: BTreeMap<String, PathBuf>,
+    /// How many files the run takes in, one after another. None: one.
+    #[serde(default)]
+    pub files: Option<u32>,
 }
 
 /// The arguments `pscript` is given to make this run.
@@ -164,6 +170,13 @@ pub fn arguments(wanted: &Wanted, pscript_run: &Path) -> Result<Vec<std::ffi::Os
         given.push(file);
         args.push("--model-for".into());
         args.push(given);
+    }
+    if let Some(files) = wanted.files {
+        if !(1..=1000).contains(&files) {
+            return Err(Failed::new("make", "a run takes from 1 to 1000 files"));
+        }
+        args.push("--files".into());
+        args.push(files.to_string().into());
     }
     if let Some(n_ctx) = wanted.n_ctx {
         if !(256..=10_000_000).contains(&n_ctx) {
@@ -329,6 +342,21 @@ mod tests {
             ..wanted()
         };
         assert!(refused(near).contains("in full"));
+        // How many files it takes, said only when it is said.
+        assert!(!told(&wanted()).iter().any(|arg| arg == "--files"));
+        let many = told(&Wanted {
+            files: Some(100),
+            ..wanted()
+        });
+        let at = many.iter().position(|arg| arg == "--files").unwrap();
+        assert_eq!(many[at + 1], "100");
+        for files in [0, 1001] {
+            assert!(refused(Wanted {
+                files: Some(files),
+                ..wanted()
+            })
+            .contains("from 1 to 1000"));
+        }
         assert!(refused(Wanted {
             profile: String::new(),
             ..wanted()
