@@ -50,7 +50,9 @@ with its actors: `pair`, `pipeline`, `hierarchy`, `investigation` or
 `documents`; with
 no `--profile` it asks) and begins it. `--model /path/to/model.gguf` makes every actor that
 model, after `pip install ".[native]"`; `--model-for author=/path/to/other.gguf` gives one
-actor that writes a model of its own, and may be given for several. Without `--start` it says how to
+actor that writes a model of its own, and may be given for several. `--files 20`, in a
+profile that takes files, makes a run that takes up to twenty, one after another: it ends when it has answered
+them all, or when it is asked to (`touch my-run/watch/end`). Without `--start` it says how to
 begin the run. Or, from the examples:
 
 ```
