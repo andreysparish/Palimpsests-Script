@@ -43,6 +43,7 @@ export const tauri: Backend = {
     }
   },
   askToEnd: (directory) => invoke("ask_to_end", { directory }),
+  setGoing: (directory) => invoke("set_going", { directory }),
   fullStop: (directory) => invoke("full_stop", { directory }),
   files: (directory) => invoke<Files>("list_files", { directory }),
   addFiles: (directory) => invoke<string[]>("add_files", { directory }),
