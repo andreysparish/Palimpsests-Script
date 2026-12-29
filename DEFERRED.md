@@ -445,9 +445,13 @@ after the fact.
   the lock files of the shell's crates and of the page's packages in
   the repository; answering what
   a run holds from the window; the topology, stops and budgets as
-  pictures; a run page that goes on like a conversation (many files a
-  run, what came of each in the same place, a word typed by the
-  person); bringing a model from the network as a policy of its own;
+  pictures; a conversation that remembers what was said before (each
+  file is answered by itself); one paused actor set going alone, and not
+  all that are paused; the files a run looks for in its watchdog's
+  directory (`resume`, `stop`, the answers to what is held) opened so
+  that nothing put in their place a moment later is read or waited on;
+  a record of a `resume` that found nothing paused; budgets that fit a run of many files, so that a
+  person is not asked to let it go on for what is no fault; bringing a model from the network as a policy of its own;
   whether a model fits in memory; opening a run the window did not
   make; tests of the page in
   a browser as part of CI; macOS; a reader of the screen listened to;
