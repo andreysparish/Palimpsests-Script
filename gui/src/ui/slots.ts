@@ -60,6 +60,9 @@ export function picked(profile: Profile, picks: Picks, key: string, file: string
   return next;
 }
 
+/** How many files a run made here takes before it ends by itself. */
+export const FILES = 200;
+
 /** How many tokens a run's models are asked to hold at once, unless told otherwise. */
 const HOLDS = 4096;
 
@@ -97,6 +100,8 @@ export function wantedOf(profile: Profile | null, directory: string, picks: Pick
       [of("*"), of("vision"), ...Object.values(own)].flatMap((file) => models.find((model) => model.path === file)?.context ?? []),
     ),
     models_for: own,
+    // A run that takes files takes them one after another, as a conversation goes, until it is ended.
+    files: profile.takes_files ? FILES : null,
   };
 }
 
