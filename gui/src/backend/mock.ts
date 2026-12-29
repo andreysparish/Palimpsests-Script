@@ -5,7 +5,7 @@
  * done; the page says so while it is used.
  */
 
-import type { Backend, Files, Listed, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { Backend, Files, Listed, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
 
 export const PROFILES: Profile[] = [
   {
@@ -16,6 +16,7 @@ export const PROFILES: Profile[] = [
     actors: ["reader", "checker"],
     takes_files: true,
     models: { language: true, vision: false, speech: false },
+    kinds: { reader: "language", checker: "language" },
   },
   {
     name: "pair",
@@ -24,6 +25,7 @@ export const PROFILES: Profile[] = [
     actors: ["author", "checker"],
     takes_files: false,
     models: { language: true, vision: false, speech: false },
+    kinds: { author: "language", checker: "language" },
   },
   {
     name: "pictures",
@@ -33,6 +35,7 @@ export const PROFILES: Profile[] = [
     actors: ["eye", "writer"],
     takes_files: true,
     models: { language: true, vision: true, speech: false },
+    kinds: { eye: "vision", writer: "language" },
   },
   {
     name: "sound",
@@ -42,6 +45,7 @@ export const PROFILES: Profile[] = [
     actors: ["ear", "writer"],
     takes_files: true,
     models: { language: true, vision: false, speech: true },
+    kinds: { ear: "speech", writer: "language" },
   },
 ];
 
@@ -103,6 +107,7 @@ export function mock(pace = 350, found = true): Backend {
   const made = new Map<string, Wanted>();
   const going = new Map<string, Going>();
   let drops: (() => void)[] = [];
+  let models: Model[] = [];
   // Where a full stop was made: its file stays until a person removes it.
   const stopped = new Set<string>();
   let clock = 1_767_000_000_000;
@@ -176,7 +181,24 @@ export function mock(pace = 350, found = true): Backend {
     },
     suggestPlace: async (profile) => `/home/you/Palimpsests Scriptor/${profile}-1`,
     chooseDirectory: async () => "/home/you/Palimpsests Scriptor/chosen",
-    chooseFile: async (kind) => `/home/you/models/${kind}.gguf`,
+    listModels: async () => models,
+    async addModels() {
+      // What a person might pick: three models, and a file that is not one.
+      const picked: Model[] = [
+        { path: "/home/you/models/gemma-3-4b-it-Q4_K_M.gguf", name: "Gemma 3 4B It", kind: "language", bytes: 2_489_757_856, architecture: "gemma3", context: 131072 },
+        { path: "/home/you/models/mmproj-gemma-3-4b-it-f16.gguf", name: "mmproj-gemma-3-4b-it-f16", kind: "projector", bytes: 851_251_104, architecture: "clip", context: null },
+        { path: "/home/you/models/ggml-small.bin", name: "ggml-small", kind: "speech", bytes: 487_601_967, architecture: "whisper", context: null },
+        { path: "/home/you/models/qwen2.5-1.5b-instruct-q4_k_m.gguf", name: "Qwen2.5 1.5B Instruct", kind: "language", bytes: 1_117_320_736, architecture: "qwen2", context: 32768 },
+      ];
+      const first = models.length === 0;
+      for (const one of picked) if (!models.some((other) => other.path === one.path)) models = [...models, one];
+      models = [...models].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+      return { models, refused: first ? ["/home/you/models/notes.txt: not a model in a form known here (GGUF, or whisper.cpp's)"] : [] };
+    },
+    async forgetModel(path) {
+      models = models.filter((one) => one.path !== path);
+      return models;
+    },
     async make(wanted) {
       if (made.has(wanted.directory)) {
         throw { what: "make", why: `${wanted.directory}: it is there, and is not an empty directory: name another` };
