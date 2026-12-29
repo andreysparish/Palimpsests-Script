@@ -77,7 +77,7 @@
   "run.checked.held": "The journal holds: every record is in its place.",
   "run.checked.failed": "The journal did not pass the check.",
   "run.timeline": "What is happening",
-  "run.timeline.every": "Show every record",
+  "run.timeline.every": "Show every step",
   "run.timeline.hidden": {
     "one": "{n} more",
     "other": "{n} more"
@@ -89,8 +89,8 @@
   "run.entry.record": "Record",
   "run.file.read": "Read",
   "run.files.add.title": "Give the run a file",
-  "run.files.add.before": "Drop a file here, or choose one. It is taken in when the run begins.",
-  "run.files.add.going": "Drop a file here, or choose one. The run takes it in as its rules allow.",
+  "run.files.add.before": "Drop a file anywhere on the window, or add one. It is taken in when the run begins.",
+  "run.files.add.going": "Drop a file anywhere on the window, or add one.",
   "run.files.add": "Add file…",
   "run.files.out": "Written out",
   "run.files.out.none": "Nothing has been written out yet.",
@@ -259,5 +259,18 @@
   "new.slot.looks.alone": "Model that looks at pictures",
   "new.slot.projector.alone": "Its picture part (the mmproj file that comes with the model)",
   "new.slot.listens.alone": "Model that turns speech into text",
-  "models.embedder.note": "A model for search by meaning is kept in the catalog, but no run made here uses one yet."
+  "models.embedder.note": "A model for search by meaning is kept in the catalog, but no run made here uses one yet.",
+  "said.taken_in": "You gave the run {name}.",
+  "run.mine": "You gave:",
+  "run.working": "The models are at work on it…",
+  "run.answer.reading": "Reading what was written…",
+  "run.answer.unread": "This is not text that can be shown here.",
+  "run.answer.all": "Show all of it",
+  "run.note.label": "Write to the run",
+  "run.note.placeholder": "Write to the run, or add a file…",
+  "run.note.send": "Send",
+  "run.theirs": "Answer:",
+  "run.pending": "Given, and not taken in yet",
+  "run.pending.going": "waiting to be taken in",
+  "run.pending.before": "taken in when the run begins"
 }
