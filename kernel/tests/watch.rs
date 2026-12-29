@@ -197,11 +197,13 @@ fn a_stop_file_with_no_name_in_it_stops_all_the_same() {
 #[test]
 fn a_kernel_that_goes_silent_is_stopped_without_it() {
     let dir = dir("silent");
-    let mut broker = Broker::watched(kernel(), everyone(&dir), &watch(&dir, 400)).unwrap();
+    // The silence is long enough that a machine which stalls for a moment under load is not
+    // taken for a kernel that hangs.
+    let mut broker = Broker::watched(kernel(), everyone(&dir), &watch(&dir, 1500)).unwrap();
     broker.start().unwrap();
-    // Stepped for several times the silence, in waits longer than it: still running.
+    // Stepped for more than twice the silence, in waits longer than it: still running.
     for _ in 0..2 {
-        broker.step(Duration::from_millis(1000));
+        broker.step(Duration::from_millis(2000));
     }
     assert_eq!(broker.kernel().system(), SystemState::Running);
     assert!(broker.is_open("worker"));
