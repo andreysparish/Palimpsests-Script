@@ -368,6 +368,24 @@ input[type="text"] {
   color: var(--warn);
 }
 
+/* How many there are, beside the name of the page that lists them. */
+.count {
+  margin-inline-start: auto;
+  color: var(--dim);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A model is chosen from a list that is as wide as the row lets it be, and no wider than the page. */
+.row-actions select {
+  max-width: min(100%, 24rem);
+}
+
+.page.models .actions,
+.step .actions {
+  margin-block: calc(var(--step) * 1.5);
+}
+
 main {
   min-width: 0;
   overflow-y: auto;
