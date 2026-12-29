@@ -143,6 +143,8 @@ export interface Backend {
   begin(directory: string, tell: (told: Told) => void): Promise<void>;
   askToEnd(directory: string): Promise<void>;
   fullStop(directory: string): Promise<void>;
+  /** Ask the run to let go on what is paused. False if a request was there already, not heeded yet. */
+  setGoing(directory: string): Promise<boolean>;
   files(directory: string): Promise<Files>;
   /** Ask the person for files and put them into the run. The names they have there. */
   addFiles(directory: string): Promise<string[]>;
