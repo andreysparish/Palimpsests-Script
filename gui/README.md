@@ -70,7 +70,10 @@ could go wrong. What it can ask of the shell is held to this:
   shell, or chosen by the person in the system's own dialog, opened by
   the shell.
 - It names no file to put into a run. Files come from a dialog the shell
-  opens, or from what the system says was dropped on the window.
+  opens, or from what the system says was dropped on the window. Words
+  written on the page are put into a run as a text file that the shell
+  names. No dialog stands between the page and the run for these, so
+  they are bounded: 64 KiB each, thirty in a minute.
 - It names no model's file that the person did not add. Models are
   added to the shell's catalog (`models.json`) from a dialog the shell
   opens, and what kind each is, is read from the file by the shell
