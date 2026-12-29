@@ -259,6 +259,7 @@ export default function App({ backend }: { backend: Backend }) {
             onBegin={() => begin(view.directory)}
             onAskToEnd={() => ask(view.directory, "end")}
             onFullStop={() => ask(view.directory, "stop")}
+            onSetGoing={() => backend.setGoing(view.directory)}
             onForget={() => forget(view.directory)}
           />
         ) : null}
