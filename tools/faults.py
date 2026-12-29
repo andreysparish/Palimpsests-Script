@@ -24,6 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from faults_again import AGAIN
 from faults_embed import EMBED
 from faults_files import FILES
 from faults_held import HELD
@@ -1054,6 +1055,7 @@ FAULTS = [
     *OUT,
     *VOUCH,
     *EMBED,
+    *AGAIN,
 ]
 
 
@@ -1079,7 +1081,10 @@ NEAREST = {
         "embed",
     ],
     "watch": ["--test", "watch"],
+    "again": ["--lib", "--test", "resume"],
     "run": [
+        "--test",
+        "resume",
         "--test",
         "held",
         "--test",
