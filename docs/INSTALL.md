@@ -88,7 +88,7 @@ is not English or whose user's name is not in Latin letters:
 
 ## Stopping a run
 
-Both are files in the watchdog's directory of the run (`watch` in the
+They are files in the watchdog's directory of the run (`watch` in the
 examples).
 
 - `stop`: a full stop. Every actor's process is ended, by the watchdog and
@@ -99,6 +99,28 @@ examples).
 - `end`: the run is asked to end in order. Every actor is stopped on the
   record, the processes are ended, the file is removed, and the run ends
   with 6. Nothing holds the next run off.
+- `resume`: every actor that is paused, holding or switched goes on,
+  whatever set it so (a budget that was overrun, a signal, another
+  actor's request that a rule heeded), with all that was counted against
+  it counted afresh. The fallback and the operators' actors are not
+  reached; an actor that was stopped or killed stays so, and a full stop
+  is not undone by it. The file holds who asks, on its first line: a
+  name of 1 to 64 of the letters a to z and A to Z, digits and `. _ - @`
+  (`echo anna > my-run/watch/resume`). Each actor set going is recorded
+  with that name (`resumed`), and the run says which they were; a file
+  that finds nothing paused leaves no record. A file with no such name
+  in it, or with a name the run itself acts under (`end-file`,
+  `stop-file`), is heeded under the name `resume-file`. It is heeded a
+  moment after it was last changed and is then removed; one left from
+  before is removed as a run begins, and a run that is being stopped or
+  asked to end heeds none.
+
+A name in a file is a word: nothing proves who wrote it. `end` and
+`stop` can only end a run; `resume` lifts what the policy did. An actor
+that is not confined could make the file itself and so set itself going
+again, each time on the record but under any name: a run whose actors
+are not confined says so as it begins. A confined actor is given nothing
+of that directory.
 
 However a run ends, its last record in the journal says how (`run_ended`:
 `done`, `actor-failed`, `asked` or `full-stop`), and which actors were
