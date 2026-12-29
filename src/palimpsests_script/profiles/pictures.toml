@@ -4,7 +4,7 @@
 about = "a picture is put in (PNG, JPEG, WebP or GIF), an eye is given its pixels and says what is in it, a writer who has not seen the picture writes a caption from that: both leave the run as files"
 
 # What is said when the run has been made.
-then = "put one picture (.png, .jpg, .jpeg, .webp or .gif) into things/in, before the run begins or while it goes: what the eye said of it and the writer's caption are written into things/out. One picture a run: a second is not looked at. It needs the Pillow library (pip install \"palimpsests-script[image]\"): without it no picture is taken in. As it comes the eye is the toy model, which sees colour and nothing else: a model that takes pictures is named with --vision-model and --mmproj"
+then = "put one picture (.png, .jpg, .jpeg, .webp or .gif) into things/in, before the run begins or while it goes: what the eye said of it and the writer's caption are written into things/out. One picture a run, and a second is not looked at, unless the run was made to take more (`pscript init --files`). It needs the Pillow library (pip install \"palimpsests-script[image]\"): without it no picture is taken in. As it comes the eye is the toy model, which sees colour and nothing else: a model that takes pictures is named with --vision-model and --mmproj"
 
 policy = '''
 # A picture put into `things/in` is taken apart by a program of its own
@@ -14,7 +14,8 @@ policy = '''
 # is not shown the picture, writes a caption from what the eye said. Both
 # also leave the run as files. Neither can do anything else.
 #
-# One picture a run: the eye answers the first that comes and no other.
+# One picture a run, unless the run is made to take more: the eye answers the
+# first that comes and no other, or as many as it was made for, each by itself.
 version = 1
 
 [schema."picture/1"]
@@ -122,6 +123,9 @@ field = "text"
 # It answers the picture, and hears the caption the writer made of its answer.
 turns = 1
 then_hears = 1
+# Only what comes in from outside is its to answer: what is said back of its answer is
+# heard, so that a run made to take several files does not go round in a circle.
+answers = ["picture/1"]
 max_tokens = 300
 max_text = 2000
 # All the converter writes, and no more.
