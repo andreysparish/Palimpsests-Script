@@ -10,8 +10,9 @@ It does what a person at a terminal could do, and nothing more:
   sentences (the record itself is one click away);
 - puts files into the run's `things/in`, lists `things/out`, shows a text
   written out;
-- asks a run to end, or stops it in full, by the two files a run looks
-  for (`end`, `stop`);
+- asks a run to end, stops it in full, or lets go on what is paused
+  in it, by the three files a run looks for (`end`, `stop`,
+  `resume`; the last holds the name `window`, which the run records);
 - runs `pscript-run --verify` on the journal a run left.
 
 It does not read or write the journal, does not speak to an actor, and
