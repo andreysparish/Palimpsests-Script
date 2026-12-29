@@ -838,6 +838,167 @@ main:focus {
   padding: 0.35rem calc(var(--step) * 2);
 }
 
+/* What the person gave is on their side of the page; what a model wrote of it is on the other. */
+.entry.mine,
+.entry.theirs {
+  display: flex;
+}
+
+.entry.mine {
+  justify-content: flex-end;
+}
+
+.bubble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.15rem var(--step);
+  max-width: min(100%, 34rem);
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius) var(--radius) 2px var(--radius);
+  background: var(--sunk);
+}
+
+.pending {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Given, and not yet taken in: the same on the person's side, with a broken edge. */
+.bubble.waits {
+  border-style: dashed;
+}
+
+.bubble-text {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.bubble-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: flex-start;
+  max-width: min(100%, 44rem);
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius) var(--radius) var(--radius) 2px;
+  background: var(--ground);
+}
+
+.answer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--step);
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+
+.answer-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  overflow-wrap: anywhere;
+}
+
+.answer-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.at-work {
+  display: flex;
+  align-items: center;
+  gap: var(--step);
+  margin: 0;
+  padding: 0.35rem calc(var(--step) * 2) calc(var(--step) * 1.5);
+  color: var(--dim);
+  font-size: 0.9rem;
+}
+
+.dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dot 1.2s infinite ease-in-out;
+}
+
+.dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes dot {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+  }
+
+  40% {
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dots span {
+    animation: none;
+  }
+}
+
+.composer-write {
+  flex: 1 1 100%;
+}
+
+.composer-write textarea {
+  width: 100%;
+  min-height: 3.2rem;
+  max-height: 12rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--edge);
+  border-radius: calc(var(--radius) / 1.5);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.composer-actions {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--step);
+}
+
+.composer-actions .hint {
+  flex: 1 1 12rem;
+}
+
 .entry-time {
   white-space: nowrap;
   color: var(--dim);
