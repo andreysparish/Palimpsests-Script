@@ -115,7 +115,14 @@ interface Going {
   ended: boolean;
   into: Listed[];
   out: Listed[];
+  /** Files given and not taken in yet, and the actors a rule has paused: none is taken while one is. */
+  pending: string[];
+  paused: string[];
+  pausedOnce: boolean;
 }
+
+/** In a run made for many files, the stand-in's budget is overrun at this file: its reader is paused, once. */
+export const PAUSED_AT = 4;
 
 /** A stand-in. `pace` is the milliseconds between two lines of a run played back; 0 plays it at once. */
 export function mock(pace = 350, found = true): Backend {
@@ -171,16 +178,29 @@ export function mock(pace = 350, found = true): Backend {
     const run = going.get(directory);
     if (!run) return names;
     run.into = [...names.map((name) => ({ name, size: 7_056_044, written_ms: (clock += 1000) })), ...run.into];
-    for (const taken of names) {
+    run.pending.push(...names);
+    drain(run);
+    return names;
+  };
+
+  const drain = (run: Going) => {
+    while (run.pending.length > 0) {
       // As many as it was made to take, one after another; the rest wait and are not read.
-      if (run.ended || run.taken >= run.files) break;
+      if (run.ended || run.taken >= run.files || run.paused.length > 0) break;
+      // What a budget does when files come faster than it allows: the reader is paused, and waits for a person.
+      if (run.files > 1 && run.taken + 1 === PAUSED_AT && !run.pausedOnce) {
+        run.pausedOnce = true;
+        run.paused = ["ear"];
+        play(run, [event("stop_effect", { actor: "ear", cause: "budget:messages", rule: 0, state: "paused", was: "running" })]);
+        break;
+      }
+      const taken = run.pending.shift()!;
       run.taken += 1;
       // A file the run took in is no longer among those waiting.
       run.timers.push(setTimeout(() => (run.into = run.into.filter((file) => file.name !== taken)), pace));
       if (pace === 0) run.into = run.into.filter((file) => file.name !== taken);
       play(run, run.files === 1 ? afterFile(taken) : turnFor(taken, run.taken));
     }
-    return names;
   };
 
   return {
@@ -249,12 +269,23 @@ export function mock(pace = 350, found = true): Backend {
         tell({ is: "ended", ended: { code: 1 } });
         return;
       }
-      const run: Going = { files: made.get(directory)?.files ?? 1, taken: 0, tell, timers: [], ended: false, into: [], out: [] };
+      const run: Going = { files: made.get(directory)?.files ?? 1, taken: 0, tell, timers: [], ended: false, into: [], out: [], pending: [], paused: [], pausedOnce: false };
       going.set(directory, run);
       play(run, OPENING);
     },
     askToEnd: async (directory) => end(directory, "end"),
     fullStop: async (directory) => end(directory, "stop"),
+    async setGoing(directory) {
+      const run = going.get(directory);
+      if (!run || run.ended) throw { what: "resume", why: "that run is not going on" };
+      const lines = run.paused.map((actor) => event("resumed", { actor, operator: "window", was: "paused" }));
+      const which = run.paused.map((actor) => `${actor} (was paused)`).join(", ");
+      const words = `asked to go on by ${directory}/watch/resume, as window: ${which ? `running again: ${which}` : "no actor was paused, and nothing is changed"}`;
+      play(run, [...lines, { is: "line", line: { is: "said", text: words } }]);
+      run.paused = [];
+      drain(run);
+      return true;
+    },
     async files(directory): Promise<Files> {
       const run = going.get(directory);
       return { into: run?.into ?? [], out: run?.out ?? [] };
