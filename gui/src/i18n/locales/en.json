@@ -62,6 +62,11 @@
   "run.side": "Actors and files",
   "run.notice.stopped": "A full stop was made here. No run begins in this folder until someone removes the file {file}. That is a person's decision, and this window does not make it.",
   "run.notice.running": "A run is going on here, or one ended without being able to say so: the file {file} is there. Look at the journal before removing it.",
+  "run.notice.paused": "Set aside, and waiting for a person: {actors}.",
+  "run.notice.paused.can": "Letting the run go on sets every actor that is paused running again, whatever paused it, and counts its budgets afresh. The journal records each of them, with the name under which it was asked.",
+  "run.set_going": "Let the run go on",
+  "run.set_going.asked": "Asked…",
+  "run.set_going.there": "A request to go on was there already and has not been heeded yet; it is under the name written in it.",
   "run.notice.waiting": {
     "one": "{n} thing waits for a person to let it through or not. Answer with",
     "other": "{n} things wait for a person to let them through or not. Answer with"
