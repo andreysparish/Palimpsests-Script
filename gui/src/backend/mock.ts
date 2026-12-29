@@ -17,6 +17,7 @@ export const PROFILES: Profile[] = [
     takes_files: true,
     models: { language: true, vision: false, speech: false },
     kinds: { reader: "language", checker: "language" },
+    takes_text: true,
   },
   {
     name: "pair",
@@ -86,12 +87,29 @@ export function afterFile(name: string): Told[] {
   ];
 }
 
+/**
+ * What a run made to take several files prints for one of them, the `n`th: the same, under
+ * that file's own names, and without the ending: such a run goes on until it is asked to end.
+ */
+export function turnFor(name: string, n: number): Told[] {
+  const renamed = JSON.stringify(afterFile(name)).replaceAll("heard-1.md", `heard-${n}.md`).replaceAll("gist-1.md", `gist-${n}.md`);
+  const lines = JSON.parse(renamed) as Told[];
+  return lines.filter((told) => {
+    if (told.is !== "line") return false;
+    if (told.line.is === "event") return told.line.kind !== "actor_exit" && told.line.kind !== "run_ended";
+    return told.line.is !== "said" || !told.line.text.startsWith("ended:");
+  });
+}
+
 const TEXTS: Record<string, string> = {
   "heard-1.md": "From 0:00 to 0:30: loud (level 8885). From 0:30 to 0:40: loud (level 8885). This was said by the toy model, which hears how loud a sound is and nothing else.",
   "gist-1.md": "A recording of forty seconds, loud throughout.",
 };
 
 interface Going {
+  /** How many files it is to take, and how many it has. */
+  files: number;
+  taken: number;
   tell: (told: Told) => void;
   timers: ReturnType<typeof setTimeout>[];
   ended: boolean;
@@ -152,14 +170,15 @@ export function mock(pace = 350, found = true): Backend {
   const put = (directory: string, names: string[]): string[] => {
     const run = going.get(directory);
     if (!run) return names;
-    const first = run.into.length === 0;
     run.into = [...names.map((name) => ({ name, size: 7_056_044, written_ms: (clock += 1000) })), ...run.into];
-    if (first && !run.ended && names[0]) {
+    for (const taken of names) {
+      // As many as it was made to take, one after another; the rest wait and are not read.
+      if (run.ended || run.taken >= run.files) break;
+      run.taken += 1;
       // A file the run took in is no longer among those waiting.
-      const taken = names[0];
       run.timers.push(setTimeout(() => (run.into = run.into.filter((file) => file.name !== taken)), pace));
       if (pace === 0) run.into = run.into.filter((file) => file.name !== taken);
-      play(run, afterFile(taken));
+      play(run, run.files === 1 ? afterFile(taken) : turnFor(taken, run.taken));
     }
     return names;
   };
@@ -230,7 +249,7 @@ export function mock(pace = 350, found = true): Backend {
         tell({ is: "ended", ended: { code: 1 } });
         return;
       }
-      const run: Going = { tell, timers: [], ended: false, into: [], out: [] };
+      const run: Going = { files: made.get(directory)?.files ?? 1, taken: 0, tell, timers: [], ended: false, into: [], out: [] };
       going.set(directory, run);
       play(run, OPENING);
     },
@@ -242,8 +261,14 @@ export function mock(pace = 350, found = true): Backend {
     },
     addFiles: async (directory) => put(directory, ["talk.mp3"]),
     putDropped: async (directory) => put(directory, ["dropped.mp3"]),
+    async putNote(directory, text) {
+      if (text.trim() === "") throw { what: "put", why: "there is nothing written to give the run" };
+      const name = `note-${Math.floor((clock += 1000) / 1000)}.md`;
+      put(directory, [name]);
+      return name;
+    },
     async readOut(_directory, name): Promise<Text> {
-      const text = TEXTS[name];
+      const text = TEXTS[name.replace(/-\d+\.md$/, "-1.md")];
       if (text === undefined) throw { what: "files", why: "that is not the name of a file there" };
       return { text, cut: false };
     },
