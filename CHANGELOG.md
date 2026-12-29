@@ -130,6 +130,15 @@ against version 1.
   names `.flac`, `.ogg` and `.oga`. The ear has been run with the speech
   library and a model file without weights, not with a model that has
   learned them.
+- A catalog of models in the window, and a model for each actor
+  (`docs/adr/0018-a-catalog-of-models.md`): model files are added from
+  the disk, what kind each is (one that writes, a picture part, one
+  that writes down speech, one that makes numbers for a search) is read
+  from the file itself, and each actor of a new run is given a model of
+  the kind that fits it. `pscript init --model-for ACTOR=FILE` gives
+  one actor that writes a model of its own; `pscript profiles` says
+  which kind of model each actor is given. Tried with model files
+  without learned weights; no trained model was read.
 - A window (`gui/`, `docs/adr/0017-a-window-beside-the-kernel.md`): a
   program beside the kernel that makes a run from a profile in three
   questions, begins it, shows what it prints as sentences, takes files
