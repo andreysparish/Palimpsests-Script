@@ -1,12 +1,25 @@
 import { describe, expect, it } from "vitest";
 
-import { OPENING, afterFile, turnFor } from "../backend/mock";
+import { OPENING, PAUSED_AT, afterFile, mock, turnFor } from "../backend/mock";
+import type { Wanted } from "../backend/types";
 import type { Told } from "../backend/types";
 import { KEPT_AT_MOST, after, asked, endedWell, fresh, sentence, type Run } from "./state";
 
 const play = (lines: Told[], from: Run = fresh("starting")): Run => lines.reduce((run, told, at) => after(run, told, at), from);
 const event = (kind: string, body: Record<string, unknown>): Told => ({ is: "line", line: { is: "event", kind, body } });
 const said = (text: string): Told => ({ is: "line", line: { is: "said", text } });
+
+const WANTED: Wanted = {
+  directory: "/runs/many",
+  profile: "sound",
+  model: null,
+  vision_model: null,
+  mmproj: null,
+  speech_model: null,
+  n_ctx: null,
+  models_for: {},
+  files: 200,
+};
 
 describe("a run as the page shows it", () => {
   it("is what the run told, in its order", () => {
@@ -177,6 +190,29 @@ describe("a run as the page shows it", () => {
     const told = run.timeline.filter((entry) => entry.tone === "mine" || entry.file !== null).map((entry) => entry.file ?? entry.params.name);
     expect(told).toEqual(["a.mp3", "heard-1.md", "gist-1.md", "b.mp3", "heard-2.md", "gist-2.md"]);
     expect(run.actors.every((actor) => actor.state === "working")).toBe(true);
+  });
+
+  it("stands still when a rule pauses an actor, and goes on when a person lets it", async () => {
+    const backend = mock(0);
+    await backend.make(WANTED);
+    let run = fresh("starting");
+    await backend.begin(WANTED.directory, (told) => (run = after(run, told, 0)));
+    const names = ["a.md", "b.md", "c.md", "d.md", "e.md"];
+    for (const name of names.slice(0, PAUSED_AT + 1)) await backend.putNote(WANTED.directory, name);
+    // Three were answered; at the fourth the reader was paused, and nothing more is taken.
+    expect(run.takenIn).toHaveLength(PAUSED_AT - 1);
+    expect(run.actors.find((actor) => actor.id === "ear")).toMatchObject({ state: "stopped", reason: "paused" });
+    expect((await backend.files(WANTED.directory)).into).toHaveLength(2);
+    await backend.setGoing(WANTED.directory);
+    expect(run.actors.find((actor) => actor.id === "ear")).toMatchObject({ state: "working", reason: null });
+    expect(run.timeline.some((entry) => entry.kind === "resumed" && entry.tone === "good")).toBe(true);
+    expect(run.takenIn).toHaveLength(PAUSED_AT + 1);
+    // Paused once: the budgets were counted afresh.
+    await backend.putNote(WANTED.directory, "f.md");
+    expect(run.takenIn).toHaveLength(PAUSED_AT + 2);
+    // A run that does not go on is not asked.
+    await backend.askToEnd(WANTED.directory);
+    await expect(backend.setGoing(WANTED.directory)).rejects.toMatchObject({ what: "resume" });
   });
 
   it("knows a good ending", () => {
