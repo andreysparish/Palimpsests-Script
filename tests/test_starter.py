@@ -170,6 +170,53 @@ def test_with_a_model_every_actor_is_that_model_and_may_read_it(tmp_path: Path) 
         assert told["backend"] == {"kind": "llamacpp", "model": str(model.resolve()), "n_ctx": 2048}
 
 
+def test_an_actor_that_writes_can_be_given_a_model_of_its_own(tmp_path: Path, capsys) -> None:
+    files = {}
+    for name in ("all", "own"):
+        files[name] = tmp_path / f"{name}.gguf"
+        files[name].write_bytes(b"GGUF")
+    # The checker has its own, the author has the one for all; with none for all, the others are the toy.
+    packed = starter.make(tmp_path / "both", "pair", files["all"], models_for={"checker": files["own"]})
+    told = {
+        name: json.loads((packed.parent / f"{name}.json").read_text(encoding="utf-8")) for name in ("author", "checker")
+    }
+    assert told["author"]["backend"]["model"] == str(files["all"].resolve())
+    assert told["checker"]["backend"]["model"] == str(files["own"].resolve())
+    run = json.loads(packed.read_text(encoding="utf-8"))
+    reads = {actor["manifest"]["actor"]["id"]: actor["reads"] for actor in run["actors"]}
+    assert reads["checker"][:2] == ["checker.json", str(files["own"].resolve())]
+    assert str(files["own"].resolve()) not in reads["author"]
+    packed = starter.make(tmp_path / "one", "pair", models_for={"checker": files["own"]})
+    assert json.loads((packed.parent / "author.json").read_text(encoding="utf-8"))["backend"]["kind"] == "toy"
+    assert json.loads((packed.parent / "checker.json").read_text(encoding="utf-8"))["backend"]["kind"] == "llamacpp"
+    # Only an actor of the profile that writes, and only a file that is there.
+    for refused, said in [
+        (
+            lambda: starter.make(tmp_path / "x", "pair", models_for={"nobody": files["own"]}),
+            "no actor 'nobody' that writes",
+        ),
+        (lambda: starter.make(tmp_path / "x", "sound", models_for={"ear": files["own"]}), "no actor 'ear' that writes"),
+        (lambda: starter.make(tmp_path / "x", "pair", models_for={"checker": tmp_path / "none.gguf"}), "no such file"),
+    ]:
+        with pytest.raises(ScriptError, match=said):
+            refused()
+    assert not (tmp_path / "x").exists()
+    # As it is asked for by a person or a program.
+    given = ["--model-for", f"checker={files['own']}", "--model-for", f"author={files['all']}"]
+    assert main(["init", "--profile", "pair", *given, "--", str(tmp_path / "asked")]) == 0
+    said = capsys.readouterr().out
+    assert f"checker has a model of its own: {files['own'].resolve()}" in said
+    assert "the toy model for those not named below" in said
+    assert json.loads((tmp_path / "asked" / "author.json").read_text(encoding="utf-8"))["backend"]["model"] == str(
+        files["all"].resolve()
+    )
+    for wrong in ("checker", "=file", "checker="):
+        assert main(["init", "--profile", "pair", "--model-for", wrong, "--", str(tmp_path / "w")]) != 0
+    twice = ["--model-for", f"checker={files['own']}", "--model-for", f"checker={files['all']}"]
+    assert main(["init", "--profile", "pair", *twice, "--", str(tmp_path / "w")]) != 0
+    assert "once for an actor" in capsys.readouterr().err
+
+
 def test_what_cannot_be_made_is_refused_and_nothing_is_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     model = tmp_path / "in" / "model.gguf"
     model.parent.mkdir()
@@ -520,7 +567,8 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
     told = {profile["name"]: profile for profile in json.loads(printed)["profiles"]}
     assert sorted(told) == sorted(starter.profiles())
     for name, profile in told.items():
-        assert set(profile) == {"name", "about", "then", "actors", "takes_files", "models"}, name
+        assert set(profile) == {"name", "about", "then", "actors", "takes_files", "models", "kinds"}, name
+        assert sorted(profile["kinds"]) == sorted(profile["actors"]), name
         assert profile["about"] == starter.profiles()[name]["about"] and profile["actors"], name
         assert set(profile["models"]) == {"language", "vision", "speech"}, name
     # Which models a profile's actors can be given, and whether files are put in.
@@ -528,4 +576,6 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
     assert told["pictures"]["models"] == {"language": True, "vision": True, "speech": False}
     assert told["sound"]["models"] == {"language": True, "vision": False, "speech": True}
     assert told["sound"]["actors"] == ["ear", "writer"] and "things/in" in told["sound"]["then"]
+    assert told["sound"]["kinds"] == {"ear": "speech", "writer": "language"}
+    assert told["pictures"]["kinds"] == {"eye": "vision", "writer": "language"}
     assert told["documents"]["takes_files"] and not told["pair"]["takes_files"] and told["pair"]["then"] == ""
