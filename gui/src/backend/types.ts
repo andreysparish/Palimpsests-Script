@@ -22,6 +22,27 @@ export interface Profile {
   actors: string[];
   takes_files: boolean;
   models: Models;
+  /** Which kind of model each actor is given, by its name: `language`, `vision` or `speech`. */
+  kinds?: Record<string, string>;
+}
+
+/** What a model is for, as its file says. */
+export type ModelKind = "language" | "projector" | "speech" | "embedder";
+
+/** A model of the catalog: a file the person added, and what was read from it. */
+export interface Model {
+  path: string;
+  name: string;
+  kind: ModelKind;
+  bytes: number;
+  architecture: string | null;
+  context: number | null;
+}
+
+/** The catalog after files were added, and why any of them was not. */
+export interface Added {
+  models: Model[];
+  refused: string[];
 }
 
 export interface Wanted {
@@ -32,6 +53,8 @@ export interface Wanted {
   mmproj: string | null;
   speech_model: string | null;
   n_ctx: number | null;
+  /** A model of its own for an actor that writes, by the actor's name. */
+  models_for: Record<string, string>;
 }
 
 export interface Places {
@@ -89,7 +112,6 @@ export function isFailed(error: unknown): error is Failed {
 }
 
 /** Which kind of file a person is asked to choose. */
-export type Kind = "model" | "vision" | "mmproj" | "speech";
 
 /** Everything the page asks of the shell. */
 export interface Backend {
@@ -105,7 +127,12 @@ export interface Backend {
   suggestPlace(profile: string): Promise<string>;
   /** Ask the person for a directory, or a file of a kind: null if they chose none. */
   chooseDirectory(): Promise<string | null>;
-  chooseFile(kind: Kind): Promise<string | null>;
+  /** The catalog of models, as it stands now. */
+  listModels(): Promise<Model[]>;
+  /** Ask the person for model files and add each that is a model. */
+  addModels(): Promise<Added>;
+  /** Take a model out of the catalog; its file is not touched. */
+  forgetModel(path: string): Promise<Model[]>;
   make(wanted: Wanted): Promise<string>;
   open(directory: string): Promise<Opened>;
   /** Begin the run; what it tells comes to `tell` until it has ended. */
