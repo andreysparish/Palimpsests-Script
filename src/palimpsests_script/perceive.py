@@ -28,6 +28,10 @@ the message it answers, if they are text; with `writes_out` what was
 said also leaves the run as a file. A thing it could say nothing of,
 or an answer the kernel refused, is its last. When it has answered it
 stays to hear `then_hears` messages more, and answers none of them.
+With `answers`, a list of schemas, only messages of those are its to
+answer: any other is heard and is not a turn; each is answered by itself,
+so that one it could say nothing of is counted and is not its last; and
+it hears as many for each answer it sent as it was told for each turn.
 
 It ends with 0 when it did what it was told or the run ended around it;
 2 when it could not be started as described; 3 when what it waited for
@@ -119,6 +123,7 @@ _KEYS = {
     "carries": list,
     "turns": int,
     "then_hears": int,
+    "answers": list,
     "max_text": int,
     "wait_s": (int, float),
     "report": str,
@@ -130,6 +135,7 @@ _DEFAULTS: dict[str, Any] = {
     "carries": [],
     "turns": 1,
     "then_hears": 0,
+    "answers": [],
     "max_text": 1200,
     "wait_s": 60,
 }
@@ -174,6 +180,8 @@ def read_config(text: str, kind: Kind) -> dict[str, Any]:
         raise ConfigError(f'"turns" or "{kind.pieces_key}" is out of bounds')
     if not 0 <= config["then_hears"] <= 1_000_000:
         raise ConfigError('"then_hears" is out of bounds')
+    if len(config["answers"]) > 64 or not all(isinstance(name, str) and name for name in config["answers"]):
+        raise ConfigError('"answers" is a list of up to 64 schemas')
     if not 1 <= config["max_text"] <= 1_000_000 or not 0 <= config["wait_s"] <= 86_400:
         raise ConfigError('"max_text" or "wait_s" is out of bounds')
     if not 64 <= config[kind.size_key] <= 1 << 28:
@@ -262,12 +270,21 @@ class Perceiver:
         return self._actor.between
 
     def run(self) -> None:
-        sent = 0
-        for _ in range(self._config["turns"]):
+        sent = heard = 0
+        turns = told = self._config["turns"]
+        # One that answers only some of what comes answers each by itself: what it could not
+        # answer is counted, and the next is still its to answer.
+        each = bool(self._config["answers"])
+        while turns > 0:
             # Nothing is waited for in answer to what was not sent.
-            if self.unanswered or self.refused:
+            if (self.unanswered or self.refused) and not each:
                 return
             message = self._actor.receive()
+            # What is not its to answer is heard, and is not a turn.
+            if each and message["schema"] not in self._config["answers"]:
+                heard += not str(message["from"]).startswith("@")
+                continue
+            turns -= 1
             said = self._take(message)
             if said is None:
                 continue
@@ -293,12 +310,15 @@ class Perceiver:
                 self.written_out += left == "written"
                 self.held_out += left == "held"
                 self.not_written_out += left == "refused"
-        if self.unanswered or self.refused:
+        if (self.unanswered or self.refused) and not each:
             return
         # The last word may be someone else's: taken, and not answered. What comes from
-        # outside the run meanwhile is taken too, and is nobody's word.
-        heard = 0
-        while heard < self._config["then_hears"]:
+        # outside the run meanwhile is taken too, and is nobody's word. What was heard
+        # between two turns is of these; and no word is waited for in answer to what was not sent.
+        hears = self._config["then_hears"]
+        if each and told:
+            hears = hears * sent // told
+        while heard < hears:
             heard += not str(self._actor.receive()["from"]).startswith("@")
 
     def _cannot(self, why: str) -> None:
