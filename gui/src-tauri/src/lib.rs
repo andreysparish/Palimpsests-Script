@@ -8,8 +8,11 @@
 //!
 //! - the two programs are where they are found, or where the person chose
 //!   in a dialog here (`choose_program`); the page cannot name one;
+//! - the models are files the person chose in a dialog here, kept in this
+//!   shell's catalog (`models.json`) with what kind of model each is, as
+//!   read from the file itself (`add_models`);
 //! - a run is made where this shell suggested or the person chose, from
-//!   model files the person chose (`make_run`);
+//!   models of the catalog (`make_run`);
 //! - files are put into a run from a dialog here (`add_files`) or from what
 //!   the system says was dropped on the window (`put_dropped`);
 //! - a run is opened by its directory, which the page does name, and only
@@ -29,6 +32,7 @@ use std::time::{Duration, Instant};
 use pscript_gui_core::control::{self, Held, Places};
 use pscript_gui_core::files::{self as core_files, Listed, Text};
 use pscript_gui_core::make::{self as core_make, Profile, Wanted};
+use pscript_gui_core::models::{self as core_models, Model};
 use pscript_gui_core::run::{self as core_run, Told};
 use pscript_gui_core::tools::{self as core_tools, Tools};
 use pscript_gui_core::Failed;
@@ -48,6 +52,8 @@ struct Shell {
     said: Mutex<Said>,
     /// Paths this shell handed to the page: chosen in a dialog here, or suggested here.
     offered: Mutex<HashSet<PathBuf>>,
+    /// The models the person added, with what each is: kept in `models.json`.
+    models: Mutex<Vec<Model>>,
     /// The runs this shell made, on this day or an earlier one: kept in `runs.json`.
     made: Mutex<HashSet<PathBuf>>,
     /// The runs that are going on.
@@ -71,6 +77,13 @@ struct Carried {
 struct Opened {
     places: Places,
     held: Held,
+}
+
+/// The catalog after files were added to it, and why any of them was not.
+#[derive(Serialize)]
+struct Added {
+    models: Vec<Model>,
+    refused: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -294,35 +307,118 @@ mod now {
         Some(offer(&app, chosen))
     }
 
-    pub(super) fn choose_file(app: tauri::AppHandle, kind: String) -> Option<String> {
-        let dialog = match kind.as_str() {
-            "speech" => asking(&app, "choose a speech model").add_filter("whisper.cpp", &["bin"]),
-            "vision" => {
-                asking(&app, "choose a model that takes pictures").add_filter("GGUF", &["gguf"])
+    /// The catalog as it stands now: a model whose file is gone is no longer in it.
+    pub(super) fn list_models(app: tauri::AppHandle) -> Result<Vec<Model>, Failed> {
+        let shell = app.state::<Shell>();
+        // The files are looked at with the catalog let go of: one that is slow to read does
+        // not keep everything else that needs the catalog waiting.
+        let was = shell
+            .models
+            .lock()
+            .map(|models| models.clone())
+            .map_err(|_| spoilt("models"))?;
+        let now = core_models::refreshed(&was);
+        {
+            let mut models = shell.models.lock().map_err(|_| spoilt("models"))?;
+            // What was added meanwhile is kept.
+            let added: Vec<Model> = models
+                .iter()
+                .filter(|model| !was.iter().any(|one| one.path == model.path))
+                .cloned()
+                .collect();
+            *models = added.into_iter().fold(now, core_models::with);
+        }
+        let now = shell
+            .models
+            .lock()
+            .map(|models| models.clone())
+            .map_err(|_| spoilt("models"))?;
+        write_kept(&app, "models.json", &now);
+        Ok(now)
+    }
+
+    /// Ask the person for model files, and add to the catalog each that is a model. What kind
+    /// each is, is read from the file here: the page says nothing of it.
+    pub(super) fn add_models(app: tauri::AppHandle) -> Result<Added, Failed> {
+        let chosen = asking(&app, "choose model files to add to the catalog")
+            .add_filter("GGUF, whisper.cpp", &["gguf", "GGUF", "bin", "BIN"])
+            .blocking_pick_files()
+            .unwrap_or_default();
+        let mut refused = Vec::new();
+        let mut looked = Vec::new();
+        for file in chosen.into_iter().filter_map(|file| file.into_path().ok()) {
+            match core_models::look(&file) {
+                Ok(model) => looked.push(model),
+                Err(failed) => refused.push(failed.why),
             }
-            "mmproj" => asking(&app, "choose the projector file of the picture model")
-                .add_filter("GGUF", &["gguf"]),
-            _ => asking(&app, "choose a language model").add_filter("GGUF", &["gguf"]),
+        }
+        let now = {
+            let shell = app.state::<Shell>();
+            let mut models = shell.models.lock().map_err(|_| spoilt("models"))?;
+            *models = looked
+                .into_iter()
+                .fold(std::mem::take(&mut *models), core_models::with);
+            models.clone()
         };
-        let chosen = dialog.blocking_pick_file()?.into_path().ok()?;
-        Some(offer(&app, chosen))
+        write_kept(&app, "models.json", &now);
+        Ok(Added {
+            models: now,
+            refused,
+        })
+    }
+
+    /// Take a model out of the catalog. Its file is not touched.
+    pub(super) fn forget_model(app: tauri::AppHandle, path: String) -> Result<Vec<Model>, Failed> {
+        let now = {
+            let shell = app.state::<Shell>();
+            let mut models = shell.models.lock().map_err(|_| spoilt("models"))?;
+            *models = core_models::without(std::mem::take(&mut *models), Path::new(&path));
+            models.clone()
+        };
+        write_kept(&app, "models.json", &now);
+        Ok(now)
     }
 
     pub(super) fn make_run(app: tauri::AppHandle, wanted: Wanted) -> Result<String, Failed> {
-        // Where the run is made, and each model's file, is what the person chose here or this
-        // shell suggested: a path the page was not shown is not acted on.
-        let models = [
-            &wanted.model,
-            &wanted.vision_model,
-            &wanted.mmproj,
-            &wanted.speech_model,
+        // Where the run is made is what this shell suggested or the person chose here; each
+        // model is one of the catalog's. A path the page was not shown is not acted on.
+        if !was_offered(&app, &wanted.directory) {
+            return Err(Failed::new(
+                "make",
+                "choose the folder with the button beside it",
+            ));
+        }
+        let catalog = app
+            .state::<Shell>()
+            .models
+            .lock()
+            .map(|models| models.clone())
+            .map_err(|_| spoilt("make"))?;
+        // And one of the kind its place takes, as this shell read it from the file.
+        use core_models::Kind;
+        let places = [
+            (&wanted.model, Kind::Language),
+            (&wanted.vision_model, Kind::Language),
+            (&wanted.mmproj, Kind::Projector),
+            (&wanted.speech_model, Kind::Speech),
         ];
-        let named = std::iter::once(&wanted.directory).chain(models.into_iter().flatten());
-        for path in named {
-            if !was_offered(&app, path) {
+        let named = places
+            .into_iter()
+            .filter_map(|(path, kind)| path.as_ref().map(|path| (path, kind)))
+            .chain(
+                wanted
+                    .models_for
+                    .values()
+                    .map(|path| (path, Kind::Language)),
+            );
+        for (path, kind) in named {
+            let fits = catalog
+                .iter()
+                .any(|model| &model.path == path && model.kind == kind);
+            if !fits {
                 return Err(Failed::new(
                     "make",
-                    "choose the folder and the files with the buttons beside them",
+                    "a run is made from models of the catalog, each in a place for its kind: add the model there first",
                 ));
             }
         }
@@ -601,8 +697,18 @@ async fn choose_directory(app: tauri::AppHandle) -> Result<Option<String>, Faile
 }
 
 #[tauri::command]
-async fn choose_file(app: tauri::AppHandle, kind: String) -> Result<Option<String>, Failed> {
-    aside(move || now::choose_file(app, kind)).await
+async fn list_models(app: tauri::AppHandle) -> Result<Vec<Model>, Failed> {
+    aside(move || now::list_models(app)).await?
+}
+
+#[tauri::command]
+async fn add_models(app: tauri::AppHandle) -> Result<Added, Failed> {
+    aside(move || now::add_models(app)).await?
+}
+
+#[tauri::command]
+async fn forget_model(app: tauri::AppHandle, path: String) -> Result<Vec<Model>, Failed> {
+    aside(move || now::forget_model(app, path)).await?
 }
 
 #[tauri::command]
@@ -674,6 +780,10 @@ pub fn run() {
             if let Ok(mut now) = app.state::<Shell>().said.lock() {
                 *now = said;
             }
+            let models: Vec<Model> = read_kept(app.handle(), "models.json");
+            if let Ok(mut now) = app.state::<Shell>().models.lock() {
+                *now = models;
+            }
             let runs: Vec<PathBuf> = read_kept(app.handle(), "runs.json");
             if let Ok(mut made) = app.state::<Shell>().made.lock() {
                 made.extend(runs);
@@ -718,7 +828,9 @@ pub fn run() {
             profiles,
             suggest_place,
             choose_directory,
-            choose_file,
+            list_models,
+            add_models,
+            forget_model,
             make_run,
             open_run,
             begin,
