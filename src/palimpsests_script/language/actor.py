@@ -21,8 +21,13 @@ It is told what to be by a description, a JSON file:
 "n_ctx": 4096}`. `opens_with`, if there, is said before any message has
 come: the actor speaks first. `turns` is how many replies it writes, and
 `then_hears` how many more messages it takes without answering, before it
-ends. `wait_s` is how long it waits, for a message or to be let go on after
-a pause, before it gives up and ends. `fields` is the schema it sends, as
+ends. `answers`, if there, is the schemas it answers: a message of any other
+is heard and is not a turn, so that one who is answered back does not answer
+that in its turn. Such an actor answers each message by itself: one it could not
+answer is counted and the next is still answered, and of `then_hears` it hears
+as many for each answer it sent as it was told for each turn. `wait_s` is
+how long it waits, for a message or to be let go on after a pause, before
+it gives up and ends. `fields` is the schema it sends, as
 the policy has it; the kernel checks what is sent against its own.
 
 `to` may be a list of actors: the replies then go to them in turn, the
@@ -206,6 +211,7 @@ _KEYS = {
     "fields": dict,
     "turns": int,
     "then_hears": int,
+    "answers": list,
     "max_tokens": int,
     "max_text": int,
     "wait_s": (int, float),
@@ -220,6 +226,7 @@ _DEFAULTS: dict[str, Any] = {
     "opens_with": None,
     "turns": 1,
     "then_hears": 0,
+    "answers": [],
     "max_tokens": 64,
     "max_text": 400,
     "wait_s": 60,
@@ -271,6 +278,8 @@ def read_config(text: str) -> dict[str, Any]:
         raise ConfigError('"turns" or "max_tokens" is out of bounds')
     if not 0 <= config["then_hears"] <= 1_000_000 or not 1 <= config["read_at_once"] <= 4096:
         raise ConfigError('"then_hears" or "read_at_once" is out of bounds')
+    if len(config["answers"]) > 64 or not all(isinstance(name, str) and name for name in config["answers"]):
+        raise ConfigError('"answers" is a list of up to 64 schemas')
     report = config.get("report", "x")
     try:
         report.encode("utf-8")
@@ -616,21 +625,34 @@ class LanguageActor:
 
     def run(self) -> None:
         """Speak first if told to, answer for as many turns as told, then only hear."""
-        turns = self._config["turns"]
+        turns = told = self._config["turns"]
+        # One that answers only some of what comes answers each by itself: what it could not
+        # answer is counted, and the next is still its to answer.
+        each = bool(self._config["answers"])
+        heard = 0
         if turns and self._config["opens_with"] is not None:
             self.turn(None)
             turns -= 1
-        for _ in range(turns):
+        while turns > 0:
             # Nothing is waited for in answer to what was not sent.
-            if self.unanswered or self.refused:
+            if (self.unanswered or self.refused) and not each:
                 return
-            self.turn(self.receive())
-        if self.unanswered or self.refused:
+            message = self.receive()
+            # What is not its to answer is heard, and is not a turn.
+            if each and message["schema"] not in self._config["answers"]:
+                heard += not str(message["from"]).startswith("@")
+                continue
+            self.turn(message)
+            turns -= 1
+        if (self.unanswered or self.refused) and not each:
             return
         # The last word may be someone else's: taken, and not answered. What comes from
-        # outside the run meanwhile is taken too, and is nobody's word.
-        heard = 0
-        while heard < self._config["then_hears"]:
+        # outside the run meanwhile is taken too, and is nobody's word. What was heard
+        # between two turns is of these; and no word is waited for in answer to what was not sent.
+        hears = self._config["then_hears"]
+        if each and told:
+            hears = hears * self._sent // told
+        while heard < hears:
             heard += not str(self.receive()["from"]).startswith("@")
 
 
