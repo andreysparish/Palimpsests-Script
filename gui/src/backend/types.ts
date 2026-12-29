@@ -24,6 +24,8 @@ export interface Profile {
   models: Models;
   /** Which kind of model each actor is given, by its name: `language`, `vision` or `speech`. */
   kinds?: Record<string, string>;
+  /** Whether a text file is among the files it takes. */
+  takes_text?: boolean;
 }
 
 /** What a model is for, as its file says. */
@@ -55,6 +57,8 @@ export interface Wanted {
   n_ctx: number | null;
   /** A model of its own for an actor that writes, by the actor's name. */
   models_for: Record<string, string>;
+  /** How many files the run takes in, one after another; null for one. */
+  files: number | null;
 }
 
 export interface Places {
@@ -142,6 +146,8 @@ export interface Backend {
   files(directory: string): Promise<Files>;
   /** Ask the person for files and put them into the run. The names they have there. */
   addFiles(directory: string): Promise<string[]>;
+  /** Put what the person wrote into the run, as a text file. The name it has there. */
+  putNote(directory: string, text: string): Promise<string>;
   /** Put what was last dropped on the window into the run: the shell knows which files. */
   putDropped(directory: string): Promise<string[]>;
   readOut(directory: string, name: string): Promise<Text>;
