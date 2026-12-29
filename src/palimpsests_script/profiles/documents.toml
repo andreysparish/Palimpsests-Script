@@ -4,7 +4,7 @@
 about = "a document is put in (Word, PDF, a spreadsheet or text), a reader is given it as text and writes what it says, a checker who has not seen the document says what in that is not clear: both leave the run as files"
 
 # What is said when the run has been made.
-then = "put one document (.docx, .pdf, .xlsx, .txt or .md) into things/in, before the run begins or while it goes: what the reader wrote of it and what the checker said are written into things/out. One document a run: a second is not read. A PDF needs the pypdf library (pip install \"palimpsests-script[pdf]\"): without it a PDF is not taken in"
+then = "put one document (.docx, .pdf, .xlsx, .txt or .md) into things/in, before the run begins or while it goes: what the reader wrote of it and what the checker said are written into things/out. One document a run, and a second is not read, unless the run was made to take more (`pscript init --files`). A PDF needs the pypdf library (pip install \"palimpsests-script[pdf]\"): without it a PDF is not taken in"
 
 policy = '''
 # A document put into `things/in` is made into text by a program of its
@@ -15,7 +15,8 @@ policy = '''
 # who is not shown the document, says what in that is not clear. Both
 # also leave the run as files. Neither can do anything else.
 #
-# One document a run: the reader answers the first that comes and no other.
+# One document a run, unless the run is made to take more: the reader answers the
+# first that comes and no other, or as many as it was made for, each by itself.
 version = 1
 
 [schema."document/1"]
@@ -160,6 +161,9 @@ fields = { text = "str" }
 # asked to write again: by then it holds neither the document nor what it wrote.
 turns = 1
 then_hears = 1
+# Only what comes in from outside is its to answer: what is said back of its answer is
+# heard, so that a run made to take several files does not go round in a circle.
+answers = ["document/1"]
 max_tokens = 300
 max_text = 2000
 # Which field of what it is handed names a thing, and how many letters of the thing it
