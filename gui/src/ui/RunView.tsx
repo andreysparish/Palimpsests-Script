@@ -24,8 +24,13 @@ interface Props {
   onBegin: () => Promise<void>;
   onAskToEnd: () => Promise<void>;
   onFullStop: () => Promise<void>;
+  /** Ask the run to let go on what is paused. False if a request was there already, not heeded yet. */
+  onSetGoing: () => Promise<boolean>;
   onForget: () => void;
 }
+
+/** The standings a rule puts an actor in that an operator may end: the run's own words for them. */
+const PAUSES = ["paused", "holding", "switched"];
 
 const TONE_ICON: Record<Entry["tone"], string> = { plain: "dot", good: "check", warn: "warn", bad: "cross", quiet: "dot", mine: "in" };
 // What each mark says, for a reader of the screen: the picture is not read out.
@@ -168,7 +173,7 @@ function Answer({
   );
 }
 
-export function RunView({ backend, directory, run, takesText, notes, onNote, notBegun, onBegin, onAskToEnd, onFullStop, onForget }: Props) {
+export function RunView({ backend, directory, run, takesText, notes, onNote, notBegun, onBegin, onAskToEnd, onFullStop, onSetGoing, onForget }: Props) {
   useLocale();
   const [opened, setOpened] = useState<Opened | null>(null);
   const [files, setFiles] = useState<Files>({ into: [], out: [] });
@@ -182,6 +187,11 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
   // What the person is writing to the run, and what they wrote before, by the name it was given.
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  // What was paused was asked to go on, and the run has not said yet that it does.
+  const [askedOn, setAskedOn] = useState(false);
+  const [askedBefore, setAskedBefore] = useState(false);
+  // The button was where the keyboard was when it was pressed: when its notice goes, the title is.
+  const fromButton = useRef(false);
   const write = useRef<HTMLTextAreaElement>(null);
   // The moment, told again each second while the run goes: for saying whether anything is still being done.
   const [now, setNow] = useState(() => Date.now());
@@ -339,6 +349,9 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
   }
   const newest = run.timeline.at(-1);
   const held = run.actors.some((actor) => actor.state === "stopped");
+  // The actors a rule set aside and an operator may let go on; one that was stopped is not among them.
+  const paused = run.actors.filter((actor) => actor.state === "stopped" && PAUSES.includes(actor.reason ?? ""));
+  const pausedNow = paused.map((actor) => actor.id).join(", ");
   const working =
     takesFiles && run.status === "running" && !held && last !== undefined && (last.tone === "mine" || (newest !== undefined && now - newest.at < 4000));
   // What was written or given and is not taken in yet: shown at once, as waiting.
@@ -352,6 +365,20 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
     run.status === "running" && takesFiles && run.takenIn.length === 0 && run.notTaken.length === 0 && files.into.length === 0;
   const code = run.code === null ? "run.code.none" : run.code >= 0 && run.code <= 6 ? `run.code.${run.code}` : "run.code.other";
 
+  // Asked to go on, the run says so within a moment; if it does not, it may be asked again.
+  useEffect(() => {
+    if (!askedOn) return;
+    if (pausedNow === "") {
+      setAskedOn(false);
+      setAskedBefore(false);
+      if (fromButton.current) document.getElementById("run-title")?.focus();
+      fromButton.current = false;
+      return;
+    }
+    const again = setTimeout(() => setAskedOn(false), 5000);
+    return () => clearTimeout(again);
+  }, [askedOn, pausedNow]);
+
   // While such a run is there, the folder is looked at again every little while: it may end.
   useEffect(() => {
     if (!leftRunning) return;
@@ -363,7 +390,7 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
     <section className="page run" aria-labelledby="run-title">
       <header className="run-head">
         <div className="run-title">
-          <h1 id="run-title">{verbatim(lastPart(directory))}</h1>
+          <h1 id="run-title" tabIndex={-1}>{verbatim(lastPart(directory))}</h1>
           <StatusPill run={run} />
         </div>
         <p className="path run-where">{verbatim(directory)}</p>
@@ -431,6 +458,47 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
             <div>
               <p>{tr("run.notice.running", { file: <Said words={opened ? `${opened.places.watch}/running` : "running"} /> })}</p>
               <p className="hint">{t("run.notice.running.can")}</p>
+            </div>
+          </div>
+        ) : null}
+        {paused.length > 0 && run.status === "running" ? (
+          <div className="notice warn" id="run-paused">
+            <Icon name="pause" />
+            <div>
+              <p>
+                {tr("run.notice.paused", {
+                  actors: paused.map((actor, at) => (
+                    <span key={actor.id}>
+                      {at > 0 ? ", " : null}
+                      {verbatim(actor.id)}
+                      {actor.cause ? (
+                        <>
+                          {" ("}
+                          <Said words={actor.cause} />
+                          {")"}
+                        </>
+                      ) : null}
+                    </span>
+                  )),
+                })}
+              </p>
+              <p className="hint">{t("run.notice.paused.can")}</p>
+              {askedBefore ? <p className="hint">{t("run.set_going.there")}</p> : null}
+              <button
+                type="button"
+                aria-disabled={busy || askedOn}
+                onClick={(pressed) => {
+                  if (busy || askedOn) return;
+                  fromButton.current = document.activeElement === pressed.currentTarget;
+                  void act(async () => {
+                    setAskedBefore(!(await onSetGoing()));
+                    setAskedOn(true);
+                  });
+                }}
+              >
+                <Icon name="play" />
+                {askedOn ? t("run.set_going.asked") : t("run.set_going")}
+              </button>
             </div>
           </div>
         ) : null}
