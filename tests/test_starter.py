@@ -217,6 +217,41 @@ def test_an_actor_that_writes_can_be_given_a_model_of_its_own(tmp_path: Path, ca
     assert "once for an actor" in capsys.readouterr().err
 
 
+def test_a_run_can_be_made_to_take_several_files(tmp_path: Path, capsys) -> None:
+    packed = starter.make(tmp_path / "many", "documents", files=5)
+    told = {
+        name: json.loads((packed.parent / f"{name}.json").read_text(encoding="utf-8")) for name in ("reader", "checker")
+    }
+    # Each does for every file what it did for the one, and waits as long as a run may be left open.
+    assert (told["reader"]["turns"], told["checker"]["turns"]) == (5, 5)
+    assert (told["reader"]["wait_s"], told["checker"]["wait_s"]) == (86_400, 86_400)
+    # The reader answers documents: what the checker says back is heard, and is not a turn.
+    # It stays for what is said back of each, however they come.
+    assert told["reader"]["answers"] == ["document/1"] and told["reader"]["then_hears"] == 5
+    assert "then_hears" not in told["checker"]
+    one = starter.make(tmp_path / "one", "documents")
+    reader = json.loads((one.parent / "reader.json").read_text(encoding="utf-8"))
+    assert (reader["turns"], reader["wait_s"], reader["answers"]) == (1, 3600, ["document/1"])
+    # In every profile that takes files, whoever is answered back answers only what comes from outside.
+    for profile, actor, schema in [("pictures", "eye", "picture/1"), ("sound", "ear", "sound/1")]:
+        made = starter.make(tmp_path / profile, profile, files=2)
+        assert json.loads((made.parent / f"{actor}.json").read_text(encoding="utf-8"))["answers"] == [schema], profile
+    # The same is written in a profile that needs a program that may not be here to be made.
+    analyst = next(actor for actor in starter.profiles()["investigation"]["actor"] if actor["id"] == "analyst")
+    assert analyst["told"]["answers"] == ["journal/1"]
+    for files, said in [(0, "from 1 to 1000"), (1001, "from 1 to 1000"), (-1, "from 1 to 1000")]:
+        with pytest.raises(ScriptError, match=said):
+            starter.make(tmp_path / "x", "documents", files=files)
+    with pytest.raises(ScriptError, match="takes no files"):
+        starter.make(tmp_path / "x", "pair", files=2)
+    assert not (tmp_path / "x").exists()
+    assert starter.make(tmp_path / "top", "documents", files=1000).is_file()
+    assert main(["init", "--profile", "sound", "--files", "3", "--", str(tmp_path / "asked")]) == 0
+    assert "it takes up to 3 files" in capsys.readouterr().out
+    assert main(["init", "--profile", "sound", "--", str(tmp_path / "plain")]) == 0
+    assert "it takes up to" not in capsys.readouterr().out
+
+
 def test_what_cannot_be_made_is_refused_and_nothing_is_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     model = tmp_path / "in" / "model.gguf"
     model.parent.mkdir()
@@ -567,7 +602,7 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
     told = {profile["name"]: profile for profile in json.loads(printed)["profiles"]}
     assert sorted(told) == sorted(starter.profiles())
     for name, profile in told.items():
-        assert set(profile) == {"name", "about", "then", "actors", "takes_files", "models", "kinds"}, name
+        assert set(profile) == {"name", "about", "then", "actors", "takes_files", "models", "kinds", "takes_text"}, name
         assert sorted(profile["kinds"]) == sorted(profile["actors"]), name
         assert profile["about"] == starter.profiles()[name]["about"] and profile["actors"], name
         assert set(profile["models"]) == {"language", "vision", "speech"}, name
@@ -577,5 +612,7 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
     assert told["sound"]["models"] == {"language": True, "vision": False, "speech": True}
     assert told["sound"]["actors"] == ["ear", "writer"] and "things/in" in told["sound"]["then"]
     assert told["sound"]["kinds"] == {"ear": "speech", "writer": "language"}
+    # A text file is among what the documents profile takes, and not among what the others do.
+    assert [name for name, profile in told.items() if profile["takes_text"]] == ["documents"]
     assert told["pictures"]["kinds"] == {"eye": "vision", "writer": "language"}
     assert told["documents"]["takes_files"] and not told["pair"]["takes_files"] and told["pair"]["then"] == ""
