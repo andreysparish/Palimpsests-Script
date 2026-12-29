@@ -56,7 +56,10 @@ describe("the places of a run that models are put into", () => {
       speech_model: null,
       n_ctx: null,
       models_for: {},
+      files: null,
     });
+    // A run that takes files is made to take many, one after another.
+    expect(wantedOf({ ...SOUND, takes_files: true }, "/r", {}, CATALOG)).toMatchObject({ files: 200 });
     const two = wantedOf(PAIR, "/r", { "actor:author": "/m/w1.gguf", "actor:checker": "/m/w2.gguf" }, CATALOG);
     expect(two).toMatchObject({ model: null, models_for: { author: "/m/w1.gguf", checker: "/m/w2.gguf" } });
     // One that was taken out of the catalog, one of the wrong kind, and one for a place the profile has not.
