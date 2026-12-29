@@ -1,20 +1,24 @@
 import { useEffect, useId, useState } from "react";
 
-import type { Backend, Kind, Profile, Tools, Wanted } from "../backend/types";
-import { t, useLocale, verbatim } from "../i18n";
+import type { Backend, Model, Profile, Tools } from "../backend/types";
+import { t, tn, useLocale, verbatim } from "../i18n";
 import { Icon } from "./Icon";
-import { Problem, whyOf, type Why } from "./Problem";
+import { addModels } from "./Models";
+import { Problem, Said, whyOf, type Why } from "./Problem";
+import { bytes } from "./format";
+import { lastPart } from "./recent";
+import { fitting, picked as pickedInto, slotsOf, wantedOf, type Picks } from "./slots";
 
 interface Props {
   backend: Backend;
   tools: Tools;
   profiles: Profile[];
+  /** The catalog of models, and what to do when it changes. */
+  models: Model[];
+  onModels: (models: Model[]) => void;
   /** A run was made: go to it, and begin it if asked to. */
   onMade: (directory: string, profile: string, begin: boolean) => void;
 }
-
-type Chosen = Record<Kind, string | null>;
-const NONE: Chosen = { model: null, vision: null, mmproj: null, speech: null };
 
 /** A profile's name and what it is for, in the chosen language if the catalogs know the profile. */
 export function profileWords(profile: Profile): { title: string; about: string; translated: boolean } {
@@ -25,40 +29,15 @@ export function profileWords(profile: Profile): { title: string; about: string; 
   return known ? { title, about, translated: true } : { title: verbatim(profile.name), about: verbatim(profile.about), translated: false };
 }
 
-/** Which files a profile's actors can be given, in the order they are asked for. */
-export function kindsOf(profile: Profile): Kind[] {
-  const kinds: Kind[] = [];
-  if (profile.models.vision) kinds.push("vision", "mmproj");
-  if (profile.models.speech) kinds.push("speech");
-  if (profile.models.language) kinds.push("model");
-  return kinds;
-}
-
-/** What is asked of `pscript init`, or which sentence says why it cannot be yet. */
-export function wantedOf(profile: Profile | null, directory: string, chosen: Chosen): Wanted | { problem: string } {
-  if (!profile) return { problem: "new.problem.profile" };
-  if (directory.trim() === "") return { problem: "new.problem.place" };
-  const kinds = kindsOf(profile);
-  const of = (kind: Kind) => (kinds.includes(kind) ? chosen[kind] : null);
-  if ((of("vision") === null) !== (of("mmproj") === null)) return { problem: "new.problem.vision_pair" };
-  return {
-    directory: directory.trim(),
-    profile: profile.name,
-    model: of("model"),
-    vision_model: of("vision"),
-    mmproj: of("mmproj"),
-    speech_model: of("speech"),
-    n_ctx: null,
-  };
-}
-
-export function NewRun({ backend, tools, profiles, onMade }: Props) {
+export function NewRun({ backend, tools, profiles, models, onModels, onMade }: Props) {
   useLocale();
   const [name, setName] = useState<string | null>(null);
   const [directory, setDirectory] = useState("");
   // Whether the place is still the one suggested: then it follows the profile chosen.
   const [suggested, setSuggested] = useState(true);
-  const [chosen, setChosen] = useState<Chosen>(NONE);
+  const [picks, setPicks] = useState<Picks>({});
+  const [refused, setRefused] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Why | null>(null);
   const group = useId();
@@ -80,9 +59,23 @@ export function NewRun({ backend, tools, profiles, onMade }: Props) {
     };
   }, [backend, profile, suggested]);
 
-  const choose = async (kind: Kind) => {
-    const file = await backend.chooseFile(kind).catch(() => null);
-    if (file !== null) setChosen((now) => ({ ...now, [kind]: file }));
+  // Models are added to the catalog from here too, without leaving what was chosen.
+  const add = async () => {
+    setFailed(null);
+    setAdding(true);
+    try {
+      setRefused(await addModels(backend, onModels));
+    } catch (error) {
+      setFailed(whyOf(error));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  // What was chosen was chosen for one profile's places: another profile begins with none.
+  const pick = (to: string | null) => {
+    setName(to);
+    setPicks({});
   };
 
   const place = async () => {
@@ -93,7 +86,7 @@ export function NewRun({ backend, tools, profiles, onMade }: Props) {
     }
   };
 
-  const wanted = wantedOf(profile, directory, chosen);
+  const wanted = wantedOf(profile, directory, picks, models);
   const problem = "problem" in wanted ? wanted.problem : null;
 
   const make = async (begin: boolean) => {
@@ -137,7 +130,7 @@ export function NewRun({ backend, tools, profiles, onMade }: Props) {
                     aria-labelledby={`${group}-${one.name}-title`}
                     aria-describedby={`${group}-${one.name}-about`}
                     onChange={() => {
-                      setName(one.name);
+                      pick(one.name);
                       setFailed(null);
                     }}
                   />
@@ -168,28 +161,73 @@ export function NewRun({ backend, tools, profiles, onMade }: Props) {
           </h2>
           <p className="hint">{t("new.models.hint")}</p>
           {profile ? (
-            <ul className="rows">
-              {kindsOf(profile).map((kind) => (
-                <li key={kind} className="row">
-                  <div className="row-text">
-                    <span className="row-label">{t(`new.model.${kind}`)}</span>
-                    <span className={chosen[kind] ? "row-value path" : "row-value"}>{chosen[kind] ? verbatim(chosen[kind]) : t("new.model.toy")}</span>
+            <>
+              <ul className="rows">
+                {slotsOf(profile).map((slot) => {
+                  const fits = fitting(slot, models);
+                  const picked = fits.some((model) => model.path === picks[slot.key]) ? (picks[slot.key] ?? "") : "";
+                  const id = `${group}-slot-${slot.key}`;
+                  return (
+                    <li key={slot.key} className="row">
+                      <div className="row-text">
+                        <label className="row-label" htmlFor={id}>
+                          {slot.actor ? (
+                            <>
+                              <span className="chip quiet" lang="en">
+                                {verbatim(slot.actor)}
+                              </span>{" "}
+                            </>
+                          ) : null}
+                          {t(slot.actor ? `new.slot.${slot.label}` : `new.slot.${slot.label}.alone`)}
+                        </label>
+                        {fits.length === 0 ? (
+                          <span className="row-value" id={`${id}-none`}>
+                            {t(`new.slot.none.${slot.takes}`)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="row-actions">
+                        <select
+                          id={id}
+                          value={picked}
+                          aria-describedby={fits.length === 0 ? `${id}-none` : undefined}
+                          onChange={(event) => setPicks((now) => pickedInto(profile, now, slot.key, event.target.value || null))}
+                        >
+                          <option value="">{slot.label === "projector" ? t("new.slot.no_projector") : t("new.model.toy")}</option>
+                          {fits.map((model) => (
+                            <option key={model.path} value={model.path}>
+                              {verbatim(model.name)} · {verbatim(lastPart(model.path))} · {bytes(model.bytes)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="actions">
+                <button type="button" disabled={adding} onClick={() => void add()}>
+                  <Icon name="plus" />
+                  {t("models.add")}
+                </button>
+                <span className="hint">{t("new.models.catalog")}</span>
+              </div>
+              {refused.length > 0 ? (
+                <div className="notice warn" role="status">
+                  <Icon name="warn" />
+                  <div>
+                    <p>{tn("models.refused", refused.length)}</p>
+                    <ul className="plain">
+                      {refused.map((why, at) => (
+                        <li key={at}>
+                          <Said words={why} />
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <div className="row-actions">
-                    <button type="button" onClick={() => void choose(kind)}>
-                      {t("new.model.choose")}
-                      <span className="sr-only"> — {t(`new.model.${kind}`)}</span>
-                    </button>
-                    {chosen[kind] ? (
-                      <button type="button" className="ghost" onClick={() => setChosen((now) => ({ ...now, [kind]: null }))}>
-                        {t("new.model.clear")}
-                        <span className="sr-only"> — {t(`new.model.${kind}`)}</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
+                </div>
+              ) : null}
+            </>
           ) : (
             <p className="hint">{t("new.models.first")}</p>
           )}
