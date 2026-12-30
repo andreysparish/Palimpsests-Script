@@ -33,6 +33,7 @@ pub mod store;
 pub mod telling;
 pub mod watch;
 pub mod watchdog;
+pub mod weights;
 pub mod wire;
 
 pub use error::Error;
