@@ -24,6 +24,7 @@ from vectors_exit import exit_scripts
 from vectors_keep import keep_scripts
 from vectors_labels import label_checks, label_malformed, label_scripts
 from vectors_loops import loop_checks
+from vectors_model import model_scripts
 from vectors_out import out_checks, out_malformed, out_scripts
 from vectors_search import search_checks, search_malformed, search_scripts
 from vectors_things import file_checks, file_malformed, file_scripts, thing_checks, thing_malformed, thing_scripts
@@ -1212,6 +1213,7 @@ SCRIPTS += [
 
 SCRIPTS += exit_scripts(START, TASK, REPORT, POLICY, changed)
 SCRIPTS += keep_scripts(START, TASK, REPORT, POLICY, changed)
+SCRIPTS += model_scripts(START, TASK)
 SCRIPTS += thing_scripts(START, POLICY, actor) + file_scripts(START, POLICY, actor)
 SCRIPTS += label_scripts(START, POLICY, actor)
 SCRIPTS += search_scripts(START, POLICY)
