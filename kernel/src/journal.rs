@@ -30,6 +30,7 @@ pub const STOP_REQUEST: &str = "stop_request";
 pub const STOP_REFUSED: &str = "stop_refused";
 pub const STOP_EFFECT: &str = "stop_effect";
 pub const RESUMED: &str = "resumed";
+pub const MODEL_NAMED: &str = "model_named";
 pub const FULL_STOP: &str = "full_stop";
 pub const FULL_STOP_RESET: &str = "full_stop_reset";
 pub const JOURNAL_RECOVERED: &str = "journal_recovered";
