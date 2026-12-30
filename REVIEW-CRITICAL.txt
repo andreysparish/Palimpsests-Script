@@ -5,6 +5,7 @@ src/palimpsests_script/_search.py
 src/palimpsests_script/policy.py
 src/palimpsests_script/watchdog.py
 src/palimpsests_script/journal.py
+src/palimpsests_script/fetch.py
 kernel/src/kernel.rs
 kernel/src/kernel/things.rs
 kernel/src/kernel/files.rs
