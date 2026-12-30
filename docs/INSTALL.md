@@ -52,7 +52,8 @@ no `--profile` it asks) and begins it. `--model /path/to/model.gguf` makes every
 model, after `pip install ".[native]"`; `--model-for author=/path/to/other.gguf` gives one
 actor that writes a model of its own, and may be given for several. `--files 20`, in a
 profile that takes files, makes a run that takes up to twenty, one after another: it ends when it has answered
-them all, or when it is asked to (`touch my-run/watch/end`). Without `--start` it says how to
+them all, or when it is asked to (`touch my-run/watch/end`). The budgets of such a run's
+policy are made to fit as many files (below). Without `--start` it says how to
 begin the run. Or, from the examples:
 
 ```
@@ -944,6 +945,35 @@ What is fetched is a file of weights and what describes them. It is
 read by llama.cpp or whisper.cpp in an actor's process, which a run
 confines; a file from a place that is not trusted is as any program
 from there.
+
+## The budgets of a run that takes several files
+
+A profile's policy has budgets: so many messages from an actor in a
+minute, so many steps of its model. More than that is taken for an
+actor going round in a circle, and the actor is paused until a person
+sets it going (`watch/resume`). The numbers in a profile are for a run
+of one file.
+
+A run made for several files (`pscript init --files N`) does for each
+file what it does for one, and the files may all be there as it
+begins. So its `policy.toml` is written with other numbers, and each
+says beside it what the profile has and why this is another:
+
+- **Messages**: for each file past the first, as many more as an actor
+  sends for one. That is what such a run can rightly send, with the
+  room the profile leaves besides (nineteen, in the profiles there
+  are): an actor that sends more than that within a minute is paused.
+- **Steps**: as many times the profile's number as there are files,
+  and no more than a budget can be (1,000,000). This is loose: how
+  many steps a file takes is the model's affair. From some fifty files
+  on it is a number that a program doing nothing but ask for steps did
+  not reach where it was tried, and what is left to stop an actor that
+  goes round in a circle is its messages.
+
+Other things a policy can count are left as the profile has them. The
+numbers are the run's to change: `policy.toml` is read and changed,
+and the run packed again. A run made before this keeps the policy it
+was made with.
 
 ## Which model's file an actor was said to work from
 
