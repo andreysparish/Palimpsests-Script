@@ -2,14 +2,17 @@ import { useState } from "react";
 
 import type { Backend, Model } from "../backend/types";
 import { t, tn, useLocale, verbatim } from "../i18n";
+import { Fetch } from "./Fetch";
 import { Icon } from "./Icon";
 import { Problem, Said, whyOf, type Why } from "./Problem";
+import type { Fetching } from "./fetching";
 import { bytes } from "./format";
 
 interface Props {
   backend: Backend;
   models: Model[];
   onModels: (models: Model[]) => void;
+  fetching: Fetching;
 }
 
 /** Ask the person for model files and add them; why any was not added. */
@@ -20,7 +23,7 @@ export async function addModels(backend: Backend, onModels: (models: Model[]) =>
 }
 
 /** The models there are on this computer, as the window knows them: added from files, taken out again. */
-export function Models({ backend, models, onModels }: Props) {
+export function Models({ backend, models, onModels, fetching }: Props) {
   useLocale();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Why | null>(null);
@@ -115,6 +118,7 @@ export function Models({ backend, models, onModels }: Props) {
       )}
       {models.some((model) => model.kind === "embedder") ? <p className="hint">{t("models.embedder.note")}</p> : null}
       <p className="hint">{t("models.kept")}</p>
+      <Fetch fetching={fetching} />
     </section>
   );
 }
