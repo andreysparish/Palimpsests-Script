@@ -451,7 +451,10 @@ after the fact.
   directory (`resume`, `stop`, the answers to what is held) opened so
   that nothing put in their place a moment later is read or waited on;
   a record of a `resume` that found nothing paused; budgets that fit a run of many files, so that a
-  person is not asked to let it go on for what is no fault; a button in the window for bringing a model from the network (the program and its policy are there: `pscript fetch`);
+  person is not asked to let it go on for what is no fault;
+  the window asking before it closes with a fetch going on (it ends
+  the fetch, which keeps nothing); tests of how the page follows a
+  fetch, other than in a browser by hand;
   whether a model fits in memory; opening a run the window did not
   make; tests of the page in
   a browser as part of CI; macOS; a reader of the screen listened to;
