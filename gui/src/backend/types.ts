@@ -39,6 +39,8 @@ export interface Model {
   bytes: number;
   architecture: string | null;
   context: number | null;
+  /** What the file is by its SHA-256, once it was read whole; nothing until then, or if the file was written since. */
+  reckoned?: { sha256: string } | null;
 }
 
 /** The catalog after files were added, and why any of them was not. */
@@ -165,6 +167,8 @@ export interface Backend {
   chooseDirectory(): Promise<string | null>;
   /** The catalog of models, as it stands now. */
   listModels(): Promise<Model[]>;
+  /** The catalog whenever it changes without the page asking: when a file has been read whole and its SHA-256 is known. Returns how to stop being told. */
+  onModels(tell: (models: Model[]) => void): () => void;
   /** Ask the person for model files and add each that is a model. */
   addModels(): Promise<Added>;
   /** What may be fetched from the network, by the fetch policy on this computer. */
