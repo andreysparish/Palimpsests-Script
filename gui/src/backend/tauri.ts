@@ -8,7 +8,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
-import type { Added, Backend, FetchCarried, FetchState, Files, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { Backend, FetchCarried, FetchState, Files, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+
+import { latest, type Catalog } from "./latest";
+
+/** What the shell tells of a fetch: the catalog in it comes with its number. */
+type FetchSent = Omit<FetchCarried, "models"> & { models: Catalog | null };
+
+// The catalog comes from the shell by answers and by news, which can arrive out of turn:
+// whoever asks is given the latest state heard of.
+const catalog = latest();
 
 interface Carried {
   directory: string;
@@ -23,15 +32,35 @@ export const tauri: Backend = {
   profiles: () => invoke<Profile[]>("profiles"),
   suggestPlace: (profile) => invoke<string>("suggest_place", { profile }),
   chooseDirectory: () => invoke<string | null>("choose_directory"),
-  listModels: () => invoke<Model[]>("list_models"),
-  addModels: () => invoke<Added>("add_models"),
-  forgetModel: (path) => invoke<Model[]>("forget_model", { path }),
+  listModels: async () => catalog.heard(await invoke<Catalog>("list_models")).models,
+  onModels(tell) {
+    let stop: (() => void) | null = null;
+    let stopped = false;
+    void listen<Catalog>("models-told", (event) => {
+      const heard = catalog.heard(event.payload);
+      if (heard.news) tell(heard.models);
+    }).then((unlisten) => {
+      if (stopped) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  },
+  async addModels() {
+    const added = await invoke<{ catalog: Catalog; refused: string[] }>("add_models");
+    return { models: catalog.heard(added.catalog).models, refused: added.refused };
+  },
+  forgetModel: async (path) => catalog.heard(await invoke<Catalog>("forget_model", { path })).models,
   fetchState: () => invoke<FetchState>("fetch_state"),
   fetchModel: (url, sha256) => invoke("fetch_model", { url, sha256 }),
   onFetch(tell) {
     let stop: (() => void) | null = null;
     let stopped = false;
-    void listen<FetchCarried>("fetch-told", (event) => tell(event.payload)).then((unlisten) => {
+    void listen<FetchSent>("fetch-told", ({ payload }) =>
+      tell({ ...payload, models: payload.models ? catalog.heard(payload.models).models : null }),
+    ).then((unlisten) => {
       if (stopped) unlisten();
       else stop = unlisten;
     });
