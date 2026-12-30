@@ -92,12 +92,9 @@ confined actor has none, and the kernel asks for nothing.
   directory. The package's journal of that kind is the kernel's, in
   another language, and is not written by this program. What holds is
   the SHA-256, which anyone can reckon again.
-- **A run's journal does not say which model's file an actor was.**
-  It names the program and its arguments. So the line from "this
-  answer" to "these weights, from there" is not drawn yet: it needs
-  the kernel to read the file's SHA-256 as a run begins, which for a
-  file of many gigabytes takes a while each time, and is a decision
-  of its own.
+- It does not say in a run's journal which file an actor was. That is
+  the run's to say, and it does since: see
+  `0022-the-models-of-a-run-named-in-its-journal.md`.
 - It does not look into what it fetched. A file of weights is read by
   llama.cpp or whisper.cpp in an actor's process; a run that confines
   its actors confines that. The window's catalogue looks at a file's
