@@ -42,6 +42,38 @@ export interface Model {
 }
 
 /** The catalog after files were added, and why any of them was not. */
+/** What a fetch policy on this computer allows, as the program that fetches reads it. */
+export interface FetchPolicy {
+  allow: boolean;
+  hosts: string[];
+  through: string[];
+  at_most_bytes: number;
+  pinned: boolean;
+}
+
+export interface FetchState {
+  /** Where the fetch policy is looked for. The window never writes it. */
+  file: string;
+  /** Null if there is no such file. */
+  policy: FetchPolicy | null;
+  /** Where what is fetched is kept. */
+  to: string;
+  going: boolean;
+}
+
+export type FetchTold =
+  | { is: "coming"; bytes: number; of: number | null }
+  | { is: "fetched"; file: string; name: string; bytes: number; sha256: string; pinned: boolean }
+  | { is: "refused"; why: string }
+  | { is: "ended"; well: boolean; stopped: boolean; why: string | null };
+
+/** What a fetch tells, with the catalog as it is once the file was added to it, or why it was not. */
+export interface FetchCarried {
+  told: FetchTold;
+  models: Model[] | null;
+  not_added: string | null;
+}
+
 export interface Added {
   models: Model[];
   refused: string[];
@@ -135,6 +167,14 @@ export interface Backend {
   listModels(): Promise<Model[]>;
   /** Ask the person for model files and add each that is a model. */
   addModels(): Promise<Added>;
+  /** What may be fetched from the network, by the fetch policy on this computer. */
+  fetchState(): Promise<FetchState>;
+  /** Begin fetching a model's file: the person is asked by the window itself whether to. What the fetch tells comes to whoever listens with `onFetch`, its ending last. */
+  fetchModel(url: string, sha256: string): Promise<void>;
+  /** What any fetch tells, for as long as the page is there. Returns how to stop being told. */
+  onFetch(tell: (carried: FetchCarried) => void): () => void;
+  /** Stop the fetch that is going on: nothing half-written is kept. */
+  stopFetch(): Promise<void>;
   /** Take a model out of the catalog; its file is not touched. */
   forgetModel(path: string): Promise<Model[]>;
   make(wanted: Wanted): Promise<string>;
