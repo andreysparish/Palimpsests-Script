@@ -18,7 +18,8 @@
     "class": ["deliberative", "reactive", "perception", "tool", "fallback", "operator"],
     "on_stop": ["halt", "hold", "switch"],
     "level": ["pause", "stop", "switch", "emergency"],
-    "state": ["running", "paused", "holding", "switched", "stopped", "killed"]
+    "state": ["running", "paused", "holding", "switched", "stopped", "killed"],
+    "checked": ["size-and-date", "sha256"]
   },
   "events": {
     "policy_loaded": {
@@ -106,6 +107,10 @@
     "resumed": {
       "says": "An operator set an actor going again from the state it was in.",
       "fields": {"actor": "text", "operator": "text", "was": "set:state"}
+    },
+    "model_named": {
+      "says": "A model's file that an actor works from: \"digest\" is the SHA-256 it is known by, \"name\" what the file is called, \"size\" its length in bytes. \"checked\" says how the file was held to that SHA-256 as the run began: \"sha256\" if it was read whole and its SHA-256 reckoned, \"size-and-date\" if it was only found to be as long and as old as the run's description says the file of that SHA-256 is, which does not show a file changed on purpose to keep both, nor a SHA-256 that whoever made the run said and did not reckon. \"from\" is the address it was fetched from, as whatever fetched it wrote it down: a word, not a proof.",
+      "fields": {"actor": "text", "checked": "set:checked", "digest": "digest", "from": "text?", "name": "text", "size": "count"}
     },
     "full_stop": {
       "says": "The full stop: who or what caused it and by which way, who was brought to a safe state, who was killed, and who it spares.",
