@@ -99,6 +99,8 @@ export default function App({ backend }: { backend: Backend }) {
   }, [view]);
 
   useEffect(() => backend.onCloseAsked(() => setClosing("asked")), [backend]);
+  // The catalog is told again when a model's file has been read whole.
+  useEffect(() => backend.onModels(setModels), [backend]);
 
   // What may be fetched is asked whenever the models are shown: the policy is another's to change.
   const lookAtFetching = fetching.look;
