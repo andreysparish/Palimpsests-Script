@@ -463,10 +463,19 @@ after the fact.
   is looked at.
 
 - **After the models' files are named in the journal** (`model_named`):
-  the window handing a run what its catalogue knows of a file, so that
-  making a run does not read a file of many gigabytes whole each time
-  (`--model-digest` is there for it; the window does not use it yet,
-  and making a run from the window reads each model's file whole); the
+  the window's reading of a model's file whole is not stopped when the
+  window is closed (the program that reads goes on to the end of the
+  file, and what it found is lost), is not held back while a run is
+  going on, and a file that could not be read is not said to be so on
+  the page (it stays "not known yet" until the file is written again,
+  another `pscript` is chosen, or the window is opened again); the SHA-256 the fetch program found as it fetched is not
+  taken over, and a fetched file is read once more; a run made at
+  once of a model just added reads the file itself while the window's
+  own reading of it goes on, so the file is read twice; while a run
+  is made of a model that is not known yet the page says only that
+  the run is being made, for as long as the reading takes, and it
+  cannot be called off; there is no way to ask on the page for a file
+  to be read again;
   the record saying whether a SHA-256 was reckoned as the run was
   packed or said by whoever packed it (`--model-digest`), which is a
   change to the event; a warning when a confined actor's model is not
