@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { OPENING, PAUSED_AT, afterFile, mock, turnFor } from "../backend/mock";
-import type { Wanted } from "../backend/types";
+import type { FetchCarried, Wanted } from "../backend/types";
+import { percent } from "../ui/Fetch";
 import type { Told } from "../backend/types";
 import { KEPT_AT_MOST, after, asked, endedWell, fresh, sentence, type Run } from "./state";
 
@@ -213,6 +214,60 @@ describe("a run as the page shows it", () => {
     // A run that does not go on is not asked.
     await backend.askToEnd(WANTED.directory);
     await expect(backend.setGoing(WANTED.directory)).rejects.toMatchObject({ what: "resume" });
+  });
+
+  it("is told a fetch to its end by the stand-in: fetched and in the catalog, refused, or stopped", async () => {
+    const backend = mock(0);
+    expect((await backend.fetchState()).policy).toMatchObject({ allow: true, pinned: true, hosts: ["huggingface.co"] });
+    const told: FetchCarried[] = [];
+    const unheard = backend.onFetch((one) => told.push(one));
+    const sha = "ab".repeat(32);
+    const good = "https://huggingface.co/org/toy/resolve/main/toy-q4.gguf?download=true";
+    await backend.fetchModel(good, sha);
+    expect(told.map((one) => one.told.is)).toEqual(["coming", "coming", "coming", "coming", "coming", "fetched", "ended"]);
+    expect(told.at(-1)!.told).toMatchObject({ well: true, stopped: false });
+    expect(told.at(-2)!.models!.map((model) => model.name)).toEqual(["toy-q4"]);
+    expect(await backend.listModels()).toHaveLength(1);
+    expect((await backend.fetchState()).going).toBe(false);
+    // What the program refuses is told as refused, in its words, and nothing is added.
+    for (const [url, pin, why] of [
+      ["https://evil.test/toy.gguf", sha, "does not name"],
+      [good, sha, "there already"],
+      ["https://huggingface.co/org/toy/page.html", sha, "not a name"],
+      ["https://huggingface.co/a%zz.gguf", sha, "not a name"],
+      ["https://huggingface.co/x.gguf", "", "given beforehand"],
+    ] as const) {
+      told.length = 0;
+      await backend.fetchModel(url, pin);
+      expect(told.map((one) => one.told.is)).toEqual(["refused", "ended"]);
+      expect(told[0]!.told).toMatchObject({ why: expect.stringContaining(why) });
+    }
+    expect(await backend.listModels()).toHaveLength(1);
+    // What is not an address or a SHA-256 begins nothing.
+    told.length = 0;
+    for (const [url, pin] of [["https://huggingface.co/x.gguf", "abc"], ["http://huggingface.co/x.gguf", sha], ["https://h/a b.gguf", sha], ["--show", sha]] as const) {
+      await expect(backend.fetchModel(url, pin)).rejects.toMatchObject({ what: "fetch" });
+    }
+    expect(told).toEqual([]);
+    unheard();
+    // Stopped on the way: said so, once, and only then can another be begun.
+    const slow = mock(20);
+    const heard: FetchCarried[] = [];
+    slow.onFetch((one) => heard.push(one));
+    await slow.fetchModel("https://huggingface.co/x.gguf", sha);
+    await expect(slow.fetchModel("https://huggingface.co/y.gguf", sha)).rejects.toMatchObject({ what: "fetch" });
+    expect((await slow.fetchState()).going).toBe(true);
+    await slow.stopFetch();
+    expect((await slow.fetchState()).going).toBe(true);
+    await new Promise((later) => setTimeout(later, 60));
+    expect(heard.map((one) => one.told)).toEqual([{ is: "ended", well: false, stopped: true, why: null }]);
+    expect((await slow.fetchState()).going).toBe(false);
+    expect(await slow.listModels()).toHaveLength(0);
+    expect(percent(5, 10)).toBe(50);
+    expect(percent(999, 1000)).toBe(99);
+    expect(percent(5, null)).toBeNull();
+    expect(percent(5, 0)).toBeNull();
+    expect(percent(20, 10)).toBe(100);
   });
 
   it("knows a good ending", () => {
