@@ -82,6 +82,16 @@ could go wrong. What it can ask of the shell is held to this:
   opens, and what kind each is, is read from the file by the shell
   (`docs/adr/0018`). The page can ask for one to be taken out of the
   catalog, which touches no file.
+- Each model's file is then read whole once, away from the page, by the
+  program that packs runs (`pscript model-digest`): the shell keeps the
+  SHA-256 it finds for as long as the file stays as long and as old as
+  it was, the page shows it, and a run made of the model is handed it,
+  so that making a run does not read the file again. The page is told
+  nothing of this but the catalog, again, when a file is done. Each
+  state of the catalog the shell tells has a number, higher than the
+  one before, and the page keeps the latest by it: answers and news
+  can come out of turn. The catalog is kept in its file whole, written
+  beside it and put in its place.
 - For a model from the network the page gives an address and a
   SHA-256, and nothing else. The shell hands them to `pscript fetch`
   only as an `https` address in plain letters and 64 digits, with the
