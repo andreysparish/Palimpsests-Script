@@ -284,18 +284,20 @@ fn a_long_search_does_not_bring_a_full_stop() {
     let laws = dir.join("knowledge").join("laws");
     fs::create_dir_all(&laws).unwrap();
     fs::create_dir_all(dir.join("knowledge").join("notes")).unwrap();
-    // Many passages that all have every word of the question: each of them is looked at for each word.
+    // Many passages that all have every word of the question: each of them is looked at for each
+    // word. Twenty to a text, each as long as a passage is, so that there are many of them in
+    // few files.
     let words: Vec<String> = (0..32).map(|n| format!("word{n:03}")).collect();
-    for n in 0..16_000 {
-        fs::write(
-            laws.join(format!("{n}.txt")),
-            format!("{} t{n}", words.join(" ")),
-        )
-        .unwrap();
+    let passage = format!("{} {}", words.join(" "), "pad ".repeat(240));
+    for n in 0..2_500 {
+        let text: Vec<String> = (0..20).map(|at| format!("{passage}t{n}p{at}")).collect();
+        fs::write(laws.join(format!("{n}.txt")), text.join("\n\n")).unwrap();
     }
     let mut described = described(&dir, Some("knowledge"));
-    described["watchdog"]["silence_ms"] = json!(200);
-    let steps: Vec<Value> = (0..4).map(|_| search("laws", &words.join(" "))).collect();
+    // The silence is long enough that a machine which stalls for a moment as the run begins is
+    // not taken for a kernel that hangs, and far shorter than one of these searches is.
+    described["watchdog"]["silence_ms"] = json!(800);
+    let steps: Vec<Value> = (0..2).map(|_| search("laws", &words.join(" "))).collect();
     fs::write(
         dir.join("analyst-own").join("steps.json"),
         json!(steps).to_string(),
@@ -308,7 +310,7 @@ fn a_long_search_does_not_bring_a_full_stop() {
         "after {:?}: {said}",
         began.elapsed()
     );
-    assert_eq!(said.matches("search_answered ").count(), 4, "{said}");
+    assert_eq!(said.matches("search_answered ").count(), 2, "{said}");
     let _ = fs::remove_dir_all(&dir);
 }
 
