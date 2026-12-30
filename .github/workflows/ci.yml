@@ -249,6 +249,33 @@ jobs:
           grep -q 'not a spreadsheet: its archive cannot be read' said.txt
           if /tmp/clean/bin/pscript-pdf-text /tmp/note.txt /tmp/none.md 2> said.txt; then exit 1; fi
           grep -q 'pypdf library is not installed' said.txt
+      # A run made to take many files, all of them there as it begins, and long ones: its
+      # budgets are made to fit as many, so that it goes to its end and no actor is paused
+      # for having done for each file what it may do for one.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript init /tmp/many --profile documents --files 30
+          grep -q 'budget = "messages", over = 49,' /tmp/many/policy.toml
+          grep -q 'budget = "steps", over = 180000,' /tmp/many/policy.toml
+          /tmp/clean/bin/python - <<'PY'
+          for one in range(30):
+              words = " ".join(f"word{one}-{n}" for n in range(900))
+              with open(f"/tmp/many/things/in/doc-{one}.txt", "w", encoding="utf-8") as file:
+                  file.write(words + "\n")
+          PY
+          # Not shown line by line: it is long. Its end is, whatever becomes of it.
+          timeout 600 kernel/target/release/pscript-run /tmp/many/run.json > shown.txt || { tail -n 30 shown.txt; exit 1; }
+          tail -n 5 shown.txt
+          grep -q '^run_ended .*"how":"done"' shown.txt
+          if grep -q '^stop_effect \|^denied ' shown.txt; then exit 1; fi
+          test "$(grep -c '^taken ' shown.txt)" = 30
+          test "$(grep -c '^message ' shown.txt)" = 60
+          # The toy model's reply can have nothing in it, and is then not written out: so
+          # only that each file that left the run is on the record is held here.
+          left="$(grep -c '^thing_left ' shown.txt)"
+          test "$left" -ge 30
+          test "$(ls /tmp/many/things/out | wc -l)" = "$left"
+          kernel/target/release/pscript-run --key /tmp/many/keys/journal.key --verify /tmp/many/journal.pala
       # A run that looks at a picture: the converter is the package's own and needs Pillow,
       # which is put beside the package here; the eye is the one that has no model.
       - run: |
