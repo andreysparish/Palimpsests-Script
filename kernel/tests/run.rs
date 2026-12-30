@@ -783,7 +783,10 @@ fn a_run_whose_program_is_ended_is_stopped_by_the_watchdog() {
     run.kill().unwrap();
     run.wait().unwrap();
     let stop = dir.join("watch").join("stop");
-    wait_for("the watchdog's stop", || stop.exists());
+    // The file is there a moment before what it says is: waited for until it has an ending.
+    wait_for("the watchdog's stop", || {
+        fs::read_to_string(&stop).is_ok_and(|said| said.ends_with('\n'))
+    });
     assert_eq!(
         fs::read_to_string(&stop).unwrap(),
         "(watchdog)\nkernel-gone\n"
