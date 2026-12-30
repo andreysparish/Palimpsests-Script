@@ -112,6 +112,11 @@ _MAX_TEXT = 1024
 _NOT_TEXT = "(not text)"
 # Who makes the full stop that follows a fallback actor's process ending, and how it is named.
 FALLBACK_ENDED = ("(kernel)", "fallback-ended")
+# How a model's file can have been held to its SHA-256 as a run began.
+MODEL_CHECKS = ("size-and-date", "sha256")
+# How long the name of a model's file, and the address it came from, may be.
+MODEL_NAME_AT_MOST = 255
+MODEL_FROM_AT_MOST = 1000
 
 
 _MAX_DEPTH = 64
@@ -1065,6 +1070,34 @@ class Kernel(Files, Search):
                 # old attempts would pause it again on its next call.
                 for key in [key for key in self._counters if key[0] == actor_id]:
                     del self._counters[key]
+
+    def name_model(
+        self, actor_id: str, name: str, digest: str, size: int, checked: str, origin: str | None = None
+    ) -> None:
+        """A model's file that an actor works from is named on the record.
+
+        By its SHA-256, its name, its length, and how it was held to that
+        SHA-256 as the run began (`checked`: "sha256" if the file was read
+        whole, "size-and-date" if it was found to be as long and as old as
+        when its SHA-256 was last reckoned). `origin` is the address it was
+        fetched from, if what fetched it wrote one down.
+
+        This is told to the kernel by whoever starts the actors; no actor
+        can say it. It changes nothing but the record.
+        """
+        self._serving()
+        self._operator(actor_id, name, digest, checked, "" if origin is None else origin)
+        if actor_id not in self.actors:
+            raise ScriptError(f"no actor named {actor_id!r}")
+        named = 1 <= len(name) <= MODEL_NAME_AT_MOST
+        origin_ok = origin is None or 1 <= len(origin) <= MODEL_FROM_AT_MOST
+        sized = type(size) is int and 0 <= size <= _INT_MAX
+        if not (named and origin_ok and is_digest(digest) and sized and checked in MODEL_CHECKS):
+            raise ScriptError("a model is named by a name, a SHA-256, a length and how it was checked")
+        self._record(
+            j.MODEL_NAMED,
+            {"actor": actor_id, "checked": checked, "digest": digest, "from": origin, "name": name, "size": size},
+        )
 
     def actor_exit(self, actor_id: str, reason: str) -> None:
         """The process of an actor ended, and the kernel had not ended it.
