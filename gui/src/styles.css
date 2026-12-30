@@ -1377,3 +1377,45 @@ details > summary {
     outline: 2px solid Highlight;
   }
 }
+
+/* A model's file brought from the network: a section of the models page. */
+.fetch {
+  margin-top: calc(var(--step) * 4);
+  border-top: 1px solid var(--rule);
+  padding-top: calc(var(--step) * 2);
+}
+
+.fetch-form {
+  display: grid;
+  gap: 0.375rem;
+  max-width: 44rem;
+  margin: 0.75rem 0;
+}
+
+.fetch-form label {
+  font-weight: 600;
+  margin-top: 0.5rem;
+}
+
+.fetch-form input {
+  width: 100%;
+  min-height: var(--press);
+  font-family: var(--mono);
+}
+
+.fetch-form input:read-only {
+  background: var(--sunk);
+}
+
+.fetch-coming {
+  display: grid;
+  gap: 0.375rem;
+  max-width: 44rem;
+  margin: 0.75rem 0;
+}
+
+.fetch-coming progress {
+  width: 100%;
+  height: 0.75rem;
+  accent-color: var(--accent);
+}
