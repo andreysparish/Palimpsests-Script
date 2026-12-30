@@ -41,6 +41,8 @@ use crate::watchdog::{StopTarget, Watchdog};
 
 pub mod files;
 mod labels;
+mod named;
+pub use named::{MODEL_CHECKS, MODEL_FROM_AT_MOST, MODEL_NAME_AT_MOST};
 pub mod search;
 mod things;
 
