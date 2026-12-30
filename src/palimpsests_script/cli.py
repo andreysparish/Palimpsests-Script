@@ -398,6 +398,15 @@ def _check_models(args: argparse.Namespace) -> int:
     return 1 if wrong else 0
 
 
+def _model_digest(args: argparse.Namespace) -> int:
+    """What each of these models' files is, one line of JSON for each: what `--model-digest` takes back."""
+    for file in args.files:
+        said = weights.said_of(Path(file), None, lambda line: print(line, file=sys.stderr))
+        said["known"] = f"{said['sha256']}:{said['bytes']}:{said['modified_ns']}"
+        print(json.dumps(said, sort_keys=True, ensure_ascii=True), flush=True)
+    return 0
+
+
 def _input_ends() -> None:
     """Return when this program's input has ended. Read below Python's own reader of it,
     which a thread must not be holding when the program ends."""
@@ -664,6 +673,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     models_cmd.add_argument("run_file", help="the run, as the JSON that pscript-run takes")
     models_cmd.set_defaults(run=_check_models)
+
+    digest_cmd = commands.add_parser(
+        "model-digest",
+        help="read a model's file whole and say what it is (its SHA-256, its length, when it was written), as a "
+        "line of JSON: `known` in it, with `=` and the file's path after it, is what --model-digest takes",
+    )
+    digest_cmd.add_argument("files", nargs="+", metavar="FILE", help="a model's file")
+    digest_cmd.set_defaults(run=_model_digest)
 
     unit_cmd = commands.add_parser(
         "unit", help="write out a systemd unit that begins a run as the machine starts, and never again by itself"
