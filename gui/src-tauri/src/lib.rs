@@ -11,6 +11,14 @@
 //! - the models are files the person chose in a dialog here, kept in this
 //!   shell's catalog (`models.json`) with what kind of model each is, as
 //!   read from the file itself (`add_models`);
+//! - a model's file is brought from the network only by the program that
+//!   does that (`pscript fetch`), under the fetch policy kept beside this
+//!   shell's own files (`fetch.toml`), which this shell reads and never
+//!   writes; the page gives an address and a SHA-256 and names no file,
+//!   and the person is asked here, in this shell's own words, whether
+//!   that host and file are to be fetched, before anything is: the file
+//!   goes into this shell's own directory of models and is added to the
+//!   catalog as any file is, by what it is found to be (`fetch_model`);
 //! - a run is made where this shell suggested or the person chose, from
 //!   models of the catalog (`make_run`);
 //! - files are put into a run from a dialog here (`add_files`) or from what
@@ -34,6 +42,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use pscript_gui_core::control::{self, Held, Places};
+use pscript_gui_core::fetch::{self as core_fetch, Fetching, Policy};
 use pscript_gui_core::files::{self as core_files, Listed, Text};
 use pscript_gui_core::make::{self as core_make, Profile, Wanted};
 use pscript_gui_core::models::{self as core_models, Model};
@@ -42,7 +51,7 @@ use pscript_gui_core::tools::{self as core_tools, Tools};
 use pscript_gui_core::Failed;
 use serde::{Deserialize, Serialize};
 use tauri::{DragDropEvent, Emitter, Manager, RunEvent, WebviewEvent, WindowEvent};
-use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, MessageDialogButtons, MessageDialogKind};
 
 /// Where the two programs were said to be, kept from one start to the next.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -65,6 +74,10 @@ struct Shell {
     made: Mutex<HashSet<PathBuf>>,
     /// The runs that are going on.
     going: Mutex<HashSet<PathBuf>>,
+    /// The fetch that is going on, if one is: one at a time.
+    fetching: Mutex<Fetch>,
+    /// Held while the program is asked what the fetch policy allows: one asking at a time.
+    asking_policy: Mutex<()>,
     /// When words written on the page were last put into a run: no more than so many a minute.
     notes: Mutex<Vec<Instant>>,
     /// What was last dropped on the window, as the system said it, and when.
@@ -73,6 +86,39 @@ struct Shell {
     closing: Mutex<bool>,
     /// When the person was last asked whether to close with runs going on.
     close_asked: Mutex<Option<Instant>>,
+}
+
+/// What the window may fetch from the network, and whether it is fetching.
+#[derive(Serialize)]
+struct FetchState {
+    /// Where the fetch policy is looked for. Whoever keeps the machine writes it; nothing here does.
+    file: String,
+    /// What it allows; none if there is no such file.
+    policy: Option<Policy>,
+    /// Where what is fetched is kept.
+    to: String,
+    going: bool,
+}
+
+/// Where a fetch stands. It is being begun from the moment the page asks for it, so that it
+/// can be stopped before the program is started as well as after.
+#[derive(Default)]
+enum Fetch {
+    #[default]
+    Idle,
+    Beginning {
+        stop_asked: bool,
+    },
+    Going(Fetching),
+}
+
+/// What a fetch tells, with the catalog as it is once a file was fetched and added to it.
+#[derive(Clone, Serialize)]
+struct FetchCarried {
+    told: core_fetch::Told,
+    models: Option<Vec<Model>>,
+    /// Why what was fetched is not in the catalog, if it is not.
+    not_added: Option<String>,
 }
 
 /// What a run tells, with which run it is.
@@ -374,6 +420,190 @@ mod now {
             models: now,
             refused,
         })
+    }
+
+    fn fetch_places(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), Failed> {
+        let policy = kept(app, "fetch.toml");
+        // Not where the system carries a person's settings from one machine to another:
+        // these are files of many gigabytes.
+        let to = app
+            .path()
+            .app_local_data_dir()
+            .ok()
+            .map(|dir| dir.join("models"));
+        policy.zip(to).ok_or_else(|| {
+            Failed::new(
+                "fetch",
+                "this system names no directory for the window's own files",
+            )
+        })
+    }
+
+    /// What the policy allows, as the program reads it: asked each time, for the policy is
+    /// another's to change, and by one asker at a time.
+    fn fetch_policy(app: &tauri::AppHandle, file: &Path) -> Result<Option<Policy>, Failed> {
+        let pscript = program(app, "pscript")?;
+        let shell = app.state::<Shell>();
+        let _one = shell.asking_policy.lock().map_err(|_| spoilt("policy"))?;
+        core_fetch::policy(&pscript, file)
+    }
+
+    pub(super) fn fetch_state(app: tauri::AppHandle) -> Result<FetchState, Failed> {
+        let (file, to) = fetch_places(&app)?;
+        let policy = fetch_policy(&app, &file)?;
+        let going = app
+            .state::<Shell>()
+            .fetching
+            .lock()
+            .map(|fetching| !matches!(*fetching, Fetch::Idle))
+            .map_err(|_| spoilt("fetch"))?;
+        Ok(FetchState {
+            file: file.to_string_lossy().into_owned(),
+            policy,
+            to: to.to_string_lossy().into_owned(),
+            going,
+        })
+    }
+
+    fn fetch_idle(app: &tauri::AppHandle) {
+        if let Ok(mut fetching) = app.state::<Shell>().fetching.lock() {
+            *fetching = Fetch::Idle;
+        }
+    }
+
+    fn fetch_ended(app: &tauri::AppHandle, stopped: bool, why: Option<String>) {
+        let told = core_fetch::Told::Ended {
+            well: false,
+            stopped,
+            why,
+        };
+        let carried = FetchCarried {
+            told,
+            models: None,
+            not_added: None,
+        };
+        let _ = app.emit("fetch-told", carried);
+    }
+
+    /// Begin fetching a model's file. The page gives the address and the SHA-256 and nothing
+    /// else; the person is asked here whether to fetch it; the program holds both against
+    /// the policy, and what comes against them. Everything it comes to is told as the fetch's
+    /// own events, its ending last, whether or not a program was ever started.
+    pub(super) fn fetch_model(
+        app: tauri::AppHandle,
+        url: String,
+        sha256: String,
+    ) -> Result<(), Failed> {
+        let wanted = core_fetch::wanted(&url, &sha256)?;
+        // Claimed before anything is started: one at a time, and stoppable from now on.
+        {
+            let shell = app.state::<Shell>();
+            let mut fetching = shell.fetching.lock().map_err(|_| spoilt("fetch"))?;
+            if !matches!(*fetching, Fetch::Idle) {
+                return Err(Failed::new("fetch", "a file is being fetched already"));
+            }
+            *fetching = Fetch::Beginning { stop_asked: false };
+        }
+        let begun = fetch_begin(&app, &wanted);
+        if begun.is_err() {
+            fetch_idle(&app);
+        }
+        begun
+    }
+
+    fn fetch_begin(app: &tauri::AppHandle, wanted: &core_fetch::Wanted) -> Result<(), Failed> {
+        let pscript = program(app, "pscript")?;
+        let (file, to) = fetch_places(app)?;
+        // Asked here too, so that a window with no policy starts no program that would refuse.
+        if !fetch_policy(app, &file)?.is_some_and(|policy| policy.allow) {
+            return Err(Failed::new(
+                "fetch",
+                "the fetch policy does not allow fetching from the network",
+            ));
+        }
+        // The person, and not the page, says that this is to be fetched: in this shell's words.
+        let pinned = match &wanted.sha256 {
+            Some(sha256) => format!("It is kept only if its SHA-256 is:\n{sha256}"),
+            None => "No SHA-256 was given: what comes is held against nothing.".to_string(),
+        };
+        let asked = format!(
+            "Fetch a model's file from the network?\n\nFrom the host: {}\nFile: {}\n\n{pinned}\n\n\
+             The fetch policy of this computer is held to. No run reaches the network.",
+            wanted.host(),
+            wanted.name(),
+        );
+        let dialog = app
+            .dialog()
+            .message(asked)
+            .title("Palimpsests Scriptor: fetch a model")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Fetch".to_string(),
+                "Do not fetch".to_string(),
+            ));
+        let said_yes = match app.get_webview_window("main") {
+            Some(window) => dialog.parent(&window),
+            None => dialog,
+        }
+        .blocking_show();
+        std::fs::create_dir_all(&to)
+            .map_err(|error| Failed::new("fetch", format!("{}: {error}", to.display())))?;
+        let shell = app.state::<Shell>();
+        // Held until the fetch is kept here: its ending, told from its own thread, waits for
+        // that, and finds it.
+        let mut fetching = shell.fetching.lock().map_err(|_| spoilt("fetch"))?;
+        let stop_asked = matches!(*fetching, Fetch::Beginning { stop_asked: true });
+        if !said_yes || stop_asked {
+            *fetching = Fetch::Idle;
+            drop(fetching);
+            fetch_ended(app, true, None);
+            return Ok(());
+        }
+        let (teller, into) = (app.clone(), to.clone());
+        let begun = core_fetch::begin(&pscript, &file, &to, wanted, move |told| {
+            let mut carried = FetchCarried {
+                told,
+                models: None,
+                not_added: None,
+            };
+            match &carried.told {
+                // The file is where this shell had it put, by the name the program gave it:
+                // added to the catalog as any file is, by what it is found to be.
+                core_fetch::Told::Fetched { name, .. } => {
+                    let only = Path::new(name).file_name().map(|name| into.join(name));
+                    match only.map(|file| core_models::look(&file)) {
+                        Some(Ok(model)) => {
+                            let shell = teller.state::<Shell>();
+                            if let Ok(mut models) = shell.models.lock() {
+                                *models = core_models::with(std::mem::take(&mut *models), model);
+                                write_kept(&teller, "models.json", &*models);
+                                carried.models = Some(models.clone());
+                            };
+                        }
+                        Some(Err(failed)) => carried.not_added = Some(failed.why),
+                        None => carried.not_added = Some("the program named no file".into()),
+                    }
+                }
+                // Before it is told: whoever hears that it ended may begin another at once.
+                core_fetch::Told::Ended { .. } => fetch_idle(&teller),
+                _ => {}
+            }
+            let _ = teller.emit("fetch-told", carried);
+        })?;
+        *fetching = Fetch::Going(begun);
+        Ok(())
+    }
+
+    /// Stop the fetch that is going on, or being begun, if one is: it leaves nothing
+    /// half-written.
+    pub(super) fn stop_fetch(app: &tauri::AppHandle) {
+        if let Ok(mut fetching) = app.state::<Shell>().fetching.lock() {
+            match &mut *fetching {
+                Fetch::Idle => {}
+                Fetch::Beginning { stop_asked } => *stop_asked = true,
+                Fetch::Going(going) => going.stop(),
+            }
+        }
     }
 
     /// Take a model out of the catalog. Its file is not touched.
@@ -702,7 +932,7 @@ mod now {
         app.exit(0);
     }
 }
-use now::{end_all, runs_going};
+use now::{end_all, runs_going, stop_fetch};
 
 /// Do something that waits, apart from the threads that answer the page, so that the page is
 /// answered meanwhile: a dialog left open does not keep a run from being stopped.
@@ -745,6 +975,21 @@ async fn choose_directory(app: tauri::AppHandle) -> Result<Option<String>, Faile
 #[tauri::command]
 async fn list_models(app: tauri::AppHandle) -> Result<Vec<Model>, Failed> {
     aside(move || now::list_models(app)).await?
+}
+
+#[tauri::command]
+async fn fetch_state(app: tauri::AppHandle) -> Result<FetchState, Failed> {
+    aside(move || now::fetch_state(app)).await?
+}
+
+#[tauri::command]
+async fn fetch_model(app: tauri::AppHandle, url: String, sha256: String) -> Result<(), Failed> {
+    aside(move || now::fetch_model(app, url, sha256)).await?
+}
+
+#[tauri::command]
+async fn stop_fetching(app: tauri::AppHandle) -> Result<(), Failed> {
+    aside(move || stop_fetch(&app)).await
 }
 
 #[tauri::command]
@@ -890,6 +1135,9 @@ pub fn run() {
             choose_directory,
             list_models,
             add_models,
+            fetch_state,
+            fetch_model,
+            stop_fetching,
             forget_model,
             make_run,
             open_run,
@@ -911,6 +1159,8 @@ pub fn run() {
         .run(|app, event| {
             // However the window comes to close: a run is not left to a window that is gone.
             if let RunEvent::Exit = event {
+                // A fetch is not left to a window that is gone either.
+                stop_fetch(app);
                 let asked = app
                     .state::<Shell>()
                     .closing
