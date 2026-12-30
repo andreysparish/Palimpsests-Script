@@ -6,6 +6,14 @@ The profile of events is at version 2 while this is worked on, and is not
 fixed until the next release; a journal of version 1 is still read
 against version 1.
 
+- A model's file can be brought from the network, under a policy of
+  its own (`docs/adr/0021-a-model-fetched-under-a-policy-of-its-own.md`):
+  `pscript fetch`. Off unless a fetch policy says `allow = true`; the
+  policy names the hosts, whole, and every step a fetch is sent on is
+  held against them; only `https`; the file's SHA-256 is given
+  beforehand unless the policy says it need not be; where a file came
+  from is written beside it and in a log, with what was refused. No
+  run, kernel or actor reaches the network, as before.
 - What is paused is set going again by a person
   (`docs/adr/0020-set-going-again.md`). A run looks for a file `resume`
   in its watchdog's directory, beside `end` and `stop`: it holds who
