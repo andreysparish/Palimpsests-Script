@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import check_profile  # noqa: E402
 import gen_vectors  # noqa: E402
 from palimpsests_script import journal  # noqa: E402
-from palimpsests_script.kernel import ActorState  # noqa: E402
+from palimpsests_script.kernel import MODEL_CHECKS, ActorState  # noqa: E402
 from palimpsests_script.model import ActorClass, OnStop  # noqa: E402
 from palimpsests_script.policy import StopLevel  # noqa: E402
 
@@ -34,7 +34,8 @@ def test_the_profile_has_the_events_and_the_sets_the_kernel_has() -> None:
     assert set(PROFILE["events"]) == named
     sets = {"class": ActorClass, "on_stop": OnStop, "level": StopLevel, "state": ActorState}
     assert {name: sorted(values) for name, values in PROFILE["sets"].items()} == {
-        name: sorted(one.value for one in values) for name, values in sets.items()
+        "checked": sorted(MODEL_CHECKS),
+        **{name: sorted(one.value for one in values) for name, values in sets.items()},
     }
 
 
@@ -143,4 +144,5 @@ def test_version_1_is_kept_as_it_was_fixed_and_version_2_only_adds_to_it() -> No
         "file_out_rejected",
         "message_vouched",
         "file_out_vouched",
+        "model_named",
     }
