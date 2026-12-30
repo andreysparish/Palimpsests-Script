@@ -18,6 +18,13 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- The window has each model's file of its catalog read whole once,
+  away from the page (`pscript model-digest`), shows its SHA-256, and
+  hands it over when a run is made, so that making a run does not read
+  the file again. A file that changed is read again. A run made of a
+  model that is not known yet waits for the reading, for as long as
+  the file's length calls for (it was two minutes whatever the
+  length).
 - A model's file can be brought from the network, under a policy of
   its own (`docs/adr/0021-a-model-fetched-under-a-policy-of-its-own.md`):
   `pscript fetch`. Off unless a fetch policy says `allow = true`; the
