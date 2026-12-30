@@ -13,10 +13,12 @@ It does what a person at a terminal could do, and nothing more:
 - asks a run to end, stops it in full, or lets go on what is paused
   in it, by the three files a run looks for (`end`, `stop`,
   `resume`; the last holds the name `window`, which the run records);
-- runs `pscript-run --verify` on the journal a run left.
+- runs `pscript-run --verify` on the journal a run left;
+- where a fetch policy on the computer allows it, runs `pscript fetch`
+  to bring a model's file from the network, and follows it.
 
-It does not read or write the journal, does not speak to an actor, and
-does not lift a full stop. It opens the runs it made, and no others.
+It does not read or write the journal, does not speak to an actor,
+does not lift a full stop, and reaches the network for nothing itself. It opens the runs it made, and no others.
 
 ## Parts
 
@@ -80,6 +82,25 @@ could go wrong. What it can ask of the shell is held to this:
   opens, and what kind each is, is read from the file by the shell
   (`docs/adr/0018`). The page can ask for one to be taken out of the
   catalog, which touches no file.
+- For a model from the network the page gives an address and a
+  SHA-256, and nothing else. The shell hands them to `pscript fetch`
+  only as an `https` address in plain letters and 64 digits, with the
+  fetch policy it finds beside its own files (`fetch.toml` in the
+  directory the system gives the window for its settings; on Linux
+  `~/.config/dev.palimpsests.scriptor/`) and its own directory of
+  models to fetch into. The shell reads that policy through the
+  program and never writes it: whoever keeps the computer does. With
+  no such file the page shows no way to fetch.
+- Before anything is fetched the shell asks the person, in a box of
+  its own and in its own words, whether that file from that host is to
+  be fetched, with the SHA-256 it is to have. The page cannot answer
+  that box. So a model's file comes into the catalog only as one the
+  person added or one the person said to fetch; and the SHA-256 the
+  page gave, which the page could have made to fit a file of its own
+  choosing on a host the policy allows, is one the person saw.
+- What was fetched is added to the catalog as any file is, by what the
+  shell finds it to be. One fetch at a time. Stopped, it leaves
+  nothing half-written.
 - A run is made where the shell suggested or the person chose in a
   dialog, from models of the catalog.
 - It names a run by its directory, and the shell opens it only if the
@@ -102,8 +123,12 @@ could go wrong. What it can ask of the shell is held to this:
 What is not held:
 
 - The page can ask for any of the above as often as it likes: open a
-  dialog, begin or end a run the window made, check a journal, close
-  the window.
+  dialog, begin or end a run the window made, check a journal, ask
+  what the fetch policy allows (which runs a program each time, one
+  at a time), close the window.
+- A fetch the person agreed to sends its address to the host as the
+  page wrote it. The box shows the host and the file's name, not what
+  else the address holds.
 - The window as a whole is not kept from being taken to another
   address.
 - Between a place being looked at and being opened, another program on
