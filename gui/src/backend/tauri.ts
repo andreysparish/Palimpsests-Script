@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
-import type { Added, Backend, Files, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { Added, Backend, FetchCarried, FetchState, Files, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
 
 interface Carried {
   directory: string;
@@ -26,6 +26,21 @@ export const tauri: Backend = {
   listModels: () => invoke<Model[]>("list_models"),
   addModels: () => invoke<Added>("add_models"),
   forgetModel: (path) => invoke<Model[]>("forget_model", { path }),
+  fetchState: () => invoke<FetchState>("fetch_state"),
+  fetchModel: (url, sha256) => invoke("fetch_model", { url, sha256 }),
+  onFetch(tell) {
+    let stop: (() => void) | null = null;
+    let stopped = false;
+    void listen<FetchCarried>("fetch-told", (event) => tell(event.payload)).then((unlisten) => {
+      if (stopped) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  },
+  stopFetch: () => invoke("stop_fetching"),
   make: (wanted: Wanted) => invoke<string>("make_run", { wanted }),
   open: (directory) => invoke<Opened>("open_run", { directory }),
   async begin(directory, tell) {
