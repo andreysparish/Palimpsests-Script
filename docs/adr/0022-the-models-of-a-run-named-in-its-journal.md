@@ -105,6 +105,15 @@ under "What it does not do".)
   read it differently the run is refused with "written since", and
   says so at once; it was not tried on Windows or macOS, nor on a
   network share.
-- The window makes runs through `pscript init` and so names the models;
-  it does not yet hand over what its catalogue knows of them, so each
-  file is read whole when a run is made.
+- The window makes runs through `pscript init` and so names the models.
+  It has each file of its catalog read whole once (`pscript
+  model-digest`), keeps what was found for as long as the file stays
+  as long and as old, and hands it over when a run is made. So a run
+  made in the window rests on that earlier reading, from one day to
+  the next, where before the file was read whenever a run was made: a
+  file changed on purpose and given its old length and date back is
+  not found out by the window. `check_models = "sha256"` and
+  `pscript check-models` read the file. No one has seen the window
+  do any of it: the same steps are done without a window by the job
+  `walk` of the checks (`.github/workflows/gui.yml`), with the real
+  programs, on Linux.
