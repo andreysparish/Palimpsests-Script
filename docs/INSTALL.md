@@ -919,10 +919,26 @@ pscript fetch https://huggingface.co/ORG/MODEL/resolve/main/FILE.gguf \
 - `pscript fetch --show --policy fetch.toml` says what the policy
   allows, as a line of JSON, and fetches nothing; `--json` says a
   fetch as lines of JSON, for a program that follows it (`coming`,
-  then `fetched` or `refused`; an ending other than 0 with neither is
-  a mistake in how it was asked, said in plain words on the other
-  stream). A policy that is named and is not there is a mistake, not
-  a policy that allows nothing.
+  then `fetched`, `refused` or `stopped`; an ending other than 0 with
+  none of them is a mistake in how it was asked, said in plain words
+  on the other stream). With `--until-input-ends` the fetch ends,
+  keeping nothing, when the program's input ends: a program that
+  follows it holds the input open for as long as it wants the file. A
+  policy that is named and is not there is a mistake, not a policy
+  that allows nothing.
+- The address is given to the program as it is run, where others on
+  the same machine can see it while it runs: an address with a pass in
+  it is not one to fetch on a machine that is shared.
+
+The window offers the same, on its page of models, where a fetch policy
+allows it: it looks for the policy as `fetch.toml` in the directory the
+system gives it for its settings (the page says where), runs `pscript
+fetch` with an address and a SHA-256 that a person types, shows how much
+has come, and adds what was fetched to its catalogue. Before it fetches
+it asks once more, in a box of its own, naming the host, the file and
+the SHA-256. It never writes the policy; with none, it shows no way to
+fetch and says where one would be. It keeps what it fetches in a
+directory of its own, which its page names.
 
 What is fetched is a file of weights and what describes them. It is
 read by llama.cpp or whisper.cpp in an actor's process, which a run
