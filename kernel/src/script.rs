@@ -121,6 +121,16 @@ fn shape(name: &str) -> Option<Shape> {
             &[("why", Text)],
         ),
         "operator_resume" => (&[("operator", Text), ("target", Text)], &[]),
+        "name_model" => (
+            &[
+                ("actor", Text),
+                ("name", Text),
+                ("digest", Text),
+                ("size", Id),
+                ("checked", Text),
+            ],
+            &[("from", Text)],
+        ),
         "actor_exit" => (&[("actor", Text), ("reason", Text)], &[]),
         "signal" => (&[("actor", Text), ("signal", Text)], &[("detail", Text)]),
         "full_stop" | "watchdog_stop" => (&[("operator", Text)], &[("via", Text)]),
@@ -388,6 +398,16 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
             .map(done),
         "operator_resume" => kernel
             .operator_resume(text(op, "operator")?, text(op, "target")?)
+            .map(done),
+        "name_model" => kernel
+            .name_model(
+                text(op, "actor")?,
+                text(op, "name")?,
+                text(op, "digest")?,
+                id(op, "size")?,
+                text(op, "checked")?,
+                op.get("from").and_then(Value::as_str),
+            )
             .map(done),
         "actor_exit" => kernel
             .actor_exit(text(op, "actor")?, text(op, "reason")?)
