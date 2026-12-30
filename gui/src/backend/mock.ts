@@ -136,6 +136,26 @@ export function mock(pace = 350, found = true): Backend {
   // The fetch that is going on, if one is.
   let fetching: { stop(): void } | null = null;
   let fetchListeners: ((carried: FetchCarried) => void)[] = [];
+  let modelListeners: ((models: Model[]) => void)[] = [];
+  // As the shell does: each file is read whole, one after another, and the catalog told again.
+  const digest = (path: string) => {
+    let n = 2166136261;
+    for (const c of path) n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0;
+    return Array.from({ length: 8 }, (_, at) => (Math.imul(n, at + 1) >>> 0).toString(16).padStart(8, "0")).join("");
+  };
+  let reckoning = false;
+  const reckon = () => {
+    if (reckoning) return;
+    const next = [...models].sort((a, b) => a.bytes - b.bytes).find((one) => !one.reckoned);
+    if (!next) return;
+    reckoning = true;
+    setTimeout(() => {
+      reckoning = false;
+      models = models.map((one) => (one.path === next.path ? { ...one, reckoned: { sha256: digest(one.path) } } : one));
+      modelListeners.forEach((tell) => tell(models));
+      reckon();
+    }, pace * 6);
+  };
   // Where a full stop was made: its file stays until a person removes it.
   const stopped = new Set<string>();
   let clock = 1_767_000_000_000;
@@ -235,6 +255,7 @@ export function mock(pace = 350, found = true): Backend {
       const first = models.length === 0;
       for (const one of picked) if (!models.some((other) => other.path === one.path)) models = [...models, one];
       models = [...models].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+      reckon();
       return { models, refused: first ? ["/home/you/models/notes.txt: not a model in a form known here (GGUF, or whisper.cpp's)"] : [] };
     },
     async fetchState(): Promise<FetchState> {
@@ -279,6 +300,7 @@ export function mock(pace = 350, found = true): Backend {
           const one: Model = { path, name: name.replace(/\.(gguf|bin)$/i, ""), kind: "language", bytes: of, architecture: "qwen2", context: 32768 };
           models = [...models, one].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
           says({ is: "fetched", file: path, name, bytes: of, sha256: sha256.trim().toLowerCase(), pinned: true }, models);
+          reckon();
         });
         steps.push(() => says({ is: "ended", well: true, stopped: false, why: null }));
       }
@@ -306,6 +328,12 @@ export function mock(pace = 350, found = true): Backend {
         if (pace === 0) one();
         else timers.push(setTimeout(one, pace * 2 * (at + 1)));
       });
+    },
+    onModels(tell) {
+      modelListeners = [...modelListeners, tell];
+      return () => {
+        modelListeners = modelListeners.filter((one) => one !== tell);
+      };
     },
     onFetch(tell) {
       fetchListeners = [...fetchListeners, tell];
