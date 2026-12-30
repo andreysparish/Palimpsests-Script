@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::models::{reading_within, refreshed, Model};
 use crate::{ran, shown, Failed};
 
 /// Which kinds of model a profile's actors can be given.
@@ -112,8 +113,55 @@ pub struct Wanted {
     pub files: Option<u32>,
 }
 
-/// The arguments `pscript` is given to make this run.
-pub fn arguments(wanted: &Wanted, pscript_run: &Path) -> Result<Vec<std::ffi::OsString>, Failed> {
+impl Wanted {
+    /// The models' files this run is made from, each once.
+    pub fn files_named(&self) -> Vec<&PathBuf> {
+        let mut named: Vec<&PathBuf> = [
+            &self.model,
+            &self.vision_model,
+            &self.mmproj,
+            &self.speech_model,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.models_for.values())
+        .collect();
+        named.sort();
+        named.dedup();
+        named
+    }
+}
+
+/// The models this run is made from, as the catalog has them and as their files are now.
+pub fn as_now(wanted: &Wanted, catalog: &[Model]) -> Vec<Model> {
+    let named: Vec<Model> = wanted
+        .files_named()
+        .into_iter()
+        .filter_map(|file| catalog.iter().find(|model| &model.path == file))
+        .cloned()
+        .collect();
+    refreshed(&named)
+}
+
+/// How many bytes the program reads whole as it makes this run: the models that are not
+/// known by their SHA-256. A run is waited for as long as that takes.
+pub fn unread(wanted: &Wanted, catalog: &[Model]) -> u64 {
+    wanted
+        .files_named()
+        .into_iter()
+        .filter_map(|file| catalog.iter().find(|model| &model.path == file))
+        .filter(|model| model.reckoned.is_none())
+        .map(|model| model.bytes)
+        .sum()
+}
+
+/// The arguments `pscript` is given to make this run. Of each of its models that the
+/// catalog knows by its SHA-256 it is told so, and does not read that file whole again.
+pub fn arguments(
+    wanted: &Wanted,
+    pscript_run: &Path,
+    catalog: &[Model],
+) -> Result<Vec<std::ffi::OsString>, Failed> {
     if wanted.profile.is_empty() || wanted.profile.starts_with('-') {
         return Err(Failed::new("make", "no profile is named"));
     }
@@ -171,6 +219,18 @@ pub fn arguments(wanted: &Wanted, pscript_run: &Path) -> Result<Vec<std::ffi::Os
         args.push("--model-for".into());
         args.push(given);
     }
+    for file in wanted.files_named() {
+        let known = catalog
+            .iter()
+            .find(|model| &model.path == file)
+            .and_then(|model| model.reckoned.as_ref());
+        if let Some(reckoned) = known {
+            let mut given = std::ffi::OsString::from(format!("{}=", reckoned.known));
+            given.push(file);
+            args.push("--model-digest".into());
+            args.push(given);
+        }
+    }
     if let Some(files) = wanted.files {
         if !(1..=1000).contains(&files) {
             return Err(Failed::new("make", "a run takes from 1 to 1000 files"));
@@ -197,12 +257,20 @@ pub fn arguments(wanted: &Wanted, pscript_run: &Path) -> Result<Vec<std::ffi::Os
 }
 
 /// Make the run. What `pscript init` said when it had.
-pub fn make(pscript: &Path, pscript_run: &Path, wanted: &Wanted) -> Result<String, Failed> {
-    let args = arguments(wanted, pscript_run)?;
+pub fn make(
+    pscript: &Path,
+    pscript_run: &Path,
+    wanted: &Wanted,
+    catalog: &[Model],
+) -> Result<String, Failed> {
+    // The files are looked at as they are now: of one that was written since it was read
+    // whole, nothing is said to the program, which then reads it itself.
+    let catalog = as_now(wanted, catalog);
+    let args = arguments(wanted, pscript_run, &catalog)?;
     printed(
         "make",
         Command::new(pscript).args(args),
-        Duration::from_secs(120),
+        reading_within(unread(wanted, &catalog)),
     )
     .map(|said| shown(&said, 4000))
 }
@@ -229,7 +297,7 @@ mod tests {
     }
 
     fn told(wanted: &Wanted) -> Vec<String> {
-        let args = arguments(wanted, &root("bin/pscript-run")).unwrap();
+        let args = arguments(wanted, &root("bin/pscript-run"), &[]).unwrap();
         args.into_iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
@@ -306,7 +374,7 @@ mod tests {
     #[test]
     fn what_cannot_be_asked_for_is_not_asked_for() {
         let run = root("bin/pscript-run");
-        let refused = |wanted: Wanted| arguments(&wanted, &run).unwrap_err().why;
+        let refused = |wanted: Wanted| arguments(&wanted, &run, &[]).unwrap_err().why;
         // A model of its own for an actor: its name, `=`, and the file, as one argument.
         let own = Wanted {
             models_for: [
@@ -407,7 +475,8 @@ mod tests {
                 n_ctx: Some(256),
                 ..wanted()
             },
-            &run
+            &run,
+            &[]
         )
         .is_ok());
     }
@@ -434,9 +503,119 @@ mod tests {
             Path::new("/nowhere/pscript"),
             Path::new("/nowhere/run"),
             &wanted(),
+            &[],
         )
         .unwrap_err();
         assert_eq!(failed.what, "make");
         assert!(failed.why.contains("could not be run"));
+    }
+
+    #[test]
+    fn of_a_model_the_catalog_knows_by_its_sha256_the_program_is_told_and_of_no_other() {
+        use crate::models::{Kind, Reckoned};
+        let model = |name: &str, known: Option<&str>| Model {
+            path: root(name),
+            name: name.into(),
+            kind: Kind::Language,
+            bytes: 16 << 20,
+            architecture: None,
+            context: None,
+            written: "7".into(),
+            reckoned: known.map(|known| Reckoned {
+                sha256: "ab".repeat(32),
+                known: known.into(),
+                bytes: 16 << 20,
+                written: "7".into(),
+            }),
+        };
+        let catalog = [
+            model("m/writes.gguf", Some("aa:1:2")),
+            model("m/sees.gguf", None),
+            model("m/second.gguf", Some("bb:3:4")),
+            model("m/hears.bin", Some("cc:5:6")),
+            model("m/unused.gguf", Some("dd:7:8")),
+        ];
+        let wanted = Wanted {
+            model: Some(root("m/writes.gguf")),
+            vision_model: Some(root("m/sees.gguf")),
+            mmproj: Some(root("m/second.gguf")),
+            speech_model: Some(root("m/hears.bin")),
+            // The same file for an actor of its own: said once.
+            models_for: [
+                ("checker".to_string(), root("m/writes.gguf")),
+                ("other".to_string(), root("m/not-in-the-catalog.gguf")),
+            ]
+            .into(),
+            ..wanted()
+        };
+        let args: Vec<String> = arguments(&wanted, &root("bin/pscript-run"), &catalog)
+            .unwrap()
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let mut said: Vec<&str> = args
+            .iter()
+            .zip(args.iter().skip(1))
+            .filter(|(flag, _)| *flag == "--model-digest")
+            .map(|(_, value)| value.as_str())
+            .collect();
+        said.sort();
+        let of = |known: &str, name: &str| format!("{known}={}", root(name).display());
+        assert_eq!(
+            said,
+            [
+                of("aa:1:2", "m/writes.gguf"),
+                of("bb:3:4", "m/second.gguf"),
+                of("cc:5:6", "m/hears.bin"),
+            ]
+        );
+        assert_eq!(wanted.files_named().len(), 5);
+        // What is not known yet is read as the run is made, and is waited for: each file once.
+        assert_eq!(unread(&wanted, &catalog), 16 << 20);
+        assert_eq!(unread(&wanted, &[]), 0);
+        // Files that are not there are not models as they are now.
+        assert!(as_now(&wanted, &catalog).is_empty());
+        // With nothing known, nothing is said.
+        assert!(!told(&wanted).contains(&"--model-digest".to_string()));
+    }
+
+    #[test]
+    fn of_a_file_written_since_it_was_read_whole_nothing_is_said_and_it_is_waited_for() {
+        use crate::models::{look, reckoned_in, Reckoned};
+        let dir = std::env::temp_dir().join(format!("pscript-gui-make-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("as-now.gguf");
+        let start = [&b"GGUF"[..], &3u32.to_le_bytes(), &[0u8; 16]].concat();
+        std::fs::write(&file, &start).unwrap();
+        let model = look(&file).unwrap();
+        let sha = "ab".repeat(32);
+        let found = Reckoned {
+            known: format!("{sha}:{}:5", model.bytes),
+            sha256: sha,
+            bytes: model.bytes,
+            written: model.written.clone(),
+        };
+        let catalog = reckoned_in(vec![model.clone()], &model.path, found);
+        let wanted = Wanted {
+            model: Some(model.path.clone()),
+            ..wanted()
+        };
+        let digests = |catalog: &[Model]| {
+            arguments(&wanted, &root("bin/pscript-run"), catalog)
+                .unwrap()
+                .iter()
+                .filter(|arg| *arg == "--model-digest")
+                .count()
+        };
+        let now = as_now(&wanted, &catalog);
+        assert_eq!((digests(&now), unread(&wanted, &now)), (1, 0));
+        // Written again, and longer: the catalog still has what was found, the file does not bear it out.
+        std::fs::write(&file, [&start[..], &[0u8; 100]].concat()).unwrap();
+        assert_eq!(digests(&catalog), 1);
+        let now = as_now(&wanted, &catalog);
+        assert_eq!(
+            (digests(&now), unread(&wanted, &now)),
+            (0, model.bytes + 100)
+        );
     }
 }
