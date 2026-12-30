@@ -52,6 +52,10 @@
 //! when a run begins. An actor that is not confined can make the file, as
 //! it can make the `stop` file.
 //!
+//! An actor may be said to work from models' files (`models`): each is held
+//! to what the description says of it before the run begins, and named on
+//! the record once it has: see `weights`.
+//!
 //! An actor that a rule paused is set going again by the `resume` file in
 //! the same directory, which holds who asks: see `again`.
 //!
@@ -302,6 +306,9 @@ struct Plan {
     key: Option<PathBuf>,
     /// Whether the actors' processes are confined by the operating system.
     confined: bool,
+    /// The models' files the actors are said to work from, and how they are checked.
+    models: Vec<crate::weights::ModelFile>,
+    check_models: crate::weights::Check,
     /// Where what the journal names by its digest is kept; `None` if it is not kept.
     bodies: Option<PathBuf>,
     /// Where things are kept, and the actors' directories for them; `None` if the run keeps none.
@@ -418,6 +425,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "held",
             "knowledge",
             "embedder",
+            "check_models",
         ],
     )?;
     // Whether the operating system is to confine every actor's process.
@@ -442,12 +450,16 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         .and_then(Value::as_array)
         .ok_or("the run needs \"actors\", a list")?;
     let (mut manifests, mut spawns, mut given) = (Vec::new(), Vec::new(), Vec::new());
+    let mut models = Vec::new();
+    let check_models = crate::weights::Check::read(run.get("check_models")).ok_or(
+        "\"check_models\" is \"size-and-date\" or \"sha256\": how the models' files are held to what is said of them",
+    )?;
     for actor in actors {
         let actor = table(
             actor,
             "an actor",
             &[
-                "manifest", "program", "args", "env", "reads", "writes", "limits",
+                "manifest", "program", "args", "env", "reads", "writes", "limits", "models",
             ],
         )?;
         let manifest = actor
@@ -515,6 +527,12 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             writes: paths("writes")?,
             apart: manifest.id.clone(),
         };
+        models.extend(crate::weights::read(
+            &what,
+            &manifest.id,
+            base,
+            actor.get("models"),
+        )?);
         given.extend(spec.reads.iter().map(|path| (path.clone(), false)));
         given.extend(spec.writes.iter().map(|path| (path.clone(), true)));
         spawns.push(Spawn {
@@ -794,6 +812,8 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         things,
         watch,
         confined,
+        models,
+        check_models,
         converters,
         held,
         knowledge,
@@ -970,6 +990,20 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             Ended::Refused
         }
     };
+    // The models' files are the ones the description says, or the run does not begin: found
+    // out before the journal is touched, so that a run that is refused leaves no mark in it.
+    for model in &plan.models {
+        if plan.check_models == crate::weights::Check::Sha256 {
+            say(format!(
+                "reading the model's file {} whole, to reckon its SHA-256",
+                model.file.display()
+            ));
+        }
+        if let Err(why) = crate::weights::check(model, plan.check_models, || {}) {
+            say(format!("refused: {why}"));
+            return Ended::Refused;
+        }
+    }
     let digest = plan.policy.digest();
     let key = match plan.key.as_ref().map(Key::read).transpose() {
         Ok(key) => key,
@@ -1154,6 +1188,36 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         broker.close();
         unmark(broker.kernel().system() == SystemState::JournalDown);
         return not_started(why.to_string());
+    }
+    // What each actor works from is on the record before anything is asked of it; a run
+    // whose record cannot say so does not go on.
+    for model in &plan.models {
+        let named = broker.name_model(
+            &model.actor,
+            &model.name,
+            &model.sha256,
+            model.bytes as i64,
+            plan.check_models.name(),
+            model.from.as_deref(),
+        );
+        if let Err(why) = named {
+            let why = format!(
+                "the model's file {} could not be named on the record: {why}",
+                model.file.display()
+            );
+            // The run is on the record by now. Stopped in full, or with its journal out, it
+            // ends as such a run does, below; nothing is asked of an actor before then.
+            if matches!(
+                broker.kernel().system(),
+                SystemState::FullStop | SystemState::JournalDown
+            ) {
+                say(why);
+                break;
+            }
+            broker.close();
+            unmark(false);
+            return not_started(why);
+        }
     }
     let mut ended = Ended::Done;
     // Where what is held for an operator is shown: made ready once the run has begun.
