@@ -680,6 +680,14 @@ main:focus {
   color: var(--text);
 }
 
+.row-value .sha {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .row-value.missing {
   color: var(--warn);
   font-weight: 500;
