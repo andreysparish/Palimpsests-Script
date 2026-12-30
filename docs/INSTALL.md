@@ -853,6 +853,83 @@ number, and a body sealed under a key is not read. It
 says whether the chain is sound and prints each record on a line; it does
 not check the head file or a key (`pscript-run --verify` does).
 
+## Bringing a model's file from the network
+
+No run reaches the network: not the kernel, and no confined actor. A
+model's file is brought to the machine before a run, by hand or by
+`pscript fetch`, which fetches only what a policy of its own allows.
+That policy is a file apart from every run's policy, written by whoever
+keeps the machine. With no such file, or with one that does not say
+`allow = true`, nothing is fetched.
+
+```toml
+version = 1
+allow = true
+hosts = ["huggingface.co"]            # where a file may be asked for
+through = ["cdn-lfs.huggingface.co"]  # where the host may send on to
+at_most_gb = 20                       # 20 if not said
+pinned = true                         # true if not said
+```
+
+```sh
+pscript fetch https://huggingface.co/ORG/MODEL/resolve/main/FILE.gguf \
+  --policy fetch.toml --to models --sha256 <the file's SHA-256>
+```
+
+- Hosts are named whole: no patterns, no ports, no addresses in
+  numbers. The address that is asked is held against `hosts`; every
+  step a host sends the fetch on is held against `hosts` and
+  `through`, at most five steps; a step to a host that is
+  not named ends the fetch, and the refusal names the host, so that it
+  can be added if it is the right one. Which hosts a site sends on to
+  is the site's to change.
+- Only `https` to port 443 is spoken, with the machine's certificates
+  and its proxy if it names one. Nothing is sent to the host but the
+  request: no name, password or cookie, so a file that asks for a
+  sign-in is not fetched. (A proxy that the machine names with a
+  password is given it, as for anything else.) An address is written
+  in plain letters.
+- `pinned`: the file's SHA-256 is given beforehand (`--sha256`), and
+  what comes and does not agree is not kept. With `pinned = false` a
+  file is taken as it comes and its SHA-256 written down: it then says
+  what was fetched, not that it is what was meant.
+- What comes must begin as a model's file does (GGUF, or whisper.cpp's
+  own), be no larger than the policy takes and than the host said, and
+  come no slower than 8 KiB a second over two minutes.
+- The file is written under another name while it comes and given its
+  own when it is whole, together with the file that says where it
+  came from. One that is there already is not written over (on a file
+  system where a file cannot have two names, such as FAT, one that
+  appears in the last moment could be). A fetch that is killed leaves
+  a file whose name begins with a dot and ends in `.part`; it can be
+  removed.
+  A name is letters, digits and `. _ -`, ending in `.gguf` or `.bin`;
+  `--name` gives one when the address does not end in one.
+- Beside the file, `<name>.origin.json` says the address that was
+  asked (without what follows a `?` in it, which can hold what lets
+  its bearer in), the hosts it came through, its length, its SHA-256
+  and when. A line of the same goes to `fetched.jsonl` in that
+  directory (or to `--log`), and so does a fetch that the policy, or
+  what came, refused, with why; one that was interrupted is not
+  written there. A log that cannot be written is found before any
+  host is asked. Neither is a journal: they are not chained, and
+  whoever can write in the directory can change them, so the
+  directory is one that no actor is given. The SHA-256 can be
+  reckoned again (`sha256sum`), and that is what holds.
+- `pscript fetch --show --policy fetch.toml` says what the policy
+  allows, as a line of JSON, and fetches nothing; `--json` says a
+  fetch as lines of JSON, for a program that follows it (`coming`,
+  then `fetched` or `refused`; an ending other than 0 with neither is
+  a mistake in how it was asked, said in plain words on the other
+  stream). A policy that is named and is not there is a mistake, not
+  a policy that allows nothing.
+
+What is fetched is a file of weights and what describes them. It is
+read by llama.cpp or whisper.cpp in an actor's process, which a run
+confines; a file from a place that is not trusted is as any program
+from there. A run's journal does not yet say which model's file an
+actor was, by its SHA-256: see `DEFERRED.md`.
+
 ## How much of the machine a process may take
 
 A process of a run can be held to limits: in `run.toml`, for an actor or
