@@ -135,6 +135,7 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "request_stop": ({"by": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_stop": ({"operator": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_resume": ({"operator": "s", "target": "s"}, {}),
+    "name_model": ({"actor": "s", "name": "s", "digest": "s", "size": "i", "checked": "s"}, {"from": "s"}),
     "actor_exit": ({"actor": "s", "reason": "s"}, {}),
     "end_run": ({"how": "s"}, {}),
     "signal": ({"actor": "s", "signal": "s"}, {"detail": "s"}),
@@ -236,6 +237,8 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.operator_stop(op["operator"], op["target"], StopLevel(op["level"]), op.get("why", ""))
     if name == "operator_resume":
         return kernel.operator_resume(op["operator"], op["target"])
+    if name == "name_model":
+        return kernel.name_model(op["actor"], op["name"], op["digest"], op["size"], op["checked"], op.get("from"))
     if name == "actor_exit":
         return kernel.actor_exit(op["actor"], op["reason"])
     if name == "end_run":
