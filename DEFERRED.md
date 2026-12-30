@@ -451,13 +451,23 @@ after the fact.
   directory (`resume`, `stop`, the answers to what is held) opened so
   that nothing put in their place a moment later is read or waited on;
   a record of a `resume` that found nothing paused; budgets that fit a run of many files, so that a
-  person is not asked to let it go on for what is no fault; bringing a model from the network as a policy of its own;
+  person is not asked to let it go on for what is no fault; a button in the window for bringing a model from the network (the program and its policy are there: `pscript fetch`);
   whether a model fits in memory; opening a run the window did not
   make; tests of the page in
   a browser as part of CI; macOS; a reader of the screen listened to;
   plainer words for someone new in place of the programs' own; a removed
   run put back in the list; a sign when a run ends while another window
   is looked at.
+
+- **After `pscript fetch`**: a run's journal saying which model's file
+  each actor was, by its SHA-256, and where the file came from if a
+  file beside it says so (today the journal names the program and its
+  arguments, not what is in the file; a file of many gigabytes is not
+  read whole as every run begins without a decision on when); the log
+  of what was fetched kept as a chained journal and not as lines; a
+  fetch that was cut short taken up where it stopped; a file that asks
+  for a sign-in; what is fetched looked at as a model's file before it
+  is kept (the window's catalogue looks when a file is added to it).
 
 ## Not started on purpose
 
