@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tomllib
@@ -36,6 +37,7 @@ from pathlib import Path
 
 from .errors import ScriptError
 from .keys import make_key
+from .policy import ALL, MAX_OVER, parse_policy
 
 # What every actor's process may write: where it leaves the report of how it ended.
 OUT = "out"
@@ -52,6 +54,79 @@ WAITS_AT_MOST = 86_400
 
 def _root() -> Path:
     return Path(str(resources.files("palimpsests_script") / "profiles"))
+
+
+# A budget of a profile's policy, as the profiles write one: what is counted, how many in a
+# window, and whom it stops.
+_BUDGET = re.compile(
+    r'^when = \{ budget = "(?P<what>[a-z_]+)", over = (?P<over>\d+), window_ms = (?P<window>\d+) \}\n'
+    r'target = "(?P<target>[^"\n]+)"$',
+    re.MULTILINE,
+)
+
+
+def budgets_for(policy: str, files: int, turns: dict[str, int]) -> str:
+    """A profile's policy with its budgets made to fit a run that takes several files.
+
+    A profile's budgets are for a run of one file: more in a window than that is taken
+    for an actor that goes round in a circle, and the actor is paused until a person
+    sets it going. A run made for several files does as much for each of them, and they
+    may all come at once, so the same budgets would pause it for no fault.
+
+    Messages: an actor sends for each file what it sends for one (`turns` says how
+    many), so it may send that many more for each file past the first. That is what a
+    run of so many files can rightly send, and the room the profile leaves besides.
+
+    Steps: what one file may take in a window, every file may, since all may come in one
+    window. This is the looser of the two: how many steps a file takes is the model's
+    affair, and is not known here.
+
+    No budget is more than a policy lets one be (`MAX_OVER`): a run of very many files
+    has that, and says so.
+
+    Anything else that is counted is left as it is.
+    """
+    if files == 1:
+        return policy
+    rewritten = 0
+
+    def fit(found: re.Match[str]) -> str:
+        nonlocal rewritten
+        what, over, target = found["what"], int(found["over"]), found["target"]
+        if what == "messages":
+            # One, for whoever the profile does not say more of.
+            each = max((count for actor, count in turns.items() if target in (ALL, actor)), default=1)
+            now = over + (files - 1) * each
+            why = (
+                f"# The profile has {over}, for a run of one file. This run is made to take {files}, and for each\n"
+                f"# of the others an actor may send what it sends for one ({each}): {now}."
+            )
+        elif what == "steps":
+            now = over * files
+            why = (
+                f"# The profile has {over}, for a run of one file. This run is made to take {files}, which may\n"
+                f"# all come in one window: {files} times as many."
+            )
+        else:
+            return found[0]
+        rewritten += 1
+        if now > MAX_OVER:
+            now = MAX_OVER
+            why += f"\n# That is more than a budget can be: it is the most one can be, {MAX_OVER}."
+        return (
+            f'{why}\nwhen = {{ budget = "{what}", over = {now}, window_ms = {found["window"]} }}\ntarget = "{target}"'
+        )
+
+    fitted = _BUDGET.sub(fit, policy)
+    # Every budget of the kinds that are fitted was found as it is written: one that is written
+    # otherwise would be left as it is without a word, and pause the run for no fault.
+    there = sum(1 for rule in parse_policy(tomllib.loads(policy)).stops if rule.budget in ("messages", "steps"))
+    if rewritten != there:
+        raise ScriptError(
+            f"the profile's policy has {there} budget(s) on messages and steps, and {rewritten} could be made "
+            f"to fit {files} files: a budget is written as the profiles write it, `when` and then `target`"
+        )
+    return fitted
 
 
 def profiles() -> dict[str, dict]:
@@ -286,7 +361,10 @@ def _fill(
         (where / things / "in").mkdir(parents=True)
     (where / KEY).parent.mkdir(mode=0o700)
     make_key(where / KEY)
-    (where / "policy.toml").write_text(about["policy"], encoding="utf-8", newline="\n")
+    # What its budgets allow in a window is for as many files as the run takes.
+    turns = {kept["id"]: kept["told"].get("turns", 1) for kept in about["actor"]}
+    policy = budgets_for(about["policy"], files, turns)
+    (where / "policy.toml").write_text(policy, encoding="utf-8", newline="\n")
     for kept in about["actor"]:
         actor, described = kept["id"], dict(kept["told"])
         if files > 1:
