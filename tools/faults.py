@@ -37,6 +37,7 @@ from faults_search import SEARCH
 from faults_shelf import SHELF
 from faults_things import THINGS
 from faults_vouch import VOUCH
+from faults_weights import WEIGHTS
 
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
 
@@ -1056,6 +1057,7 @@ FAULTS = [
     *VOUCH,
     *EMBED,
     *AGAIN,
+    *WEIGHTS,
 ]
 
 
@@ -1082,7 +1084,10 @@ NEAREST = {
     ],
     "watch": ["--test", "watch"],
     "again": ["--lib", "--test", "resume"],
+    "weights": ["--lib", "--test", "weights"],
     "run": [
+        "--test",
+        "weights",
         "--test",
         "resume",
         "--test",
