@@ -15,6 +15,7 @@
 //! not speak to an actor.
 
 pub mod control;
+pub mod fetch;
 pub mod files;
 pub mod line;
 pub mod make;
