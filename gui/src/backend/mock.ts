@@ -5,7 +5,7 @@
  * done; the page says so while it is used.
  */
 
-import type { Backend, Files, Listed, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { FetchCarried, FetchState, Backend, Files, Listed, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
 
 export const PROFILES: Profile[] = [
   {
@@ -133,6 +133,9 @@ export function mock(pace = 350, found = true): Backend {
   const going = new Map<string, Going>();
   let drops: (() => void)[] = [];
   let models: Model[] = [];
+  // The fetch that is going on, if one is.
+  let fetching: { stop(): void } | null = null;
+  let fetchListeners: ((carried: FetchCarried) => void)[] = [];
   // Where a full stop was made: its file stays until a person removes it.
   const stopped = new Set<string>();
   let clock = 1_767_000_000_000;
@@ -233,6 +236,85 @@ export function mock(pace = 350, found = true): Backend {
       for (const one of picked) if (!models.some((other) => other.path === one.path)) models = [...models, one];
       models = [...models].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
       return { models, refused: first ? ["/home/you/models/notes.txt: not a model in a form known here (GGUF, or whisper.cpp's)"] : [] };
+    },
+    async fetchState(): Promise<FetchState> {
+      // A page shown with `?fetch=off` stands for a computer with no fetch policy.
+      const off = typeof location !== "undefined" && new URLSearchParams(location.search).get("fetch") === "off";
+      return {
+        file: "/home/you/.config/dev.palimpsests.scriptor/fetch.toml",
+        policy: off ? null : { allow: true, hosts: ["huggingface.co"], through: ["cdn-lfs.huggingface.co"], at_most_bytes: 20_000_000_000, pinned: true },
+        to: "/home/you/.local/share/dev.palimpsests.scriptor/models",
+        going: fetching !== null,
+      };
+    },
+    async fetchModel(url, sha256) {
+      // As the shell does: what is not an address or a SHA-256 is said at once, and nothing is begun.
+      const address = url.trim();
+      if (!/^https:\/\/[!-~]+$/.test(address)) throw { what: "fetch", why: "an address begins with https:// and is written in plain letters, with no spaces" };
+      if (sha256.trim() !== "" && !/^[0-9a-fA-F]{64}$/.test(sha256.trim())) throw { what: "fetch", why: "a SHA-256 is 64 of the digits 0 to 9 and a to f" };
+      if (fetching !== null) throw { what: "fetch", why: "a file is being fetched already" };
+      const says = (told: FetchCarried["told"], models: Model[] | null = null) => fetchListeners.forEach((tell) => tell({ told, models, not_added: null }));
+      const host = /^https:\/\/([^/?#]*)/.exec(address)?.[1] ?? "";
+      const name = address.split(/[?#]/)[0]!.split("/").pop() ?? "";
+      const path = `/home/you/.local/share/dev.palimpsests.scriptor/models/${name}`;
+      const steps: (() => void)[] = [];
+      // As the program does: the pin, the host, the name, and whether it is there already.
+      const why =
+        sha256.trim() === ""
+          ? "the fetch policy takes only a file whose SHA-256 is given beforehand (--sha256)"
+          : host !== "huggingface.co"
+            ? `the address is at ${host}, which the fetch policy does not name`
+            : !/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(name) || !/\.(gguf|bin)$/i.test(name)
+              ? `'${name}' is not a name a model's file is kept under here (letters, digits and . _ -, at most 120): give one with --name`
+              : models.some((one) => one.path === path)
+                ? `${path} is there already, and is not written over`
+                : null;
+      if (why !== null) {
+        steps.push(() => says({ is: "refused", why }));
+        steps.push(() => says({ is: "ended", well: false, stopped: false, why: null }));
+      } else {
+        const of = 1_117_320_736;
+        for (const part of [0.02, 0.2, 0.45, 0.7, 0.95]) steps.push(() => says({ is: "coming", bytes: Math.round(of * part), of }));
+        steps.push(() => {
+          const one: Model = { path, name: name.replace(/\.(gguf|bin)$/i, ""), kind: "language", bytes: of, architecture: "qwen2", context: 32768 };
+          models = [...models, one].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+          says({ is: "fetched", file: path, name, bytes: of, sha256: sha256.trim().toLowerCase(), pinned: true }, models);
+        });
+        steps.push(() => says({ is: "ended", well: true, stopped: false, why: null }));
+      }
+      const timers: ReturnType<typeof setTimeout>[] = [];
+      let halting = false;
+      fetching = {
+        stop() {
+          // Once, and not at once, as the program does not end at once.
+          if (halting) return;
+          halting = true;
+          timers.forEach(clearTimeout);
+          const ended = () => {
+            fetching = null;
+            says({ is: "ended", well: false, stopped: true, why: null });
+          };
+          if (pace === 0) ended();
+          else setTimeout(ended, pace);
+        },
+      };
+      steps.forEach((step, at) => {
+        const one = () => {
+          if (at === steps.length - 1) fetching = null;
+          step();
+        };
+        if (pace === 0) one();
+        else timers.push(setTimeout(one, pace * 2 * (at + 1)));
+      });
+    },
+    onFetch(tell) {
+      fetchListeners = [...fetchListeners, tell];
+      return () => {
+        fetchListeners = fetchListeners.filter((one) => one !== tell);
+      };
+    },
+    async stopFetch() {
+      fetching?.stop();
     },
     async forgetModel(path) {
       models = models.filter((one) => one.path !== path);
