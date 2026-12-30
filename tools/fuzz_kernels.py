@@ -51,6 +51,7 @@ KINDS = [
     "search_answered",
     "actor_exit",
     "run_ended",
+    "model_named",
 ]
 VALUES = [0, 1, -1, "x", "ю", True, None, [], [1, {"a": None}], {"k": "v"}, 0.5, 2**63, -(2**63), '\u0001"\\']
 
@@ -165,8 +166,17 @@ def one_op(rng: random.Random) -> dict:
         return {"op": "signal", "actor": pick(["reflex", "worker", actor]), "signal": pick(SIGNALS)}
     if roll < 0.77:
         return {"op": "operator_stop", "operator": "op", "target": pick(NAMES), "level": pick(LEVELS)}
-    if roll < 0.81:
+    if roll < 0.80:
         return {"op": "operator_resume", "operator": "op", "target": pick(NAMES)}
+    if roll < 0.81:
+        return {
+            "op": "name_model",
+            "actor": pick(NAMES),
+            "name": pick(["m.gguf", "", "ю.bin"]),
+            "digest": pick(["5f" * 32, "5F" * 32, "x"]),
+            "size": pick([0, 7, -1, 2**63]),
+            "checked": pick(["sha256", "size-and-date", "no"]),
+        }
     if roll < 0.83:
         if rng.random() < 0.4:
             return {"op": "step", "actor": pick(["worker", "worker", actor])}
