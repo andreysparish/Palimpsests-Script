@@ -6,6 +6,18 @@ The profile of events is at version 2 while this is worked on, and is not
 fixed until the next release; a journal of version 1 is still read
 against version 1.
 
+- A run's journal says which models' files each actor works from
+  (`docs/adr/0022-the-models-of-a-run-named-in-its-journal.md`): a
+  record `model_named` for each, with its SHA-256, its name, its length
+  and where it was fetched from. What a file is is found when the run
+  is packed (`models` in `run.toml`; `pscript init` writes it). As a
+  run begins each file is held to that, by its length and date or, if
+  the run says so, by reading it whole (`check_models = "sha256"`),
+  and the run does not begin if one is not what was said (the quick
+  check shows a file replaced or written again, not one changed and
+  given its old length and date back).
+  `pscript check-models` reads them whole at any time. The profile of
+  events has the new event (`pscript-events/2-dev`).
 - A model's file can be brought from the network, under a policy of
   its own (`docs/adr/0021-a-model-fetched-under-a-policy-of-its-own.md`):
   `pscript fetch`. Off unless a fetch policy says `allow = true`; the
