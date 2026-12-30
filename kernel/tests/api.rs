@@ -385,3 +385,23 @@ fn what_is_held_says_which_of_its_marks_an_operator_may_take_off() {
     let got = k.recv("b").unwrap().unwrap();
     assert_eq!(got.labels, ["untrusted:a".to_string()].into());
 }
+
+#[test]
+fn a_model_is_named_with_a_length_from_zero_up_and_text_that_is_text() {
+    let now = Rc::new(Cell::new(1));
+    let mut kernel = kernel(&now);
+    kernel.start().unwrap();
+    let records = kernel.journal().events.len();
+    let sha = "5f".repeat(32);
+    // A script of calls cannot ask with a length below zero: the kernel refuses it all the same.
+    for size in [-1, i64::MIN] {
+        let refused = kernel.name_model("a", "toy.gguf", &sha, size, "sha256", None);
+        assert!(matches!(refused, Err(Error::Script(_))), "{refused:?}");
+    }
+    assert_eq!(kernel.journal().events.len(), records);
+    kernel
+        .name_model("a", "toy.gguf", &sha, i64::MAX, "sha256", None)
+        .unwrap();
+    assert_eq!(kernel.journal().kinds().last(), Some(&"model_named"));
+    assert_eq!(kernel.journal().events.len(), records + 1);
+}
