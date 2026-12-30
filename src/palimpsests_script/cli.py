@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import sys
+import time
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
@@ -357,6 +359,71 @@ def _key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fetch(args: argparse.Namespace) -> int:
+    from . import fetch
+
+    policy = fetch.read_policy(Path(args.policy) if args.policy else None)
+
+    class ReaderGone(Exception):
+        """Whoever followed the lines is no longer there."""
+
+    def line(said: dict[str, object]) -> None:
+        try:
+            sys.stdout.write(json.dumps(said, ensure_ascii=True, sort_keys=True) + "\n")
+            sys.stdout.flush()
+        except BrokenPipeError:
+            # Nothing more is said to it, and nothing is said of that as the program ends.
+            sys.stdout = open(os.devnull, "w")  # noqa: SIM115 - for as long as the program lasts
+            raise ReaderGone from None
+
+    if args.show:
+        if args.url is not None:
+            raise ScriptError("--show says what the policy allows, and fetches nothing: give it no address")
+        line({"is": "policy", **policy.shown()})
+        return 0
+    if args.url is None:
+        raise ScriptError("an address to fetch from, or --show for what the policy allows")
+    if args.to is None:
+        raise ScriptError("--to: the directory the file is fetched into")
+    last = [0.0]
+
+    def told(count: int, length: int | None) -> None:
+        # For a program to follow: no more than twice a second.
+        now = time.monotonic()
+        if args.json and now - last[0] >= 0.5:
+            last[0] = now
+            line({"is": "coming", "bytes": count, "of": length})
+
+    try:
+        fetched = fetch.fetch(
+            args.url,
+            Path(args.to),
+            policy,
+            sha256=args.sha256,
+            name=args.name,
+            log=Path(args.log) if args.log else None,
+            told=told,
+        )
+    except ReaderGone:
+        # The fetch ends with its follower, and leaves nothing half-written.
+        return 2
+    except fetch.FetchRefused as refused:
+        if not args.json:
+            raise
+        with contextlib.suppress(ReaderGone):
+            line({"is": "refused", "why": str(refused)})
+        return 2
+    if args.json:
+        with contextlib.suppress(ReaderGone):
+            line({"is": "fetched", "file": str(fetched.file), **fetched.origin()})
+        return 0
+    print(f"fetched {fetched.file}: {fetched.size} bytes, SHA-256 {fetched.sha256}")
+    if not fetched.pinned:
+        print("its SHA-256 was not given beforehand: what came was held against nothing")
+    print(f"where it came from is in {fetch.origin_file(fetched.file)}")
+    return 0
+
+
 def _profiles(args: argparse.Namespace) -> int:
     from . import starter
 
@@ -576,6 +643,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         "profiles", help="the profiles a run can be made from, as JSON, for a program that offers them"
     )
     profiles_cmd.set_defaults(run=_profiles)
+
+    fetch_cmd = commands.add_parser(
+        "fetch",
+        help="fetch a model's file from the network, if a fetch policy allows it: no run reaches the network",
+    )
+    fetch_cmd.add_argument("url", nargs="?", help="the https address of the file")
+    fetch_cmd.add_argument("--policy", help="the fetch policy; without one nothing is fetched")
+    fetch_cmd.add_argument("--to", help="the directory the file is fetched into")
+    fetch_cmd.add_argument("--sha256", help="the file's SHA-256: what comes is held against it")
+    fetch_cmd.add_argument("--name", help="what the file is called here, if not as the address ends")
+    fetch_cmd.add_argument("--log", help="where what was fetched or refused is written (fetched.jsonl beside the file)")
+    fetch_cmd.add_argument("--json", action="store_true", help="say what happens as lines of JSON, for a program")
+    fetch_cmd.add_argument("--show", action="store_true", help="with no address: what the policy allows, as JSON")
+    fetch_cmd.set_defaults(run=_fetch)
 
     held_cmd = commands.add_parser(
         "held",
