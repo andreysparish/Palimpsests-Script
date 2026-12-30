@@ -943,8 +943,68 @@ directory of its own, which its page names.
 What is fetched is a file of weights and what describes them. It is
 read by llama.cpp or whisper.cpp in an actor's process, which a run
 confines; a file from a place that is not trusted is as any program
-from there. A run's journal does not yet say which model's file an
-actor was, by its SHA-256: see `DEFERRED.md`.
+from there.
+
+## Which model's file an actor was said to work from
+
+A run's journal says which models' files each actor works from: for each
+a record `model_named`, with the actor, the file's name, its SHA-256,
+its length, how it was held to that SHA-256 as the run began, and the
+address it was fetched from if `pscript fetch` wrote one down beside it.
+The records come after the actors are taken into the run and before
+anything is asked of them.
+
+In `run.toml` an actor says its models' files:
+
+```toml
+[[actor]]
+manifest = "author.toml"
+program = "..."
+models = ["/models/toy-q4.gguf"]
+```
+
+`pscript init` writes that for the models it is given. What each file is
+(its SHA-256, its length, and when it was last written) is found when
+the run is packed, by reading the file whole, once for each file, and
+written into `run.json`. A link to a file is the file it leads to, and
+the record has that file's name. A program that knows a file's SHA-256
+already says so with `--model-digest SHA256:BYTES:MODIFIED_NS=FILE` (to
+`init` or `pack`; a path that is not whole is taken from where the
+command is given), and the file is not read again if it is still that
+long and that old. What is said so is taken at its word: nothing reads
+the file to see, until a run that checks by `sha256` or
+`pscript check-models` does.
+
+As a run begins, before its journal is touched, each file is held to
+what `run.json` says of it, and the run does not begin with another in
+its place:
+
+- By its length and its date, unless the run says otherwise
+  (`"checked": "size-and-date"` in the record). This takes no time. It
+  shows a file that was replaced or written again; it does not show one
+  changed on purpose and given its old length and date back, which
+  whoever can write the file can do.
+- By reading it whole and reckoning its SHA-256
+  (`check_models = "sha256"` in `run.toml`, or `pscript init
+  --check-models sha256`; `"checked": "sha256"` in the record). This
+  takes as long as reading the file does, at every beginning. The
+  file's date is then not looked at.
+
+After a model's file was replaced on purpose the run is packed again
+(`pscript pack run.toml -o run.json`), which reads the new file. If it
+was not meant to change, look before packing: packing takes the file
+as it is.
+`pscript check-models run.json` reads every model's file a run names
+whole, at any time, and says whether each is the one the run was made
+for; it ends with 1 if one is not. The address a file was fetched from
+is recorded without anything after a `?` or a `#`, and not at all if it
+carries a name or a password.
+
+What the record names is what the run's description names. That the
+actor's program reads that file and no other is for the description to
+arrange: `pscript init` gives the actor the same path, and a confined
+actor can read no model's file but those it is given. The toy model,
+which a run has when it is given no file, is no file and is not named.
 
 ## How much of the machine a process may take
 
