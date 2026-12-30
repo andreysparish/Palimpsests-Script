@@ -5,6 +5,7 @@ import { t, useLocale, verbatim } from "./i18n";
 import { after, asked, endedWell, fresh, type Run } from "./run/state";
 import { About } from "./ui/About";
 import { Models } from "./ui/Models";
+import { useFetching } from "./ui/fetching";
 import { Dialog } from "./ui/Dialog";
 import { day } from "./ui/format";
 import { Icon } from "./ui/Icon";
@@ -28,6 +29,8 @@ export default function App({ backend }: { backend: Backend }) {
   const [notes, setNotes] = useState<Record<string, Record<string, string>>>({});
   // The catalog of models: kept by the shell, shown here.
   const [models, setModels] = useState<Model[]>([]);
+  // A fetch of a model's file is followed here, whichever page is shown.
+  const fetching = useFetching(backend, setModels);
   // Why a run could not be begun, by its directory: said on its page, whenever that is looked at.
   const [notBegun, setNotBegun] = useState<Record<string, Why>>({});
   // A new run's page is made anew once its run is made: until then what was chosen in it is kept.
@@ -96,6 +99,12 @@ export default function App({ backend }: { backend: Backend }) {
   }, [view]);
 
   useEffect(() => backend.onCloseAsked(() => setClosing("asked")), [backend]);
+
+  // What may be fetched is asked whenever the models are shown: the policy is another's to change.
+  const lookAtFetching = fetching.look;
+  useEffect(() => {
+    if (view.is === "models") lookAtFetching();
+  }, [lookAtFetching, view.is]);
 
   useEffect(() => {
     let current = true;
@@ -243,7 +252,7 @@ export default function App({ backend }: { backend: Backend }) {
         {tools === null ? (
           <p className="empty">{t("app.loading")}</p>
         ) : view.is === "models" ? (
-          <Models backend={backend} models={models} onModels={setModels} />
+          <Models backend={backend} models={models} onModels={setModels} fetching={fetching} />
         ) : view.is === "about" ? (
           <About backend={backend} tools={tools} onTools={(found) => void load(found)} />
         ) : view.is === "run" ? (
