@@ -13,7 +13,10 @@ against version 1.
   held against them; only `https`; the file's SHA-256 is given
   beforehand unless the policy says it need not be; where a file came
   from is written beside it and in a log, with what was refused. No
-  run, kernel or actor reaches the network, as before.
+  run, kernel or actor reaches the network, as before. The window
+  offers it on its page of models where the policy allows, with how
+  much has come and a way to stop; it asks the person, in a box of its
+  own, before it fetches, and never writes the policy.
 - What is paused is set going again by a person
   (`docs/adr/0020-set-going-again.md`). A run looks for a file `resume`
   in its watchdog's directory, beside `end` and `stop`: it holds who
