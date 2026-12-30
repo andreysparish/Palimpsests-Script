@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
 
-from . import __version__
+from . import __version__, weights
 from .autostart import ending_task, task, unit
 from .errors import PolicyDenied, ScriptError
 from .journal import MemoryJournal
@@ -132,6 +132,7 @@ def _pack(args: argparse.Namespace) -> int:
         "held",
         "knowledge",
         "embedder",
+        "check_models",
     }
     unknown = set(run) - known
     if unknown:
@@ -171,6 +172,9 @@ def _pack(args: argparse.Namespace) -> int:
             f"from {SILENCE_MS[0]} to {SILENCE_MS[1]}"
         )
     raw_policy = read(base / run["policy"])
+    known_models = getattr(args, "known_models", None)
+    if known_models is None:
+        known_models = dict(weights.known_of(given) for given in getattr(args, "model_digest", None) or [])
     # What every actor is to be able to read besides its own: where the
     # programs they are made of are installed, on this machine.
     everyone_reads = []
@@ -178,13 +182,33 @@ def _pack(args: argparse.Namespace) -> int:
         if not Path(path).exists():
             raise ScriptError(f"--reads {path}: is not there")
         everyone_reads.append(str(Path(path).resolve()))
+    if run.get("check_models", weights.CHECKS[0]) not in weights.CHECKS:
+        raise ScriptError(
+            f'{source}: \'check_models\' is "size-and-date" or "sha256": how the models\' files are held '
+            "to what is said of them as the run begins"
+        )
+    # A file that several actors work from is read once.
+    found: dict[Path, dict] = {}
+    say = lambda line: print(line, file=sys.stderr)  # noqa: E731
+
+    def said_of(file: Path) -> dict:
+        if file.resolve() not in found:
+            found[file.resolve()] = weights.said_of(file, known_models, say)
+        return dict(found[file.resolve()])
+
     actors = []
     for actor in run["actor"]:
-        allowed = {"manifest", "program", "args", "env", "reads", "writes", "limits"}
+        allowed = {"manifest", "program", "args", "env", "reads", "writes", "limits", "models"}
         if not isinstance(actor, dict) or set(actor) - allowed:
             raise ScriptError(
-                f"{source}: an actor has 'manifest', 'program', and may have 'args', 'env', 'reads', 'writes' "
-                "and 'limits'"
+                f"{source}: an actor has 'manifest', 'program', and may have 'args', 'env', 'reads', 'writes', "
+                "'limits' and 'models'"
+            )
+        models = actor.get("models", [])
+        if not texts(models) or not all(models) or len(models) > weights.MODELS_AT_MOST:
+            raise ScriptError(
+                f"{source}: an actor's 'models' is a list of at most {weights.MODELS_AT_MOST} paths: "
+                "the models' files it works from"
             )
         if not _limits(actor.get("limits", {})):
             raise ScriptError(f"{source}: an actor's 'limits' is {_LIMITS_ARE}")
@@ -199,6 +223,9 @@ def _pack(args: argparse.Namespace) -> int:
         packed = {key: actor[key] for key in ("program", "args", "env", "reads", "writes", "limits") if key in actor}
         if everyone_reads:
             packed["reads"] = [*packed.get("reads", []), *everyone_reads]
+        if models:
+            # What each file is, found now: the kernel holds the file to it as the run begins.
+            packed["models"] = [said_of(base / model) for model in models]
         actors.append({"manifest": read(base / actor["manifest"]), **packed})
     manifests = [parse_manifest(actor["manifest"]) for actor in actors]
     twice = sorted({one.id for n, one in enumerate(manifests) if any(one.id == other.id for other in manifests[:n])})
@@ -211,6 +238,10 @@ def _pack(args: argparse.Namespace) -> int:
         print(f"{len(findings)} finding(s); this policy may not run", file=sys.stderr)
         return 1
     packed_run = {"policy": raw_policy, "actors": actors, "journal": run["journal"], "watchdog": run["watchdog"]}
+    if "check_models" in run:
+        packed_run["check_models"] = run["check_models"]
+    for unused in sorted(set(known_models) - set(found)):
+        say(f"--model-digest: {unused} is no model's file of this run, and what was said of it is not used")
     if run.get("confine", "none") not in ("required", "none"):
         raise ScriptError(f'{source}: \'confine\' is "required" or "none"')
     kept = run.get("bodies", True)
@@ -360,6 +391,13 @@ def _key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_models(args: argparse.Namespace) -> int:
+    wrong = weights.checked(Path(args.run_file), print)
+    if wrong:
+        print(f"{wrong} model's file(s) are not what the run was made for: make the run again", file=sys.stderr)
+    return 1 if wrong else 0
+
+
 def _input_ends() -> None:
     """Return when this program's input has ended. Read below Python's own reader of it,
     which a thread must not be holding when the program ends."""
@@ -490,7 +528,10 @@ def _init(args: argparse.Namespace) -> int:
         if not actor or not equals or not file or actor in own:
             raise ScriptError(f"--model-for {given}: it is an actor's name, `=`, and a model's file; once for an actor")
         own[actor] = Path(file)
-    packed = starter.make(Path(args.directory), profile, model, args.n_ctx, beside, eye, ear, own, args.files)
+    known = dict(weights.known_of(given) for given in args.model_digest or [])
+    packed = starter.make(
+        Path(args.directory), profile, model, args.n_ctx, beside, eye, ear, own, args.files, known, args.check_models
+    )
     others = "the toy model" if model is None else str(model)
     print(
         f"made {packed.parent}: the {profile} profile, {others if not own else others + ' for those not named below'}"
@@ -609,7 +650,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="a path every actor may read besides its own, such as where Python packages are installed here "
         "(may be given more than once)",
     )
+    pack_cmd.add_argument(
+        "--model-digest",
+        action="append",
+        metavar="SHA256:BYTES:MODIFIED_NS=FILE",
+        help="what is known of a model's file already: it is not read whole again if it is still that long and that old",
+    )
     pack_cmd.set_defaults(run=_pack)
+
+    models_cmd = commands.add_parser(
+        "check-models",
+        help="read whole every model's file a packed run names, and say whether each is the one the run was made for",
+    )
+    models_cmd.add_argument("run_file", help="the run, as the JSON that pscript-run takes")
+    models_cmd.set_defaults(run=_check_models)
 
     unit_cmd = commands.add_parser(
         "unit", help="write out a systemd unit that begins a run as the machine starts, and never again by itself"
@@ -659,6 +713,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="how many files the run takes in, one after another, in a profile that takes files (1 unless said)",
     )
     init_cmd.add_argument("--n-ctx", type=int, default=4096, help="how many tokens the model holds at once")
+    init_cmd.add_argument(
+        "--model-digest",
+        action="append",
+        metavar="SHA256:BYTES:MODIFIED_NS=FILE",
+        help="what is known of a model's file already: it is not read whole again if it is still that long and that old",
+    )
+    init_cmd.add_argument(
+        "--check-models",
+        choices=weights.CHECKS,
+        help="how the run holds its models' files to their SHA-256 as it begins: by their length and date "
+        "(size-and-date, quick, and what a run does unless told), or by reading them whole (sha256)",
+    )
     init_cmd.add_argument("--vision-model", help="a model that takes pictures, in a GGUF file, for an actor that looks")
     init_cmd.add_argument("--mmproj", help="the file that goes with --vision-model (its mmproj GGUF file)")
     init_cmd.add_argument(
