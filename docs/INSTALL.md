@@ -996,7 +996,15 @@ was not meant to change, look before packing: packing takes the file
 as it is.
 `pscript check-models run.json` reads every model's file a run names
 whole, at any time, and says whether each is the one the run was made
-for; it ends with 1 if one is not. The address a file was fetched from
+for; it ends with 1 if one is not. `pscript model-digest FILE` reads a
+model's file whole and prints what it is as a line of JSON; `known` in
+it, with `=` and the file's path after it, is what `--model-digest`
+takes. The window does this once for each model in its catalog, behind
+the page, and shows the SHA-256 there; a run made in the window of a
+model it knows so does not read the file again: such a run rests on
+that earlier reading for as long as the file's length and date stay
+as they were, and what reads the file itself is `check_models =
+"sha256"` or `pscript check-models`. The address a file was fetched from
 is recorded without anything after a `?` or a `#`, and not at all if it
 carries a name or a password.
 
