@@ -14,6 +14,7 @@ on:
       - ".github/workflows/gui.yml"
       - "src/palimpsests_script/starter.py"
       - "src/palimpsests_script/cli.py"
+      - "src/palimpsests_script/weights.py"
       - "src/palimpsests_script/profiles/**"
 
 permissions:
@@ -66,7 +67,8 @@ jobs:
 
   walk:
     # Everything the window does, done once without a window, with the real programs: a run
-    # is made from a profile, a file is put in, the run is begun and read, its journal checked.
+    # is made from a profile, a file is put in, the run is begun and read, its journal checked;
+    # and a model's file is read whole as the catalog has it read, and a run made of it.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,9 +88,17 @@ jobs:
               file.setsampwidth(2)
               file.setframerate(16000)
               file.writeframes(b"".join(struct.pack("<h", 9000 if (n // 20) % 2 else -9000) for n in range(16000)))
+          # A file that begins as a model's does: enough to be taken into a catalog and read whole.
+          with open("/tmp/toy.gguf", "wb") as file:
+              file.write(b"GGUF" + struct.pack("<IQQ", 3, 0, 0) + bytes(range(256)) * 64)
           PY
           timeout 600 cargo run --locked --manifest-path gui/core/Cargo.toml --example walk -- \
-            /tmp/walk/bin/pscript "$PWD/kernel/target/release/pscript-run" /tmp/walked sound /tmp/talk.wav | tee walked.txt
+            /tmp/walk/bin/pscript "$PWD/kernel/target/release/pscript-run" /tmp/walked sound /tmp/talk.wav /tmp/toy.gguf | tee walked.txt
+          # What the catalog does with a model's file: read whole once, and a run made of it
+          # that names it by what was found, without reading it again.
+          grep -Eq '^reckoned: [0-9a-f]{64} as Language' walked.txt
+          grep -q '^made of a known model without reading it whole: true' walked.txt
+          grep -q '^names: 2 actor(s), as reckoned: true' walked.txt
           grep -q '^profile: sound takes files: true' walked.txt
           grep -q '^put in: talk.wav' walked.txt
           grep -q '^  event run_ended' walked.txt
