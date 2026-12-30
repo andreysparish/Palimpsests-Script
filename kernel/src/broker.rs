@@ -750,6 +750,21 @@ impl<J: Journal> Broker<J> {
         self.kernel.operator_resume(operator, target)
     }
 
+    /// A model's file an actor works from is named on the record: see `Kernel::name_model`.
+    pub fn name_model(
+        &mut self,
+        actor: &str,
+        name: &str,
+        digest: &str,
+        size: i64,
+        checked: &str,
+        from: Option<&str>,
+    ) -> Result<(), Error> {
+        self.pulse();
+        self.kernel
+            .name_model(actor, name, digest, size, checked, from)
+    }
+
     /// A file has come in for the run: see `Kernel::arrive`.
     pub fn arrive(
         &mut self,
