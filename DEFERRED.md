@@ -450,8 +450,13 @@ after the fact.
   all that are paused; the files a run looks for in its watchdog's
   directory (`resume`, `stop`, the answers to what is held) opened so
   that nothing put in their place a moment later is read or waited on;
-  a record of a `resume` that found nothing paused; budgets that fit a run of many files, so that a
-  person is not asked to let it go on for what is no fault;
+  a record of a `resume` that found nothing paused; a budget that
+  holds an actor back until its window has room, in place of pausing
+  it for a person (a run of many files has budgets made to fit it:
+  its steps are then loose, and the most a budget can be in a run of
+  some 170 files and more; budgets on what else is counted are not
+  fitted; a run the person lets take more files than it was made for
+  is not thought of);
   the window asking before it closes with a fetch going on (it ends
   the fetch, which keeps nothing); tests of how the page follows a
   fetch, other than in a browser by hand;
