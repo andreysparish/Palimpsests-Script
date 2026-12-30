@@ -6,8 +6,10 @@ src/palimpsests_script/policy.py
 src/palimpsests_script/watchdog.py
 src/palimpsests_script/journal.py
 src/palimpsests_script/fetch.py
+src/palimpsests_script/weights.py
 kernel/src/kernel.rs
 kernel/src/kernel/things.rs
+kernel/src/kernel/named.rs
 kernel/src/kernel/files.rs
 kernel/src/kernel/search.rs
 kernel/src/policy.rs
@@ -18,6 +20,7 @@ kernel/src/pala.rs
 kernel/src/place.rs
 kernel/src/head.rs
 kernel/src/again.rs
+kernel/src/weights.rs
 kernel/src/held.rs
 kernel/src/key.rs
 kernel/src/profile.rs
