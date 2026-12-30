@@ -257,6 +257,8 @@
     "one": "context: {n} token",
     "other": "context: {n} tokens"
   },
+  "models.sha.unknown": "SHA-256: not known yet.",
+  "models.sha.about": "Each model's file is read whole once, one after another, to find its SHA-256; a large file takes a while, and nothing is read if the program pscript is not found. A run made of the model names the file by that SHA-256 in its journal. Until it is known, the file is read as the run is made, which takes longer. The file is read again only if its length or date changes: to have a file checked whole at every beginning of a run, set check_models = \"sha256\" in the run's run.toml.",
   "models.forget": "Take out of the catalog",
   "models.kept": "Taking a model out of the catalog does not delete its file. A model whose file is gone leaves the catalog the next time this page is opened.",
   "failed.models": "The catalog of models could not be changed.",
