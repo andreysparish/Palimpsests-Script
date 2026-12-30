@@ -123,6 +123,8 @@ def make(
     ear: Path | None = None,
     models_for: dict[str, Path] | None = None,
     files: int = 1,
+    known: dict[Path, tuple[str, int, int]] | None = None,
+    check_models: str | None = None,
 ) -> Path:
     """Make the run in `where`, which is not there yet or is empty. Gives the packed run's file.
 
@@ -132,10 +134,13 @@ def make(
     writes down speech, as its file. `models_for` gives an actor that writes a
     model of its own, by the actor's name: the others have `model`. `files` is
     how many files the run takes in, one after another, before it ends by
-    itself: one, unless told more, in a profile that takes files.
+    itself: one, unless told more, in a profile that takes files. `known` is
+    what is known of models' files already (their SHA-256, length and date),
+    so that they are not read whole again; `check_models` is how the run holds
+    them to that as it begins, if not by their length and date.
     """
     try:
-        return _make(where, profile, model, n_ctx, beside, eye, ear, models_for, files)
+        return _make(where, profile, model, n_ctx, beside, eye, ear, models_for, files, known, check_models)
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
 
@@ -150,6 +155,8 @@ def _make(
     ear: Path | None = None,
     models_for: dict[str, Path] | None = None,
     files: int = 1,
+    known_models: dict[Path, tuple[str, int, int]] | None = None,
+    check_models: str | None = None,
 ) -> Path:
     known = profiles()
     if profile not in known:
@@ -206,7 +213,7 @@ def _make(
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
     try:
-        _fill(making, profile, known[profile], model, n_ctx, beside, eye, ear, own, files)
+        _fill(making, profile, known[profile], model, n_ctx, beside, eye, ear, own, files, known_models, check_models)
         if where.exists():
             # An empty directory that is there is filled as it is: whoever stands in it stays in it.
             for made in sorted(making.iterdir()):
@@ -234,6 +241,8 @@ def _fill(
     ear: Path | None = None,
     own: dict[str, Path] | None = None,
     files: int = 1,
+    known_models: dict[Path, tuple[str, int, int]] | None = None,
+    check_models: str | None = None,
 ) -> None:
     """Put the run's files into `where`, which is empty, and pack the run."""
     # Which program each actor is, and which files of a model it reads.
@@ -318,6 +327,14 @@ def _fill(
         f"journal_key = {_quoted(KEY)}",
         *(
             [
+                "# How the run holds its models' files to their SHA-256 as it begins: read whole.",
+                f"check_models = {_quoted(check_models)}",
+            ]
+            if check_models is not None
+            else []
+        ),
+        *(
+            [
                 "# Where things are kept. Files put into its `in` come into the run, as the",
                 "# policy allows; what leaves the run as a file is written into its `out`.",
                 f"things = {_quoted(things)}",
@@ -351,13 +368,25 @@ def _fill(
             f'args = ["-m", {_quoted(modules[actor])}, {_quoted(actor + ".json")}]',
             f"reads = [{', '.join(_quoted(path) for path in reads)}]",
             f"writes = [{_quoted(OUT)}]",
+            *(
+                [
+                    "# The models' files it works from. What each is (its SHA-256, length and date) is",
+                    "# found when the run is packed. As the run begins each is held to that: by its length",
+                    "# and date, or read whole if check_models says so. The run does not begin if one is not.",
+                    f"models = [{', '.join(_quoted(str(file)) for file in models[actor])}]",
+                ]
+                if models[actor]
+                else []
+            ),
         ]
     (where / "run.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     # Packed by the same door a run written by hand goes through, so that it is checked the same.
     from .cli import _pack
 
     packed = where / "run.json"
-    asked = argparse.Namespace(run_file=str(where / "run.toml"), output=str(packed), reads=_everyone_reads())
+    asked = argparse.Namespace(
+        run_file=str(where / "run.toml"), output=str(packed), reads=_everyone_reads(), known_models=known_models or {}
+    )
     if _pack(asked) != 0:
         raise ScriptError(f"the {profile} profile's policy did not pass its check")
 
