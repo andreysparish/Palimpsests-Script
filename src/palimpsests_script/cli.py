@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Sequence
 from importlib import resources
@@ -359,6 +360,18 @@ def _key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _input_ends() -> None:
+    """Return when this program's input has ended. Read below Python's own reader of it,
+    which a thread must not be holding when the program ends."""
+    try:
+        from_fd = sys.stdin.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    with contextlib.suppress(OSError):
+        while os.read(from_fd, 4096):
+            pass
+
+
 def _fetch(args: argparse.Namespace) -> int:
     from . import fetch
 
@@ -386,8 +399,20 @@ def _fetch(args: argparse.Namespace) -> int:
     if args.to is None:
         raise ScriptError("--to: the directory the file is fetched into")
     last = [0.0]
+    # A program that follows the fetch keeps this one's input open for as long as it wants
+    # the file: when the input ends, the fetch ends, and leaves nothing half-written.
+    unwanted = threading.Event()
+    if args.until_input_ends:
+
+        def watch() -> None:
+            _input_ends()
+            unwanted.set()
+
+        threading.Thread(target=watch, daemon=True).start()
 
     def told(count: int, length: int | None) -> None:
+        if unwanted.is_set():
+            raise ReaderGone
         # For a program to follow: no more than twice a second.
         now = time.monotonic()
         if args.json and now - last[0] >= 0.5:
@@ -406,6 +431,9 @@ def _fetch(args: argparse.Namespace) -> int:
         )
     except ReaderGone:
         # The fetch ends with its follower, and leaves nothing half-written.
+        if args.json:
+            with contextlib.suppress(ReaderGone):
+                line({"is": "stopped"})
         return 2
     except fetch.FetchRefused as refused:
         if not args.json:
@@ -655,6 +683,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     fetch_cmd.add_argument("--name", help="what the file is called here, if not as the address ends")
     fetch_cmd.add_argument("--log", help="where what was fetched or refused is written (fetched.jsonl beside the file)")
     fetch_cmd.add_argument("--json", action="store_true", help="say what happens as lines of JSON, for a program")
+    fetch_cmd.add_argument(
+        "--until-input-ends",
+        action="store_true",
+        help="end the fetch, keeping nothing, when this program's input ends: for a program that follows it",
+    )
     fetch_cmd.add_argument("--show", action="store_true", help="with no address: what the policy allows, as JSON")
     fetch_cmd.set_defaults(run=_fetch)
 
