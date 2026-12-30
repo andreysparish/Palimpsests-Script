@@ -18,6 +18,12 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- A run made to take several files (`pscript init --files N`) has
+  budgets that fit as many, written into its `policy.toml` with the
+  reason beside each: before, such a run was paused after about
+  twenty files that came within a minute (its messages), or after
+  some seventeen long ones (its steps), and waited for a person, for
+  no fault. A run made before this keeps the policy it was made with.
 - The window has each model's file of its catalog read whole once,
   away from the page (`pscript model-digest`), shows its SHA-256, and
   hands it over when a run is made, so that making a run does not read
