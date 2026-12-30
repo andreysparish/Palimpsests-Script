@@ -58,12 +58,14 @@ without making another run.
   what a real answer to a short written word is worth, are not known.
 - An actor that has waited a day for a file that did not come ends as
   one that gave up, and the run is then said to have failed.
-- The budgets of a profile's policy were written for one file. Twenty
-  messages in a minute pause every actor: with the toy models, which
-  answer at once, some ten files given together meet that. A run so
-  paused is not set going again from outside (nothing of `pscript-run`
-  or the window does that yet): it is ended and begun again. Files
-  taken in after the pause are in the journal and are not answered.
+- The budgets of a profile's policy were written for one file, and a
+  run of many was paused by them for no fault: with the toy models,
+  which answer at once, after some twenty files given together. Since
+  then a run made for several files has budgets that fit as many
+  (`docs/INSTALL.md`, "The budgets of a run that takes several
+  files"), and a paused run can be set going again
+  (`0020-set-going-again.md`). A run made before that keeps the policy
+  it was made with.
 - A file beyond the number the run was made for is left where it was
   put, or, if it comes while the last answer is waited for, is taken in
   and not answered; neither is said by the run.
