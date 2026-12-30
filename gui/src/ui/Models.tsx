@@ -95,6 +95,13 @@ export function Models({ backend, models, onModels, fetching }: Props) {
                   {model.context !== null ? ` · ${tn("models.context", model.context)}` : ""}
                 </span>
                 <span className="row-value path">{verbatim(model.path)}</span>
+                {model.reckoned ? (
+                  <span className="row-value digest">
+                    SHA-256 <span lang="en" className="sha">{verbatim(model.reckoned.sha256)}</span>
+                  </span>
+                ) : (
+                  <span className="row-value">{t("models.sha.unknown")}</span>
+                )}
               </div>
               <div className="row-actions">
                 <button
@@ -117,6 +124,7 @@ export function Models({ backend, models, onModels, fetching }: Props) {
         </ul>
       )}
       {models.some((model) => model.kind === "embedder") ? <p className="hint">{t("models.embedder.note")}</p> : null}
+      {models.length > 0 ? <p className="hint">{t("models.sha.about")}</p> : null}
       <p className="hint">{t("models.kept")}</p>
       <Fetch fetching={fetching} />
     </section>
