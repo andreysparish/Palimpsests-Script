@@ -1,23 +1,70 @@
 //! Everything the window does, done once without a window: for trying the
 //! core against the real programs.
 //!
-//!     cargo run --example walk -- <pscript> <pscript-run> <directory> <profile> [<file to put in>]
+//!     cargo run --example walk -- <pscript> <pscript-run> <directory> <profile> [<file to put in> [<model's file>]]
 //!
 //! It makes a run from the profile, puts the file in, begins the run,
 //! prints what the run tells, and checks the journal it left. It ends
 //! with 0 if the run ended with 0 and the journal held.
+//!
+//! Given a model's file, it first does what the catalog does with one: has
+//! it read whole, once, and then makes a run of it (in `<directory>-named`,
+//! which is not begun) and sees that the file was not read whole again and
+//! that the run names it by what was found: it stops there if either is not so.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pscript_gui_core::line::Line;
 use pscript_gui_core::run::Told;
-use pscript_gui_core::{control, files, make, run, tools};
+use pscript_gui_core::{control, files, make, models, run, tools};
+
+/// What the catalog does with a model's file, and a run made of it.
+fn named(pscript: &Path, pscript_run: &Path, directory: &Path, file: &Path) {
+    let model = models::look(file).expect("a model's file");
+    let reckoned = models::reckon(pscript, &model).expect("the file read whole");
+    println!("reckoned: {} as {:?}", reckoned.sha256, model.kind);
+    let catalog = models::reckoned_in(vec![model.clone()], &model.path, reckoned.clone());
+    assert!(models::unreckoned(&catalog).is_empty());
+    let wanted = make::Wanted {
+        directory: directory.to_path_buf(),
+        profile: "pair".into(),
+        model: Some(model.path.clone()),
+        ..Default::default()
+    };
+    let args = make::arguments(&wanted, pscript_run, &catalog).expect("the arguments");
+    let made = std::process::Command::new(pscript)
+        .args(args)
+        .env("PYTHONUTF8", "1")
+        .output()
+        .expect("pscript run");
+    let aside = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{aside}");
+    let spared = !aside.contains("SHA-256");
+    println!("made of a known model without reading it whole: {spared}");
+    assert!(spared, "{aside}");
+    let run = std::fs::read_to_string(directory.join("run.json")).expect("the run");
+    let run: serde_json::Value = serde_json::from_str(&run).expect("the run as JSON");
+    let names: Vec<&str> = run["actors"]
+        .as_array()
+        .expect("the actors")
+        .iter()
+        .filter_map(|actor| actor["models"][0]["sha256"].as_str())
+        .collect();
+    let as_reckoned = !names.is_empty() && names.iter().all(|sha| *sha == reckoned.sha256);
+    println!(
+        "names: {} actor(s), as reckoned: {as_reckoned}",
+        names.len()
+    );
+    assert!(as_reckoned, "{names:?}");
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 4 || args.len() > 5 {
-        eprintln!("usage: walk <pscript> <pscript-run> <directory> <profile> [<file to put in>]");
+    if args.len() < 4 || args.len() > 6 {
+        eprintln!(
+            "usage: walk <pscript> <pscript-run> <directory> <profile> [<file to put in> [<model's file>]]"
+        );
         std::process::exit(2);
     }
     let (pscript, pscript_run, directory) = (
@@ -27,6 +74,10 @@ fn main() {
     );
     let found = tools::probe(Some(pscript), Some(pscript_run), None, &[]);
     println!("tools: {found:?}");
+    if let Some(model) = args.get(5) {
+        let beside = PathBuf::from(format!("{}-named", args[2]));
+        named(pscript, pscript_run, &beside, Path::new(model));
+    }
     let profiles = make::profiles(pscript).expect("the profiles");
     let profile = profiles
         .iter()
@@ -43,7 +94,7 @@ fn main() {
     };
     println!(
         "made: {}",
-        make::make(pscript, pscript_run, &wanted)
+        make::make(pscript, pscript_run, &wanted, &[])
             .expect("the run made")
             .lines()
             .count()
