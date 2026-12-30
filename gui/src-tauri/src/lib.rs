@@ -10,7 +10,10 @@
 //!   in a dialog here (`choose_program`); the page cannot name one;
 //! - the models are files the person chose in a dialog here, kept in this
 //!   shell's catalog (`models.json`) with what kind of model each is, as
-//!   read from the file itself (`add_models`);
+//!   read from the file itself (`add_models`); each file is then read whole
+//!   once, behind the page's back, by the program that packs runs, so that a
+//!   run made of it names it by its SHA-256 without reading it again
+//!   (`reckon_models`);
 //! - a model's file is brought from the network only by the program that
 //!   does that (`pscript fetch`), under the fetch policy kept beside this
 //!   shell's own files (`fetch.toml`), which this shell reads and never
@@ -70,6 +73,11 @@ struct Shell {
     offered: Mutex<HashSet<PathBuf>>,
     /// The models the person added, with what each is: kept in `models.json`.
     models: Mutex<Vec<Model>>,
+    /// Whether models' files are being read whole now, to find what each is: one reader at a time.
+    reckoning: Mutex<bool>,
+    /// The files whose reading whole failed since the window was opened, each as it was
+    /// then (by when it was written): not tried again until it is written again.
+    unread: Mutex<HashSet<(PathBuf, String)>>,
     /// The runs this shell made, on this day or an earlier one: kept in `runs.json`.
     made: Mutex<HashSet<PathBuf>>,
     /// The runs that are going on.
@@ -116,7 +124,7 @@ enum Fetch {
 #[derive(Clone, Serialize)]
 struct FetchCarried {
     told: core_fetch::Told,
-    models: Option<Vec<Model>>,
+    models: Option<Catalog>,
     /// Why what was fetched is not in the catalog, if it is not.
     not_added: Option<String>,
 }
@@ -137,7 +145,7 @@ struct Opened {
 /// The catalog after files were added to it, and why any of them was not.
 #[derive(Serialize)]
 struct Added {
-    models: Vec<Model>,
+    catalog: Catalog,
     refused: Vec<String>,
 }
 
@@ -166,13 +174,42 @@ fn read_kept<T: serde::de::DeserializeOwned + Default>(app: &tauri::AppHandle, n
         .unwrap_or_default()
 }
 
+/// Written beside the file and put in its place whole: whoever reads it, and a window that
+/// is closed in the middle of it, finds the file as it was or as it is to be.
 fn write_kept<T: Serialize>(app: &tauri::AppHandle, name: &str, what: &T) {
+    static WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let Some(file) = kept(app, name) else { return };
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(text) = serde_json::to_string(what) {
-        let _ = std::fs::write(file, text);
+    let Ok(text) = serde_json::to_string(what) else {
+        return;
+    };
+    let nth = WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let beside = file.with_file_name(format!("{name}.{}.{nth}.part", std::process::id()));
+    if std::fs::write(&beside, text).is_err() || std::fs::rename(&beside, &file).is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+}
+
+/// The catalog as it stands, and which of its states this is: each change of it has a
+/// higher number than the one before, so that whoever is told two of them out of turn can
+/// tell which is the later.
+#[derive(Clone, Serialize)]
+struct Catalog {
+    rev: u64,
+    models: Vec<Model>,
+}
+
+/// The catalog was changed, or looked at anew: it is kept, numbered, and given as it now
+/// stands. Called with the catalog held, so that what is kept and what is told are of the
+/// same state and in the same order.
+fn catalog_now(app: &tauri::AppHandle, models: &[Model]) -> Catalog {
+    static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    write_kept(app, "models.json", &models);
+    Catalog {
+        rev: REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+        models: models.to_vec(),
     }
 }
 
@@ -319,6 +356,7 @@ mod now {
             said.clone()
         };
         write_said(&app, &now);
+        read_again(&app);
         Ok(Some(found(&app)))
     }
 
@@ -330,6 +368,7 @@ mod now {
             *said = Said::default();
         }
         write_said(&app, &Said::default());
+        read_again(&app);
         Ok(found(&app))
     }
 
@@ -363,7 +402,7 @@ mod now {
     }
 
     /// The catalog as it stands now: a model whose file is gone is no longer in it.
-    pub(super) fn list_models(app: tauri::AppHandle) -> Result<Vec<Model>, Failed> {
+    pub(super) fn list_models(app: tauri::AppHandle) -> Result<Catalog, Failed> {
         let shell = app.state::<Shell>();
         // The files are looked at with the catalog let go of: one that is slow to read does
         // not keep everything else that needs the catalog waiting.
@@ -373,23 +412,94 @@ mod now {
             .map(|models| models.clone())
             .map_err(|_| spoilt("models"))?;
         let now = core_models::refreshed(&was);
-        {
+        let now = {
             let mut models = shell.models.lock().map_err(|_| spoilt("models"))?;
-            // What was added meanwhile is kept.
-            let added: Vec<Model> = models
-                .iter()
-                .filter(|model| !was.iter().any(|one| one.path == model.path))
-                .cloned()
-                .collect();
-            *models = added.into_iter().fold(now, core_models::with);
-        }
-        let now = shell
-            .models
-            .lock()
-            .map(|models| models.clone())
-            .map_err(|_| spoilt("models"))?;
-        write_kept(&app, "models.json", &now);
+            // What was added or taken out meanwhile, and what was found of a file meanwhile, stands.
+            *models = core_models::merged(now, &was, std::mem::take(&mut *models));
+            catalog_now(&app, &models)
+        };
+        reckon_models(&app);
         Ok(now)
+    }
+
+    /// The program that reads models' files may be another now: what could not be read with
+    /// the one before is tried again.
+    fn read_again(app: &tauri::AppHandle) {
+        if let Ok(mut unread) = app.state::<Shell>().unread.lock() {
+            unread.clear();
+        };
+        reckon_models(app);
+    }
+
+    /// Have each model's file that is not yet known by its SHA-256 read whole, one after
+    /// another, away from the page: the catalog is kept and told again after each. Whoever
+    /// calls this is not kept waiting.
+    pub(super) fn reckon_models(app: &tauri::AppHandle) {
+        {
+            let shell = app.state::<Shell>();
+            let mut going = shell
+                .reckoning
+                .lock()
+                .unwrap_or_else(|spoilt| spoilt.into_inner());
+            if *going {
+                return;
+            }
+            *going = true;
+        }
+        /// Whatever ends the reading, it is no longer said to be going on.
+        struct Going(tauri::AppHandle);
+        impl Drop for Going {
+            fn drop(&mut self) {
+                // A lock that a failure spoilt is taken all the same: the word is still to be unsaid.
+                let shell = self.0.state::<Shell>();
+                let mut going = shell
+                    .reckoning
+                    .lock()
+                    .unwrap_or_else(|spoilt| spoilt.into_inner());
+                *going = false;
+            }
+        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let going = Going(app.clone());
+            let shell = app.state::<Shell>();
+            // The next file to read: one of the catalog's that was not tried and found wanting.
+            let next = || {
+                let catalog = shell.models.lock().ok()?.clone();
+                let unread = shell.unread.lock().ok()?.clone();
+                core_models::unreckoned(&catalog)
+                    .into_iter()
+                    .filter_map(|path| catalog.iter().find(|model| model.path == path))
+                    .find(|model| !unread.contains(&(model.path.clone(), model.written.clone())))
+                    .cloned()
+            };
+            // Without the program that reads them there is nothing to do, and nothing is said:
+            // the page says that the program is wanting where it matters.
+            while let (Some(model), Ok(pscript)) = (next(), program(&app, "pscript")) {
+                match core_models::reckon(&pscript, &model) {
+                    Ok(reckoned) => {
+                        if let Ok(mut models) = shell.models.lock() {
+                            *models = core_models::reckoned_in(
+                                std::mem::take(&mut *models),
+                                &model.path,
+                                reckoned,
+                            );
+                            let _ = app.emit("models-told", catalog_now(&app, &models));
+                        };
+                    }
+                    Err(_) => {
+                        if let Ok(mut unread) = shell.unread.lock() {
+                            unread.insert((model.path, model.written));
+                        };
+                    }
+                }
+            }
+            drop(going);
+            // A model added in the moment between the last look and the letting go.
+            if next().is_some() && program(&app, "pscript").is_ok() {
+                reckon_models(&app);
+            }
+        });
     }
 
     /// Ask the person for model files, and add to the catalog each that is a model. What kind
@@ -413,11 +523,11 @@ mod now {
             *models = looked
                 .into_iter()
                 .fold(std::mem::take(&mut *models), core_models::with);
-            models.clone()
+            catalog_now(&app, &models)
         };
-        write_kept(&app, "models.json", &now);
+        reckon_models(&app);
         Ok(Added {
-            models: now,
+            catalog: now,
             refused,
         })
     }
@@ -576,9 +686,9 @@ mod now {
                             let shell = teller.state::<Shell>();
                             if let Ok(mut models) = shell.models.lock() {
                                 *models = core_models::with(std::mem::take(&mut *models), model);
-                                write_kept(&teller, "models.json", &*models);
-                                carried.models = Some(models.clone());
+                                carried.models = Some(catalog_now(&teller, &models));
                             };
+                            reckon_models(&teller);
                         }
                         Some(Err(failed)) => carried.not_added = Some(failed.why),
                         None => carried.not_added = Some("the program named no file".into()),
@@ -607,15 +717,11 @@ mod now {
     }
 
     /// Take a model out of the catalog. Its file is not touched.
-    pub(super) fn forget_model(app: tauri::AppHandle, path: String) -> Result<Vec<Model>, Failed> {
-        let now = {
-            let shell = app.state::<Shell>();
-            let mut models = shell.models.lock().map_err(|_| spoilt("models"))?;
-            *models = core_models::without(std::mem::take(&mut *models), Path::new(&path));
-            models.clone()
-        };
-        write_kept(&app, "models.json", &now);
-        Ok(now)
+    pub(super) fn forget_model(app: tauri::AppHandle, path: String) -> Result<Catalog, Failed> {
+        let shell = app.state::<Shell>();
+        let mut models = shell.models.lock().map_err(|_| spoilt("models"))?;
+        *models = core_models::without(std::mem::take(&mut *models), Path::new(&path));
+        Ok(catalog_now(&app, &models))
     }
 
     pub(super) fn make_run(app: tauri::AppHandle, wanted: Wanted) -> Result<String, Failed> {
@@ -661,10 +767,13 @@ mod now {
                 ));
             }
         }
+        // Of each model the catalog knows by its SHA-256 the program is told, and does not
+        // read that file whole again; one that is not known yet it reads, and is waited for.
         let made = core_make::make(
             &program(&app, "pscript")?,
             &program(&app, "pscript-run")?,
             &wanted,
+            &catalog,
         )?;
         // The run is kept by its directory as it truly is: it is by this that it is opened, on
         // this day and later ones.
@@ -973,7 +1082,7 @@ async fn choose_directory(app: tauri::AppHandle) -> Result<Option<String>, Faile
 }
 
 #[tauri::command]
-async fn list_models(app: tauri::AppHandle) -> Result<Vec<Model>, Failed> {
+async fn list_models(app: tauri::AppHandle) -> Result<Catalog, Failed> {
     aside(move || now::list_models(app)).await?
 }
 
@@ -998,7 +1107,7 @@ async fn add_models(app: tauri::AppHandle) -> Result<Added, Failed> {
 }
 
 #[tauri::command]
-async fn forget_model(app: tauri::AppHandle, path: String) -> Result<Vec<Model>, Failed> {
+async fn forget_model(app: tauri::AppHandle, path: String) -> Result<Catalog, Failed> {
     aside(move || now::forget_model(app, path)).await?
 }
 
