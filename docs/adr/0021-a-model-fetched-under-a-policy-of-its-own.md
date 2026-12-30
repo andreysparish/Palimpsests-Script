@@ -59,6 +59,32 @@ confined actor has none, and the kernel asks for nothing.
 - **A policy that is named and is not there is a mistake**, and is
   said: only naming none is a policy that allows nothing.
 
+- **The window fetches through the same program, and only where the
+  policy allows.** It asks the program what the policy allows each
+  time its page of models is shown, and shows a way to fetch only
+  then; otherwise it says that fetching is off and where the policy
+  would be. It never writes the policy: a page that could turn
+  fetching on would make the policy the page's. The page gives an
+  address and a SHA-256; where the file goes, under which policy and
+  by which program is the shell's. One fetch at a time.
+- **The person is asked by the shell before anything is fetched**, in
+  a box the page cannot answer, with the host, the file and the
+  SHA-256 in the shell's own words. Without that, a page that was not
+  what it should be could bring files into the catalogue by itself,
+  with a SHA-256 of its own making, and send what it liked to a host
+  the policy allows in the address it asked for.
+- **A fetch is stopped by ending the program's input**, which the
+  program is started to watch (`--until-input-ends`): it ends, says
+  that it was stopped and leaves nothing half-written. What it says is
+  read to its end all the same, so that a file that had come whole in
+  that moment is told as fetched, and is in the catalogue, and is not
+  called stopped. A program that has not ended within five seconds is
+  ended, and what it left half-written is removed: at once if it bears
+  that program's own number, and otherwise once it has lain ten
+  minutes, so that nothing another fetch is writing is taken from it.
+  That a fetch ended is always told, whatever the program left behind
+  it.
+
 ## What it does not do
 
 - **The log and the origin file are not a journal.** They are not
@@ -96,4 +122,7 @@ confined actor has none, and the kernel asks for nothing.
 - Nothing was tried on Windows or macOS by hand (giving the file its
   name without writing over another is done one way where a file can
   have two names and another where it cannot).
-- The window has no button for it yet.
+- The window's part was driven in a browser against a stand-in for
+  the shell, and the shell's against stand-ins for its libraries. The
+  window itself has not been opened by anyone, and has fetched
+  nothing.
