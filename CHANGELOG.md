@@ -18,6 +18,12 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- The window asks, where a run is made from a profile that can
+  remember, whether it should: a switch, off until the person turns
+  it on, that says who is then given what again, and that an earlier
+  file can then colour the answers to later ones. `pscript profiles`
+  names, for each profile, the actor that can be made to remember
+  (`remembers`), or none.
 - A run can be made to remember (`pscript init --remember`,
   `docs/REMEMBERING.md`,
   `docs/adr/0023-what-was-said-before-kept-on-the-board.md`): the
