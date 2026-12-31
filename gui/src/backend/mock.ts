@@ -421,7 +421,22 @@ export function mock(pace = 350, found = true): Backend {
         drops = drops.filter((one) => one !== dropped);
       };
     },
-    onCloseAsked: () => () => undefined,
-    closeAnyway: async () => undefined,
+    // There is no window to close here: whoever tries the page says that it was asked to
+    // (`window.dispatchEvent(new Event("pscript-close"))`), and it is asked as the shell asks.
+    onCloseAsked(asked) {
+      const ask = () => {
+        const runs = [...going.values()].filter((run) => !run.ended).length;
+        if (runs > 0 || fetching !== null) asked({ runs, fetching: fetching !== null });
+      };
+      window.addEventListener("pscript-close", ask);
+      return () => window.removeEventListener("pscript-close", ask);
+    },
+    // The window cannot go: the fetch is stopped as it would be, and the page is told that
+    // closing came to nothing, so that it does not wait for a window that stays.
+    closeAnyway: async () => {
+      fetching?.stop();
+      throw new Error("a page shown without a window does not close");
+    },
+    keepOpen: async () => undefined,
   };
 }
