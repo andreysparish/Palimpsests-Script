@@ -7,6 +7,8 @@ interface Props {
   /** The buttons, in the order they are read: the one that goes on last. */
   actions?: ReactNode;
   wide?: boolean;
+  /** The id of what the dialog says, where a screen reader is to read it with the title. */
+  describedBy?: string;
 }
 
 /**
@@ -14,7 +16,7 @@ interface Props {
  * what is under it cannot be reached while it is open, Escape closes it,
  * and when it closes the keyboard is back where it was.
  */
-export function Dialog({ title, onClose, children, actions, wide }: Props) {
+export function Dialog({ title, onClose, children, actions, wide, describedBy }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -31,6 +33,7 @@ export function Dialog({ title, onClose, children, actions, wide }: Props) {
       ref={ref}
       className={wide ? "dialog wide" : "dialog"}
       aria-labelledby="dialog-title"
+      aria-describedby={describedBy}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
