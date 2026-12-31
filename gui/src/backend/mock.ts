@@ -18,6 +18,7 @@ export const PROFILES: Profile[] = [
     models: { language: true, vision: false, speech: false },
     kinds: { reader: "language", checker: "language" },
     takes_text: true,
+    remembers: "reader",
   },
   {
     name: "pair",
