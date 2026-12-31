@@ -276,6 +276,53 @@ jobs:
           test "$left" -ge 30
           test "$(ls /tmp/many/things/out | wc -l)" = "$left"
           kernel/target/release/pscript-run --key /tmp/many/keys/journal.key --verify /tmp/many/journal.pala
+      # A run made to remember: before each answer but the first the reader is given what
+      # was said before, which the kernel keeps on its board and records each time.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript init /tmp/talk --profile documents --files 4 --remember
+          for n in 1 2 3 4; do echo "Note $n: the meeting of day $n was about item $n." > /tmp/talk/things/in/note-$n.txt; done
+          timeout 300 kernel/target/release/pscript-run /tmp/talk/run.json | tee shown.txt
+          grep -q '^run_ended .*"how":"done"' shown.txt
+          if grep -q '^stop_effect \|^denied ' shown.txt; then exit 1; fi
+          test "$(grep -c '^board_read .*"actor":"reader".*"area":"said-before"' shown.txt)" = 4
+          test "$(grep -c '^board_read .*"present":true' shown.txt)" = 3
+          test "$(grep -c '^board_patch .*"actor":"reader".*"area":"said-before"' shown.txt)" = 4
+          # What was kept last is beside the journal under its digest: four exchanges, each
+          # with what was given and what was written, and the first of them the first note.
+          last="$(grep '^board_patch ' shown.txt | tail -n 1 | sed 's/.*"digest":"\([0-9a-f]*\)".*/\1/')"
+          /tmp/clean/bin/python - "/tmp/talk/journal.pala.bodies/$last.json" <<'PY'
+          import json, sys
+          kept = json.load(open(sys.argv[1], encoding="utf-8"))["value"]
+          assert len(kept) == 4 and all(set(one) == {"heard", "said"} for one in kept), kept
+          assert "note-1.txt" in kept[0]["heard"] and "Note 1:" in kept[0]["heard"], kept[0]
+          assert "note-4.txt" in kept[3]["heard"] and kept[3]["said"].startswith('{"text":'), kept[3]
+          PY
+          # The model was given it: one exchange before the second answer, two before the
+          # third, three before the fourth, and never fewer than were kept.
+          /tmp/clean/bin/python - <<'PY'
+          import json
+          told = json.load(open("/tmp/talk/out/reader.json", encoding="utf-8"))
+          counts = {key: told[key] for key in ("recalled", "given_before", "given_less", "kept", "not_recalled", "not_kept")}
+          assert counts == {"recalled": 3, "given_before": 6, "given_less": 0, "kept": 4, "not_recalled": 0, "not_kept": 0}, counts
+          PY
+          kernel/target/release/pscript-run --key /tmp/talk/keys/journal.key --verify /tmp/talk/journal.pala
+          # With documents longer than the model holds, each read in part: what was said
+          # before is still given, as far as there is room, and the run goes to its end.
+          /tmp/clean/bin/pscript init /tmp/long --profile documents --files 6 --remember
+          /tmp/clean/bin/python - <<'PY'
+          for one in range(6):
+              with open(f"/tmp/long/things/in/doc-{one}.txt", "w", encoding="utf-8") as file:
+                  file.write(" ".join(f"word{one}-{n}" for n in range(900)) + "\n")
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/long/run.json > shown.txt || { tail -n 30 shown.txt; exit 1; }
+          grep -q '^run_ended .*"how":"done"' shown.txt
+          if grep -q '^stop_effect \|^denied ' shown.txt; then exit 1; fi
+          /tmp/clean/bin/python - <<'PY'
+          import json
+          told = json.load(open("/tmp/long/out/reader.json", encoding="utf-8"))
+          assert told["kept"] == 6 and told["recalled"] >= 4 and told["given_before"] >= told["recalled"], told
+          PY
       # A run that looks at a picture: the converter is the package's own and needs Pillow,
       # which is put beside the package here; the eye is the one that has no model.
       - run: |
