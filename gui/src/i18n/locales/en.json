@@ -30,6 +30,8 @@
   "new.problem.place": "Choose a folder for the run.",
   "new.problem.vision_pair": "A model that takes pictures is two files: choose both, or neither.",
   "new.problem.tools": "The programs were not found, so a run cannot be made yet. See “This system”.",
+  "new.remember.label": "Remember what was said before",
+  "new.remember.hint": "If this is on, before each answer {actor} is given again up to {n} of the latest exchanges of this run, as far as there is room: the beginning of what it was given, and what it wrote. The kernel keeps them, and each reading of them is in the journal. An earlier file can then colour the answers to later ones. Leave it off where each file must be judged by itself: then each file or message is answered with nothing of the earlier ones before the model.",
   "new.make_and_begin": "Create and begin",
   "new.make_only": "Create only",
   "new.making": "Creating…",
