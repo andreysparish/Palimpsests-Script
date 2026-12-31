@@ -92,7 +92,7 @@ struct Shell {
     dropped: Mutex<Option<(Instant, Vec<PathBuf>)>>,
     /// Whether the window is closing because the person said to, with runs going on.
     closing: Mutex<bool>,
-    /// When the person was last asked whether to close with runs going on.
+    /// When the person was last asked whether to close with runs going on or a model being fetched.
     close_asked: Mutex<Option<Instant>>,
 }
 
@@ -106,6 +106,15 @@ struct FetchState {
     /// Where what is fetched is kept.
     to: String,
     going: bool,
+}
+
+/// Why the window does not close without a word: what would be cut short if it did.
+#[derive(Clone, Serialize)]
+struct CloseAsked {
+    /// How many runs are going on.
+    runs: usize,
+    /// Whether a model is being fetched.
+    fetching: bool,
 }
 
 /// Where a fetch stands. It is being begun from the moment the page asks for it, so that it
@@ -704,6 +713,24 @@ mod now {
         Ok(())
     }
 
+    /// Whether a model is being fetched: the program is fetching. A fetch that is only being
+    /// begun has brought nothing yet, and the person may not have agreed to it.
+    pub(super) fn fetch_going(app: &tauri::AppHandle) -> bool {
+        app.state::<Shell>()
+            .fetching
+            .lock()
+            .map(|fetching| matches!(*fetching, Fetch::Going(_)))
+            .unwrap_or(false)
+    }
+
+    /// The person was asked whether to close, and said to keep the window open: asked to
+    /// close again, however soon, the window asks again.
+    pub(super) fn keep_open(app: &tauri::AppHandle) {
+        if let Ok(mut asked) = app.state::<Shell>().close_asked.lock() {
+            *asked = None;
+        }
+    }
+
     /// Stop the fetch that is going on, or being begun, if one is: it leaves nothing
     /// half-written.
     pub(super) fn stop_fetch(app: &tauri::AppHandle) {
@@ -1030,8 +1057,9 @@ mod now {
         }
     }
 
-    /// The person was asked, and said to close with runs going on: they are asked to end, waited
-    /// for, and the window closes.
+    /// The person was asked, and said to close with runs going on or a model being fetched: the
+    /// runs are asked to end and waited for, and the window closes. The fetch is stopped as
+    /// the window goes, as it is however the window comes to close.
     pub(super) fn close_anyway(app: tauri::AppHandle) {
         end_all(&app);
         // The runs have been asked and waited for: they are not asked again as the window goes.
@@ -1041,7 +1069,7 @@ mod now {
         app.exit(0);
     }
 }
-use now::{end_all, runs_going, stop_fetch};
+use now::{end_all, fetch_going, keep_open, runs_going, stop_fetch};
 
 /// Do something that waits, apart from the threads that answer the page, so that the page is
 /// answered meanwhile: a dialog left open does not keep a run from being stopped.
@@ -1181,6 +1209,11 @@ async fn verify(app: tauri::AppHandle, directory: String) -> Result<String, Fail
 }
 
 #[tauri::command]
+async fn keep_open_asked(app: tauri::AppHandle) -> Result<(), Failed> {
+    aside(move || keep_open(&app)).await
+}
+
+#[tauri::command]
 async fn close_anyway(app: tauri::AppHandle) -> Result<(), Failed> {
     aside(move || now::close_anyway(app)).await
 }
@@ -1217,8 +1250,10 @@ pub fn run() {
                 *dropped = now;
             }
         })
-        // A window with runs going on does not close without a word: the page asks first. Asked
-        // to close again soon after, it closes: a page that does not answer cannot hold it open.
+        // A window with runs going on, or with a model being fetched, does not close without a
+        // word: the page asks first, and says which. Asked to close again soon after, with the
+        // question not answered, it closes: a page that does not answer cannot hold it open.
+        // An answer to keep it open is an answer, and the next asking is asked anew.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
@@ -1228,10 +1263,14 @@ pub fn run() {
                     return;
                 };
                 let again = asked.is_some_and(|when| when.elapsed() < Duration::from_secs(60));
-                if !closing && !again && !runs_going(app).is_empty() {
+                let why = CloseAsked {
+                    runs: runs_going(app).len(),
+                    fetching: fetch_going(app),
+                };
+                if !closing && !again && (why.runs > 0 || why.fetching) {
                     *asked = Some(Instant::now());
                     api.prevent_close();
-                    let _ = app.emit("close-asked", ());
+                    let _ = app.emit("close-asked", why);
                 }
             }
         })
@@ -1261,6 +1300,7 @@ pub fn run() {
             read_out,
             reveal,
             verify,
+            keep_open_asked,
             close_anyway
         ])
         .build(tauri::generate_context!())
