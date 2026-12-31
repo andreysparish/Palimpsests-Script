@@ -13,7 +13,12 @@ pscript init my-run --profile documents --files 20 --remember
 sixty-four at most. It goes with `--files` of two or more: a run of
 one file has nothing said before it. The profiles that can be made to
 remember are those whose answering actor is a model that writes:
-`documents` and `investigation`.
+`documents` and `investigation`. `pscript profiles` names that actor
+for each profile, as `remembers`.
+
+The window offers the same where it makes a run from such a profile:
+a switch, "Remember what was said before", off until it is turned on.
+A run made with it on is one made with `--remember 6`.
 
 What is remembered is what the answering actor was given and what it
 wrote. What another actor said of it afterwards (the checker, of the
