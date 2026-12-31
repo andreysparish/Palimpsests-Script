@@ -445,8 +445,13 @@ after the fact.
   the lock files of the shell's crates and of the page's packages in
   the repository; answering what
   a run holds from the window; the topology, stops and budgets as
-  pictures; a conversation that remembers what was said before (each
-  file is answered by itself); one paused actor set going alone, and not
+  pictures; the window offering a run that remembers (`pscript init
+  --remember` makes one; `docs/REMEMBERING.md`), and of remembering
+  itself: the record of a reading of the board naming what was read,
+  by its digest; what is kept outliving the run; a reply held for a
+  person kept when it is let go; an actor that looks or listens made
+  to remember; a model of real weights given what was said before,
+  to see what it makes of it; one paused actor set going alone, and not
   all that are paused; the files a run looks for in its watchdog's
   directory (`resume`, `stop`, the answers to what is held) opened so
   that nothing put in their place a moment later is read or waited on;
