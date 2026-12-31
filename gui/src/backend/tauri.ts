@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
-import type { Backend, FetchCarried, FetchState, Files, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { Backend, CloseAsked, FetchCarried, FetchState, Files, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
 
 import { latest, type Catalog } from "./latest";
 
@@ -119,7 +119,7 @@ export const tauri: Backend = {
   onCloseAsked(asked) {
     let stop: (() => void) | null = null;
     let stopped = false;
-    void listen("close-asked", () => asked()).then((unlisten) => {
+    void listen<CloseAsked>("close-asked", (event) => asked(event.payload)).then((unlisten) => {
       if (stopped) unlisten();
       else stop = unlisten;
     });
@@ -129,4 +129,5 @@ export const tauri: Backend = {
     };
   },
   closeAnyway: () => invoke("close_anyway"),
+  keepOpen: () => invoke("keep_open_asked"),
 };
