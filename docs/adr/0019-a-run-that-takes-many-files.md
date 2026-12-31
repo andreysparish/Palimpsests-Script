@@ -26,7 +26,9 @@ not been opened: see "What is not known".
 - **Each file is answered by itself.** An actor holds nothing of one
   file when it is handed the next: what it wrote of the first is not
   before it when it reads the second. A run of many files is many
-  answers in one journal, not a conversation that remembers.
+  answers in one journal, not a conversation that remembers: unless
+  it is made to remember, which came later
+  (`0023-what-was-said-before-kept-on-the-board.md`).
 - **The window makes runs that take files to take many** (200), and
   shows such a run as what was given and what came of it: each file
   or word the person gave on their side, each thing a model wrote on
