@@ -445,9 +445,12 @@ after the fact.
   the lock files of the shell's crates and of the page's packages in
   the repository; answering what
   a run holds from the window; the topology, stops and budgets as
-  pictures; the window offering a run that remembers (`pscript init
-  --remember` makes one; `docs/REMEMBERING.md`), and of remembering
-  itself: the record of a reading of the board naming what was read,
+  pictures; in the window, how many exchanges a run that remembers is
+  given again (it is six, as `pscript init --remember` has it with no
+  number; `docs/REMEMBERING.md`), and a run already made set to
+  remember or not to; the switch under a heading of its own, and not
+  among the models; and of remembering itself: the record of a
+  reading of the board naming what was read,
   by its digest; what is kept outliving the run; a reply held for a
   person kept when it is let go; an actor that looks or listens made
   to remember; a model of real weights given what was said before,
