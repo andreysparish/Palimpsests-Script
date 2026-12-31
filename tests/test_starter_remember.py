@@ -116,3 +116,27 @@ def test_init_is_told_to_remember_and_says_who_does(tmp_path: Path, capsys) -> N
     with pytest.raises(SystemExit):
         main(["init", str(tmp_path / "zero"), "--profile", "documents", "--files", "2", "--remember", "0"])
     assert "a run remembers 1 exchange or more" in capsys.readouterr().err
+
+
+def test_what_is_listed_as_able_to_remember_is_what_a_run_can_be_made_from(tmp_path: Path) -> None:
+    # A program that offers the profiles offers remembering by this: it holds for every one of them.
+    # What a profile needs besides its actors is stood in for: it is not what is tried here.
+    beside = tmp_path / "bin"
+    beside.mkdir()
+    for name in ("pscript-journal-text", "pscript-journal-text.exe"):
+        (beside / name).write_text("", encoding="utf-8")
+        (beside / name).chmod(0o755)
+    for told in starter.listed():
+        name, where = told["name"], tmp_path / told["name"]
+        made = {"files": 200, "remember": starter.REMEMBERS} if told["takes_files"] else {"remember": starter.REMEMBERS}
+        if told["remembers"] is None:
+            with pytest.raises(ScriptError):
+                starter.make(where, name, beside=beside, **made)
+            continue
+        assert told["takes_files"], name
+        starter.make(where, name, beside=beside, **made)
+        actor = json.loads((where / "run.json").read_text(encoding="utf-8"))
+        assert told["remembers"] in json.dumps(actor), name
+    # The window asks for as many exchanges as the command does when given no number.
+    page = Path(__file__).resolve().parents[1] / "gui" / "src" / "ui" / "slots.ts"
+    assert f"export const REMEMBERS = {starter.REMEMBERS};" in page.read_text(encoding="utf-8")
