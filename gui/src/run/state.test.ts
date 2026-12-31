@@ -20,6 +20,7 @@ const WANTED: Wanted = {
   n_ctx: null,
   models_for: {},
   files: 200,
+  remember: null,
 };
 
 describe("a run as the page shows it", () => {
