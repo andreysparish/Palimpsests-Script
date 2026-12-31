@@ -21,6 +21,17 @@ from .kernel import Kernel
 from .model import Message, is_converter_name, load_manifest, parse_manifest
 from .policy import StopLevel, check, load_policy, parse_policy
 
+# How many exchanges a run that remembers keeps, unless told: as the starter has it.
+REMEMBERS = 6
+
+
+def _exchanges(said: str) -> int:
+    """How many exchanges a run is to remember, as the command line says it: from 1 up."""
+    count = int(said)
+    if count < 1:
+        raise argparse.ArgumentTypeError("a run remembers 1 exchange or more")
+    return count
+
 
 def _check(args: argparse.Namespace) -> int:
     policy = load_policy(args.policy)
@@ -539,7 +550,18 @@ def _init(args: argparse.Namespace) -> int:
         own[actor] = Path(file)
     known = dict(weights.known_of(given) for given in args.model_digest or [])
     packed = starter.make(
-        Path(args.directory), profile, model, args.n_ctx, beside, eye, ear, own, args.files, known, args.check_models
+        Path(args.directory),
+        profile,
+        model,
+        args.n_ctx,
+        beside,
+        eye,
+        ear,
+        own,
+        args.files,
+        known,
+        args.check_models,
+        args.remember,
     )
     others = "the toy model" if model is None else str(model)
     print(
@@ -550,6 +572,12 @@ def _init(args: argparse.Namespace) -> int:
     if args.files > 1:
         print(
             f"it takes up to {args.files} files, one after another: it ends when it has answered them all, or is asked to"
+        )
+    if args.remember:
+        who = starter.remembering(profile, starter.profiles()[profile])
+        print(
+            f"it remembers: before it answers, {who} is given again what was said before in the run, up to "
+            f"{args.remember} exchange(s) of it, which the kernel keeps on its board"
         )
     if eye is not None:
         print(f"what looks is {eye[0]}, with {eye[1]}")
@@ -728,6 +756,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=1,
         metavar="N",
         help="how many files the run takes in, one after another, in a profile that takes files (1 unless said)",
+    )
+    init_cmd.add_argument(
+        "--remember",
+        type=_exchanges,
+        nargs="?",
+        const=REMEMBERS,
+        default=0,
+        metavar="N",
+        help="have the actor that answers given again what was said before in the run, up to N exchanges of it "
+        f"({REMEMBERS} unless said): each file is answered by itself unless this is said",
     )
     init_cmd.add_argument("--n-ctx", type=int, default=4096, help="how many tokens the model holds at once")
     init_cmd.add_argument(
