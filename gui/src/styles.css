@@ -816,6 +816,11 @@ main:focus {
   cursor: pointer;
 }
 
+/* In a row's column of text it is as wide as its words, so that the space beside them does not work it. */
+.row-text > .toggle {
+  align-self: flex-start;
+}
+
 .toggle input {
   width: 1.1rem;
   height: 1.1rem;
