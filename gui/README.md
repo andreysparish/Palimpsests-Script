@@ -120,7 +120,11 @@ could go wrong. What it can ask of the shell is held to this:
   shell finds it to be. One fetch at a time. Stopped, it leaves
   nothing half-written.
 - A run is made where the shell suggested or the person chose in a
-  dialog, from models of the catalog.
+  dialog, from models of the catalog. Whether it remembers what was
+  said before is the person's to say, with a switch that is off until
+  turned on; the page can ask for it only for a run of several files,
+  of from 1 to 64 exchanges, and `pscript init` refuses it for a
+  profile with no actor that can be made to remember.
 - It names a run by its directory, and the shell opens it only if the
   shell itself made that run (it keeps its own list, `runs.json`, in the
   application's configuration directory), its `run.json` reads as a
