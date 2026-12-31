@@ -18,6 +18,16 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- A run can be made to remember (`pscript init --remember`,
+  `docs/REMEMBERING.md`,
+  `docs/adr/0023-what-was-said-before-kept-on-the-board.md`): the
+  actor that answers is given again what was said before in the run.
+  It is kept by the kernel, on its board, under a rule of the policy
+  that the command writes, and each change and reading of it is in
+  the journal; nothing is carried in the actor's own process from one
+  reply to the next. No kernel is changed. Without `--remember` each
+  file is answered by itself, as before: with it, one file can colour
+  the answers to those after it.
 - The window asks before it closes while a model is being fetched, as
   it does while runs go on, and says what closing costs: the fetch is
   stopped, and a file that has not come whole is not kept. Told to
