@@ -26,6 +26,8 @@ export interface Profile {
   kinds?: Record<string, string>;
   /** Whether a text file is among the files it takes. */
   takes_text?: boolean;
+  /** The actor that can be given again what was said before, in a run made to remember; none if the profile has no such actor. */
+  remembers?: string | null;
 }
 
 /** What a model is for, as its file says. */
@@ -93,6 +95,8 @@ export interface Wanted {
   models_for: Record<string, string>;
   /** How many files the run takes in, one after another; null for one. */
   files: number | null;
+  /** How many exchanges of what was said before the answering actor is given again; null if each file is answered by itself. */
+  remember: number | null;
 }
 
 export interface Places {
