@@ -101,6 +101,14 @@ could go wrong. What it can ask of the shell is held to this:
   models to fetch into. The shell reads that policy through the
   program and never writes it: whoever keeps the computer does. With
   no such file the page shows no way to fetch.
+- Asked to close by its close button while runs go on or a model is
+  being fetched, the window does not close without a word: the page
+  says what closing costs (the runs are asked to end and waited for;
+  the fetch is stopped, and a file that has not come whole is not
+  kept) and the person chooses. Asked again within a minute with the
+  question not answered, the window closes: a page that does not
+  answer cannot hold it open. Told to keep the window open, it asks
+  anew the next time.
 - Before anything is fetched the shell asks the person, in a box of
   its own and in its own words, whether that file from that host is to
   be fetched, with the SHA-256 it is to have. The page cannot answer
