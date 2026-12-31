@@ -7,7 +7,7 @@ import { addModels } from "./Models";
 import { Problem, Said, whyOf, type Why } from "./Problem";
 import { bytes } from "./format";
 import { lastPart } from "./recent";
-import { fitting, picked as pickedInto, slotsOf, wantedOf, type Picks } from "./slots";
+import { fitting, picked as pickedInto, REMEMBERS, slotsOf, type Picks, wantedOf } from "./slots";
 
 interface Props {
   backend: Backend;
@@ -38,6 +38,8 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
   const [picks, setPicks] = useState<Picks>({});
   const [refused, setRefused] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
+  // Whether the run is to remember what was said before: not unless the person says so.
+  const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Why | null>(null);
   const group = useId();
@@ -76,6 +78,8 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
   const pick = (to: string | null) => {
     setName(to);
     setPicks({});
+    // And is not made to remember unless the person says so for it.
+    setRemember(false);
   };
 
   const place = async () => {
@@ -86,7 +90,7 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
     }
   };
 
-  const wanted = wantedOf(profile, directory, picks, models);
+  const wanted = wantedOf(profile, directory, picks, models, remember);
   const problem = "problem" in wanted ? wanted.problem : null;
 
   const make = async (begin: boolean) => {
@@ -231,6 +235,27 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
           ) : (
             <p className="hint">{t("new.models.first")}</p>
           )}
+          {/* A run that can remember is asked whether it should: each file by itself, unless the person says.
+              What it costs is said the same whether on or off, so that it is read before it is turned on. */}
+          {profile?.takes_files && profile.remembers ? (
+            <div className="row remember">
+              <div className="row-text">
+                <label className="toggle" htmlFor={`${group}-remember`}>
+                  <input
+                    id={`${group}-remember`}
+                    type="checkbox"
+                    checked={remember}
+                    aria-describedby={`${group}-remember-hint`}
+                    onChange={(event) => setRemember(event.target.checked)}
+                  />
+                  {t("new.remember.label")}
+                </label>
+                <span className="row-value" id={`${group}-remember-hint`}>
+                  {t("new.remember.hint", { actor: profile.remembers, n: String(REMEMBERS) })}
+                </span>
+              </div>
+            </div>
+          ) : null}
         </li>
 
         <li className={profile ? "step" : "step waiting"}>
