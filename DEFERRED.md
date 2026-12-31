@@ -457,8 +457,13 @@ after the fact.
   some 170 files and more; budgets on what else is counted are not
   fitted; a run the person lets take more files than it was made for
   is not thought of);
-  the window asking before it closes with a fetch going on (it ends
-  the fetch, which keeps nothing); tests of how the page follows a
+  a model whose last piece came as the window went is kept in its
+  place and is not in the catalog (it is added by hand, and fetching
+  it again is refused: it is there); the fetch program can go on for
+  up to a minute after the window is gone, until its host sends more
+  or its wait ends; the window asks before closing when its close
+  button is pressed, and not when it is made to quit some other way;
+  tests of how the page follows a
   fetch, other than in a browser by hand;
   whether a model fits in memory; opening a run the window did not
   make; tests of the page in
@@ -491,7 +496,8 @@ after the fact.
   program an actor is, by its SHA-256, as there is one of its models.
 - **After `pscript fetch`**: the log
   of what was fetched kept as a chained journal and not as lines; a
-  fetch that was cut short taken up where it stopped; a file that asks
+  fetch that was cut short taken up where it stopped (closing the
+  window costs what has come; it asks first, and says so); a file that asks
   for a sign-in; what is fetched looked at as a model's file before it
   is kept (the window's catalogue looks when a file is added to it).
 
