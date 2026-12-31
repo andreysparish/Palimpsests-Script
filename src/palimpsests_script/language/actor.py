@@ -5,7 +5,8 @@ what it was told to say about itself and that message, has it write a reply
 in the form of the schema it sends, and hands the reply to the kernel. Each
 reply is written from those two things alone: nothing of earlier turns is
 kept in the model. What is to be remembered between turns belongs on the
-kernel's board, where it is on the record.
+kernel's board, where it is on the record: an actor told to remember
+(`remembers`, below) has it kept there and is given it again from there.
 
 It is told what to be by a description, a JSON file:
 
@@ -91,6 +92,29 @@ may search that collection, and the kernel records what was asked and
 what was shown; from the first question on, the actor carries what the
 rule says. The model is not asked about what it could not look up.
 
+`remembers`, if there, has the actor given again what was said before in
+the run: `{"area": "said-before"}` names an area of the kernel's board,
+which the policy must let this actor write and read. Before each reply the
+actor asks the kernel for what is kept there, and gives the model the
+latest of it before the message, between two lines that say what it is
+and every line of it beginning with `| `. After each reply the kernel took
+and delivered it has the kernel keep that exchange too: what it was given
+(as far as `heard` letters, 1200 if not said) and what it wrote. As many
+as `exchanges` are kept (6 if not said), within `letters` in all (6000 if
+not said), the earliest going first. If what the model is given is more
+than it holds, it is given one exchange fewer of what was said before,
+the earliest, and so on to none, before less of the things is read; with
+less of the things read it is given again as many as there is then room
+for. How
+many it was given is in the report (`recalled`: replies for which it was
+given some; `given_before`: exchanges in all; `given_less`: replies for
+which it was given fewer than were kept). A reply held for a person is
+not kept: it has not been said. If the policy does not let the actor read
+the area, or write it, that is on the record as refused and counted in
+the report (`not_recalled`, `not_kept`), and the message is answered by
+itself. Nothing of a reply is held by the actor when the reply is done.
+See `recall.py`.
+
 After a message it could write no reply to, or a reply the kernel
 refused to send, an actor takes no more: it ends, with 4, and does not
 wait for an answer to what it did not send.
@@ -112,6 +136,7 @@ from typing import Any, BinaryIO, Protocol
 from ..model import is_digest, is_media_type, is_out_name
 from ..policy import is_collection
 from . import backend as backends
+from . import recall
 from .grammar import Grammar, GrammarError
 from .toy import ToyBackend
 from .writer import CannotWrite, ContextFull, Writer
@@ -221,6 +246,7 @@ _KEYS = {
     "read_at_most": int,
     "writes_out": dict,
     "searches": dict,
+    "remembers": dict,
 }
 _DEFAULTS: dict[str, Any] = {
     "opens_with": None,
@@ -299,6 +325,11 @@ def read_config(text: str) -> dict[str, Any]:
         texts = all(isinstance(asks.get(key), str) and asks.get(key) for key in ("collection", "field"))
         if set(asks) != {"collection", "field"} or not texts or not is_collection(asks["collection"]):
             raise ConfigError('"searches" is a "collection", named as one is, and a "field" of the message')
+    if "remembers" in config:
+        try:
+            config["remembers"] = recall.read_remembers(config["remembers"], MAX_BODY)
+        except recall.RecallError as error:
+            raise ConfigError(str(error)) from error
     out = config.get("writes_out")
     if out is not None:
         texts = all(isinstance(out.get(key), str) for key in ("field", "name", "type"))
@@ -362,6 +393,17 @@ class LanguageActor:
         self._unshown = 0  # how many of them the model was not given, the last time it was given any
         self.not_shown = 0  # passages found that the model was not given, in all
         self.searched = 0  # questions it asked of the run's knowledge and was answered
+        # What was said before, as the kernel gave it for the message being answered: none
+        # if the actor does not remember, or was not given it.
+        self._before: list[dict[str, str]] | None = None
+        self._shown_before = ""  # as much of it as the model is given this time, as it is given
+        self._given = ""  # what the model was given to answer, as it is kept of an exchange
+        self.recalled = 0  # replies for which the model was given some of what was said before
+        self.given_before = 0  # exchanges the model was given again, in all
+        self.given_less = 0  # replies for which it was given fewer than were kept, or none
+        self.not_recalled = 0  # replies before which the kernel would not give what was kept
+        self.kept = 0  # exchanges it had the kernel keep
+        self.not_kept = 0  # and those the kernel would not keep
         self._sent = 0  # how many the kernel took and delivered
         self.written_out = 0  # replies that also left the run as a file
         self.not_written_out = 0  # and those that were to, and did not
@@ -395,7 +437,7 @@ class LanguageActor:
                 if self._clock() >= until:
                     raise GaveUp(f"{op}: paused, and not let go on")
                 self._sleep(ASK_AGAIN_S)
-            elif outcome == "denied" and op in ("send", "put", "file_out", "search"):
+            elif outcome == "denied" and op in ("send", "put", "file_out", "search", "board_read", "board_patch"):
                 raise PermissionError(op)
             elif outcome == "error" and op == "search":
                 raise Unread("the search could not be made")
@@ -428,26 +470,59 @@ class LanguageActor:
 
         `most` is how many letters of the things a message names are read, in all: as many as
         the description says, unless told fewer. `Unread` if one of them cannot be read.
+        What was said before in the run, if the actor has been given it for this message
+        (`_shown_before`), comes after what the actor is and before the message.
         """
         config = self._config
         if message is None:
-            said = config["opens_with"]
+            said = self._given = config["opens_with"]
         else:
             body = json.dumps(message["body"], ensure_ascii=False, separators=(",", ":"), sort_keys=True)
             said = f"[message from {message['from']}, {message['schema']}]\n{body}"
+            self._given = body
             left = config["read_at_most"] if most is None else most
             self._read = self._unshown = 0
             for field, digest in self._named(message):
                 text, more = self._thing(field, digest, left)
                 left -= len(text)
                 self._read += len(text)
+                self._given += f"\n{text}"
                 noted = ", and there is more of it that was not read" if more else ""
                 where = json.dumps(field, ensure_ascii=False)
                 said += f"\n[the thing {digest}, in {where}, as text{noted}]\n{text}\n[the thing {digest} ends]"
             said += self._passages(left)
         # With several to send to, what is written next may be for another than the one who wrote.
         asked = "reply to" if len(self._to) == 1 else "write to"
-        return f"{config['system']}\n\n{said}\n\n[{asked} {self.to()}, {config['schema']}]\n"
+        earlier = f"{self._shown_before}\n\n" if self._shown_before else ""
+        return f"{config['system']}\n\n{earlier}{said}\n\n[{asked} {self.to()}, {config['schema']}]\n"
+
+    def _recall(self) -> list[dict[str, str]] | None:
+        """What was said before, if this actor remembers and the kernel gives it: asked once for each message."""
+        told = self._config.get("remembers")
+        if told is None:
+            return None
+        try:
+            before = recall.kept(self._ask("board_read", area=told["area"], key=recall.KEY))
+        except PermissionError:
+            # Refused, and on the record as refused: the message is answered by itself.
+            self.not_recalled += 1
+            return None
+        if before is None:
+            raise Ended(f"board_read: what is kept in {told['area']!r} is not what was said before")
+        return before
+
+    def _keep(self, body: dict[str, Any]) -> None:
+        """Have the kernel keep what was just said, with what was said before it."""
+        told = self._config.get("remembers")
+        if told is None or self._before is None:
+            return
+        now = recall.with_new(self._before, self._given, recall.said_of(body), told)
+        try:
+            self._ask("board_patch", area=told["area"], patch=recall.patch(now))
+        except PermissionError:
+            self.not_kept += 1
+            return
+        self.kept += 1
 
     def _passages(self, left: int) -> str:
         """What was found for the message, as the model is given it: as much as `left` letters allow.
@@ -566,6 +641,18 @@ class LanguageActor:
         return self._to[self._replies % len(self._to)]
 
     def turn(self, message: dict[str, Any] | None) -> bool:
+        """Answer a message, or speak first. Nothing of it is held when it is done.
+
+        What was said before, what was given and what was written are this reply's: they
+        are let go of whatever becomes of it, so that the next reply has of an earlier one
+        only what the kernel gives it.
+        """
+        try:
+            return self._turn(message)
+        finally:
+            self._before, self._given, self._shown_before = None, "", ""
+
+    def _turn(self, message: dict[str, Any] | None) -> bool:
         """Write one reply and send it. Whether the kernel took it.
 
         A message that is more than the model holds, or that the model has
@@ -584,19 +671,38 @@ class LanguageActor:
             self.unanswered += 1
             self.last_unanswered = f"{type(error).__name__}: {error}"
             return False
+        self._before = self._recall()
+        # How many of the latest exchanges the model is given: all that are kept, and one fewer
+        # each time it holds no more.
+        latest = len(self._before or [])
         while True:
             asked = ""
             try:
                 self._writer.reset()
+                before = recall.shown(self._before or [], latest)
+                self._shown_before = before
                 asked = self.prompt(message, most)
                 self._writer.give(asked)
+                if latest > 0 and self._writer.room() < self._config["max_tokens"]:
+                    # With so much of what was said before there is no room left to write in:
+                    # without the earliest exchange of it. Found before any pass over the model.
+                    latest -= 1
+                    continue
                 text = self._writer.write(self._grammar, self._config["max_tokens"])
                 break
             except ContextFull as error:
-                # More than the model holds: with less of the things read, if any of them was.
+                # More than the model holds: without the earliest exchange it was given of what
+                # was said before, one at a time, and then with none of it, before less of the
+                # things is read.
+                if asked and latest > 0:
+                    latest -= 1
+                    continue
+                # With less of the things read, if any of them was.
                 # Half of what was read of them, and not less than a little: then it is given up.
                 if asked and self._read > LEAST_READ:
                     most = max(LEAST_READ, min(most, self._read) // 2)
+                    # With less of the things read there may be room for what was said before.
+                    latest = len(self._before or [])
                     continue
                 failed: Exception = error
             except (CannotWrite, Unread) as error:
@@ -608,6 +714,11 @@ class LanguageActor:
             return False
         self._replies += 1
         self.not_shown += self._unshown
+        if self._before:
+            # What the model was given of it for the reply it wrote.
+            self.recalled += latest > 0
+            self.given_before += latest
+            self.given_less += latest < len(self._before)
         body = json.loads(text)
         try:
             held = self._ask("send", to=to, schema=self._config["schema"], body=body)
@@ -620,7 +731,10 @@ class LanguageActor:
             # Held for a person to let through or not: it has not been sent, and is not written out.
             return True
         self._sent += 1
+        # Written out before it is kept: a reply that was sent is not left unwritten because
+        # the board would not take it.
         self._write_out(body)
+        self._keep(body)
         return True
 
     def run(self) -> None:
@@ -686,6 +800,8 @@ def describe(path: Path) -> dict[str, Any]:
         facts["writes_out"] = config["writes_out"]
     if "searches" in config:
         facts["searches"] = {**config["searches"], "at_most": config["read_at_most"]}
+    if "remembers" in config:
+        facts["remembers"] = config["remembers"]
     return facts
 
 
@@ -827,6 +943,12 @@ def main(argv: list[str] | None = None) -> int:
         "held_out": actor.held_out,
         "searched": actor.searched,
         "not_shown": actor.not_shown,
+        "recalled": actor.recalled,
+        "given_before": actor.given_before,
+        "given_less": actor.given_less,
+        "not_recalled": actor.not_recalled,
+        "kept": actor.kept,
+        "not_kept": actor.not_kept,
         "model_loaded_s": loaded,
         "read_at_once": config["read_at_once"],
         "passes": timings(actor),
