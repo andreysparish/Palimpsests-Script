@@ -151,6 +151,14 @@ export function isFailed(error: unknown): error is Failed {
 
 /** Which kind of file a person is asked to choose. */
 
+/** Why the window asks before it closes: what would be cut short. */
+export interface CloseAsked {
+  /** How many runs are going on. */
+  runs: number;
+  /** Whether a model is being fetched. */
+  fetching: boolean;
+}
+
 /** Everything the page asks of the shell. */
 export interface Backend {
   /** Whether this is the window, or a page shown without one (a stand-in for trying it). */
@@ -202,8 +210,10 @@ export interface Backend {
   verify(directory: string): Promise<string>;
   /** Files held over the window, and dropped on it. Returns how to stop being told. */
   onDrop(dropped: () => void, over: (is: boolean) => void): () => void;
-  /** The window was asked to close while runs go on. Returns how to stop being told. */
-  onCloseAsked(asked: () => void): () => void;
-  /** Close the window though runs go on: they are asked to end first. */
+  /** The window was asked to close while runs go on or a model is being fetched. Returns how to stop being told. */
+  onCloseAsked(asked: (why: CloseAsked) => void): () => void;
+  /** Close the window though runs go on or a model is being fetched: the runs are asked to end first, the fetch is stopped. */
   closeAnyway(): Promise<void>;
+  /** The person said to keep the window open: asked to close again, the window asks again. */
+  keepOpen(): Promise<void>;
 }
