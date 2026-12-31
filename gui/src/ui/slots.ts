@@ -62,6 +62,8 @@ export function picked(profile: Profile, picks: Picks, key: string, file: string
 
 /** How many files a run made here takes before it ends by itself. */
 export const FILES = 200;
+/** How many exchanges of what was said before a run made to remember gives its answering actor again. */
+export const REMEMBERS = 6;
 
 /** How many tokens a run's models are asked to hold at once, unless told otherwise. */
 const HOLDS = 4096;
@@ -72,7 +74,13 @@ export function fitting(slot: Slot, models: Model[]): Model[] {
 }
 
 /** What is asked of `pscript init`, or which sentence says why it cannot be yet. */
-export function wantedOf(profile: Profile | null, directory: string, picks: Picks, models: Model[]): Wanted | { problem: string } {
+export function wantedOf(
+  profile: Profile | null,
+  directory: string,
+  picks: Picks,
+  models: Model[],
+  remember = false,
+): Wanted | { problem: string } {
   if (!profile) return { problem: "new.problem.profile" };
   if (directory.trim() === "") return { problem: "new.problem.place" };
   const slots = slotsOf(profile);
@@ -102,6 +110,8 @@ export function wantedOf(profile: Profile | null, directory: string, picks: Pick
     models_for: own,
     // A run that takes files takes them one after another, as a conversation goes, until it is ended.
     files: profile.takes_files ? FILES : null,
+    // Only a profile with an actor that can be given it again, in a run that takes more than one file.
+    remember: remember && profile.takes_files && profile.remembers ? REMEMBERS : null,
   };
 }
 
