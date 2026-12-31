@@ -219,6 +219,16 @@ def _takes_text(policy: str) -> bool:
     return any("text/markdown" in (kinds if isinstance(kinds, list) else [kinds]) for kinds in types)
 
 
+def _remembers(profile: str, about: dict) -> str | None:
+    """Who in a profile can be made to remember, if anyone can: it takes files, and one answers them in writing."""
+    if "things" not in about.get("run", {}):
+        return None
+    try:
+        return remembering(profile, about)
+    except ScriptError:
+        return None
+
+
 def listed() -> list[dict]:
     """The profiles there are, as what a program that offers them shows: one table each, in the order of their names.
 
@@ -226,8 +236,10 @@ def listed() -> list[dict]:
     `actors`, their names; `takes_files`, whether files are put in and written out;
     `models`, which kinds of model its actors can be given: one that writes
     (`language`), one that takes pictures (`vision`), one that writes down speech
-    (`speech`); `kinds`, which of those each actor is given, by its name; and
-    `takes_text`, whether a text file is among the files it takes.
+    (`speech`); `kinds`, which of those each actor is given, by its name;
+    `takes_text`, whether a text file is among the files it takes; and
+    `remembers`, the actor that can be given again what was said before in a
+    run made to remember, or nothing if the profile has none such.
     """
     kind = {LANGUAGE: "language", EYE: "vision", EAR: "speech"}
     told = []
@@ -243,6 +255,7 @@ def listed() -> list[dict]:
                 "models": {"language": LANGUAGE in modules, "vision": EYE in modules, "speech": EAR in modules},
                 "kinds": {actor["id"]: kind.get(actor.get("module", LANGUAGE), "") for actor in about["actor"]},
                 "takes_text": _takes_text(about["policy"]),
+                "remembers": _remembers(name, about),
             }
         )
     return told
