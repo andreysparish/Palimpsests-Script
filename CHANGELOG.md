@@ -18,6 +18,10 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- The window asks before it closes while a model is being fetched, as
+  it does while runs go on, and says what closing costs: the fetch is
+  stopped, and a file that has not come whole is not kept. Told to
+  keep the window open, it asks again the next time, however soon.
 - A run made to take several files (`pscript init --files N`) has
   budgets that fit as many, written into its `policy.toml` with the
   reason beside each: before, such a run was paused after about
