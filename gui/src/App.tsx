@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { Backend, Model, Profile, Tools } from "./backend/types";
+import type { Backend, CloseAsked, Model, Profile, Tools } from "./backend/types";
 import { t, useLocale, verbatim } from "./i18n";
 import { after, asked, endedWell, fresh, type Run } from "./run/state";
 import { About } from "./ui/About";
@@ -35,8 +35,8 @@ export default function App({ backend }: { backend: Backend }) {
   const [notBegun, setNotBegun] = useState<Record<string, Why>>({});
   // A new run's page is made anew once its run is made: until then what was chosen in it is kept.
   const [wizard, setWizard] = useState(0);
-  // The window was asked to close while runs go on.
-  const [closing, setClosing] = useState<"asked" | "closing" | null>(null);
+  // Asked to close with something going on: what it is, and whether the person has said to close.
+  const [closing, setClosing] = useState<{ why: CloseAsked; going: boolean } | null>(null);
   const [recent, setRecent] = useState<Recent[]>(() => readRecent());
   const [view, setView] = useState<View>({ is: "new" });
   // Every run this window has begun, by its directory: kept while another page is looked at.
@@ -98,7 +98,15 @@ export default function App({ backend }: { backend: Backend }) {
     }
   }, [view]);
 
-  useEffect(() => backend.onCloseAsked(() => setClosing("asked")), [backend]);
+  // Asked again while the runs are being ended, it goes on ending them.
+  useEffect(
+    () => backend.onCloseAsked((why) => setClosing((now) => (now?.going ? now : { why, going: false }))),
+    [backend],
+  );
+  const keepOpen = () => {
+    setClosing(null);
+    void backend.keepOpen().catch(() => undefined);
+  };
   // The catalog is told again when a model's file has been read whole.
   useEffect(() => backend.onModels(setModels), [backend]);
 
@@ -296,29 +304,42 @@ export default function App({ backend }: { backend: Backend }) {
 
       {closing ? (
         <Dialog
-          title={t("close.title")}
-          onClose={() => (closing === "asked" ? setClosing(null) : undefined)}
+          title={t(closing.why.runs > 0 ? (closing.why.fetching ? "close.title.both" : "close.title") : "close.title.fetch")}
+          describedBy="close-what"
+          onClose={() => (closing.going ? undefined : keepOpen())}
           actions={
             <>
-              <button type="button" autoFocus disabled={closing === "closing"} onClick={() => setClosing(null)}>
+              <button type="button" autoFocus disabled={closing.going} onClick={keepOpen}>
                 {t("close.cancel")}
               </button>
               <button
                 type="button"
                 className="danger"
-                disabled={closing === "closing"}
+                disabled={closing.going}
                 onClick={() => {
-                  setClosing("closing");
+                  setClosing({ ...closing, going: true });
                   void backend.closeAnyway().catch(() => setClosing(null));
                 }}
               >
-                {closing === "closing" ? t("close.closing") : t("close.confirm")}
+                {closing.why.runs > 0
+                  ? t(closing.going ? "close.closing" : "close.confirm")
+                  : t(closing.going ? "close.closing.fetch" : "close.confirm.fetch")}
               </button>
             </>
           }
         >
-          <p>{t("close.what")}</p>
-          <p className="hint">{t("close.left")}</p>
+          <div id="close-what">
+            {closing.why.runs > 0 ? (
+              <>
+                <p>{t("close.what")}</p>
+                <p className="hint">{t("close.left")}</p>
+              </>
+            ) : null}
+            {/* A fetch that ended while the question stood is no longer there to lose. */}
+            {closing.why.fetching ? (
+              <p id="close-fetch">{t(fetching.going ? "close.fetch" : "close.fetch.ended")}</p>
+            ) : null}
+          </div>
         </Dialog>
       ) : null}
     </div>
