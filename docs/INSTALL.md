@@ -53,7 +53,8 @@ model, after `pip install ".[native]"`; `--model-for author=/path/to/other.gguf`
 actor that writes a model of its own, and may be given for several. `--files 20`, in a
 profile that takes files, makes a run that takes up to twenty, one after another: it ends when it has answered
 them all, or when it is asked to (`touch my-run/watch/end`). The budgets of such a run's
-policy are made to fit as many files (below). Without `--start` it says how to
+policy are made to fit as many files (below). `--remember` makes it a conversation: the
+model is given again what was said before (`docs/REMEMBERING.md`). Without `--start` it says how to
 begin the run. Or, from the examples:
 
 ```
