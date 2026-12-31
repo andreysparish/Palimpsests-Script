@@ -602,7 +602,17 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
     told = {profile["name"]: profile for profile in json.loads(printed)["profiles"]}
     assert sorted(told) == sorted(starter.profiles())
     for name, profile in told.items():
-        assert set(profile) == {"name", "about", "then", "actors", "takes_files", "models", "kinds", "takes_text"}, name
+        assert set(profile) == {
+            "name",
+            "about",
+            "then",
+            "actors",
+            "takes_files",
+            "models",
+            "kinds",
+            "takes_text",
+            "remembers",
+        }, name
         assert sorted(profile["kinds"]) == sorted(profile["actors"]), name
         assert profile["about"] == starter.profiles()[name]["about"] and profile["actors"], name
         assert set(profile["models"]) == {"language", "vision", "speech"}, name
@@ -614,5 +624,10 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
     assert told["sound"]["kinds"] == {"ear": "speech", "writer": "language"}
     # A text file is among what the documents profile takes, and not among what the others do.
     assert [name for name, profile in told.items() if profile["takes_text"]] == ["documents"]
+    # Who can be given again what was said before, in a run made to remember: where one answers in writing.
+    assert {name: profile["remembers"] for name, profile in told.items() if profile["remembers"]} == {
+        "documents": "reader",
+        "investigation": "analyst",
+    }
     assert told["pictures"]["kinds"] == {"eye": "vision", "writer": "language"}
     assert told["documents"]["takes_files"] and not told["pair"]["takes_files"] and told["pair"]["then"] == ""
