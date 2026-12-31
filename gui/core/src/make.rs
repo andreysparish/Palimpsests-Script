@@ -36,6 +36,9 @@ pub struct Profile {
     /// Whether a text file is among the files it takes.
     #[serde(default)]
     pub takes_text: bool,
+    /// The actor that can be given again what was said before, in a run made to remember.
+    #[serde(default)]
+    pub remembers: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -111,6 +114,10 @@ pub struct Wanted {
     /// How many files the run takes in, one after another. None: one.
     #[serde(default)]
     pub files: Option<u32>,
+    /// How many exchanges of what was said before the answering actor is given again. None:
+    /// each file is answered by itself.
+    #[serde(default)]
+    pub remember: Option<u32>,
 }
 
 impl Wanted {
@@ -237,6 +244,22 @@ pub fn arguments(
         }
         args.push("--files".into());
         args.push(files.to_string().into());
+    }
+    if let Some(remember) = wanted.remember {
+        if !(1..=64).contains(&remember) {
+            return Err(Failed::new(
+                "make",
+                "a run remembers from 1 to 64 exchanges",
+            ));
+        }
+        if wanted.files.is_none_or(|files| files < 2) {
+            return Err(Failed::new(
+                "make",
+                "a run that takes one file has nothing said before it to remember",
+            ));
+        }
+        args.push("--remember".into());
+        args.push(remember.to_string().into());
     }
     if let Some(n_ctx) = wanted.n_ctx {
         if !(256..=10_000_000).contains(&n_ctx) {
@@ -616,6 +639,64 @@ mod tests {
         assert_eq!(
             (digests(&now), unread(&wanted, &now)),
             (0, model.bytes + 100)
+        );
+    }
+
+    #[test]
+    fn a_run_is_made_to_remember_only_if_it_takes_several_files() {
+        let many = Wanted {
+            profile: "documents".into(),
+            files: Some(200),
+            remember: Some(6),
+            ..wanted()
+        };
+        let said = told(&many);
+        let at = said.iter().position(|arg| arg == "--remember").unwrap();
+        assert_eq!(said[at + 1], "6");
+        assert!(!told(&Wanted {
+            remember: None,
+            ..many.clone()
+        })
+        .contains(&"--remember".to_string()));
+        let run = root("bin/pscript-run");
+        let asked = |files, remember| {
+            arguments(
+                &Wanted {
+                    files,
+                    remember: Some(remember),
+                    ..many.clone()
+                },
+                &run,
+                &[],
+            )
+        };
+        for (files, remember, why) in [
+            (None, 6, "nothing said before it"),
+            (Some(1), 6, "nothing said before it"),
+            (Some(200), 0, "from 1 to 64"),
+            (Some(200), 65, "from 1 to 64"),
+        ] {
+            let refused = asked(files, remember).unwrap_err().why;
+            assert!(refused.contains(why), "{files:?} {remember}: {refused}");
+        }
+        for (files, remember) in [(Some(2), 1), (Some(1000), 64)] {
+            assert!(asked(files, remember).is_ok(), "{files:?} {remember}");
+        }
+        // What an earlier page asks for says nothing of remembering, and is taken.
+        let old = r#"{"directory":"/r","profile":"documents","model":null,"vision_model":null,
+            "mmproj":null,"speech_model":null,"n_ctx":null}"#;
+        assert_eq!(serde_json::from_str::<Wanted>(old).unwrap().remember, None);
+        // And a profile listed by an earlier pscript is one that cannot be made to remember.
+        let listed = r#"{"profiles":[{"name":"p","about":"","then":"","actors":["a"],"takes_files":true,
+            "models":{"language":true,"vision":false,"speech":false}}]}"#;
+        assert_eq!(read_profiles(listed).unwrap()[0].remembers, None);
+        let listed = listed.replace(
+            r#""takes_files":true,"#,
+            r#""takes_files":true,"remembers":"a","#,
+        );
+        assert_eq!(
+            read_profiles(&listed).unwrap()[0].remembers.as_deref(),
+            Some("a")
         );
     }
 }
