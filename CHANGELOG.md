@@ -18,6 +18,12 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- The window says what a session may do: on its page, the rules of the
+  policy it carries, in words under headings (who may say what to
+  whom, what comes in and goes out as files, what waits for a person,
+  what is kept between answers, what stops whom). `pscript rules
+  run.json` gives the policy a packed run carries, rule by rule, as
+  JSON for a program to show, named by the digest the kernel prints.
 - A run can be made to ask before it writes out (`pscript init
   --ask-before-out`, with `--files` of 2 or more; in the window, a
   switch where a session is made, off until turned on): every file an
