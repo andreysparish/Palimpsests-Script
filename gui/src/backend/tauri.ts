@@ -89,6 +89,8 @@ export const tauri: Backend = {
   askToEnd: (directory) => invoke("ask_to_end", { directory }),
   setGoing: (directory) => invoke("set_going", { directory }),
   rules: (directory) => invoke<Rules>("rules_of", { directory }),
+  rulesOfProfile: ({ profile, files, remember, ask_out }) =>
+    invoke<Rules>("rules_of_profile", { profile, files, remember, askOut: ask_out }),
   held: (directory) => invoke<HeldListed>("held_listed", { directory }),
   answerHeld: (directory, name, how) => invoke("held_answer", { directory, name, how }),
   fullStop: (directory) => invoke("full_stop", { directory }),
