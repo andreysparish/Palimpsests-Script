@@ -36,6 +36,8 @@ pub struct Places {
     /// Where files are put in and written out, if the run takes files.
     pub files_in: Option<PathBuf>,
     pub files_out: Option<PathBuf>,
+    /// Where the run shows what it holds for a person, if it shows it anywhere.
+    pub held: Option<PathBuf>,
     pub actors: Vec<String>,
 }
 
@@ -110,6 +112,9 @@ pub fn places(directory: &Path) -> Result<Places, Failed> {
     let things = named("things")
         .map(|things| under(directory, things, "its things"))
         .transpose()?;
+    let held = named("held")
+        .map(|held| under(directory, held, "what it holds"))
+        .transpose()?;
     let actors = run
         .get("actors")
         .and_then(Value::as_array)
@@ -131,6 +136,7 @@ pub fn places(directory: &Path) -> Result<Places, Failed> {
         things.as_ref(),
         files_in.as_ref(),
         files_out.as_ref(),
+        held.as_ref(),
     ];
     if named
         .into_iter()
@@ -150,6 +156,7 @@ pub fn places(directory: &Path) -> Result<Places, Failed> {
         watch,
         files_in,
         files_out,
+        held,
         actors,
     })
 }
