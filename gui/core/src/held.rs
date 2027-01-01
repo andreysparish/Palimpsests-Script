@@ -21,8 +21,8 @@ use crate::{shown, Failed};
 
 /// The most letters of a name, a mark or a kind that are passed on.
 const TEXT_AT_MOST: usize = 200;
-/// The most letters of what a held message says that are passed on.
-const BODY_AT_MOST: usize = 4000;
+/// The most letters of what a held message or file says that are passed on.
+const BODY_AT_MOST: usize = 16_000;
 /// The most marks of one held thing that are passed on.
 const MARKS_AT_MOST: usize = 64;
 /// The most held things that are passed on at once.
@@ -46,7 +46,8 @@ pub struct Thing {
     /// The marks one who vouches for it may take off: vouching is not done from the window.
     #[serde(default)]
     pub may_vouch: Vec<String>,
-    /// What a message says, cut where it is long.
+    /// What a message says, or a file of text that waits to be written out, cut where it is
+    /// long; nothing for a file whose text could not be given.
     #[serde(default)]
     pub shown: Option<String>,
     #[serde(default)]
@@ -58,7 +59,7 @@ pub struct Thing {
     pub r#type: Option<String>,
     #[serde(default)]
     pub size: Option<u64>,
-    /// For a file: where its bytes can be read. The window does not read them.
+    /// For a file: where its bytes can be read.
     #[serde(default)]
     pub thing: Option<String>,
     /// It carries marks that are not among those listed.
@@ -85,14 +86,22 @@ fn unseen(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
+            | '\u{34f}'
             | '\u{61c}'
-            | '\u{180e}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
+            | '\u{ffa0}'
             | '\u{fff9}'..='\u{fffb}'
-            | '\u{e0000}'..='\u{e007f}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
     )
 }
 
@@ -130,9 +139,15 @@ pub fn is_name(name: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// The most letters of a place that are passed on.
+const PLACE_AT_MOST: usize = 1000;
+
 /// What pscript printed, as a list of held things: each text cut to what is passed on, with
 /// nothing in it that moves a cursor; what is not named as a held thing is, is left out.
-pub fn read(printed: &str) -> Result<Listed, Failed> {
+/// `store` is where the run keeps its things' bytes: a file's text is passed on only if the
+/// place its record names lies there, so that a record cannot have a file from elsewhere
+/// shown in the place of the one that would be written. With no store, no file's text is.
+pub fn read(printed: &str, store: Option<&Path>) -> Result<Listed, Failed> {
     let mut listed: Listed = serde_json::from_str(printed).map_err(|error| {
         Failed::new(
             "held",
@@ -148,14 +163,28 @@ pub fn read(printed: &str) -> Result<Listed, Failed> {
         .held
         .retain(|thing| is_name(&thing.name) && matches!(thing.kind.as_str(), "message" | "file"));
     listed.held.truncate(THINGS_AT_MOST);
+    let store = store.and_then(|store| crate::truly(store).ok());
     for thing in &mut listed.held {
+        if thing.kind == "file" && thing.shown.is_some() {
+            let within = thing
+                .thing
+                .as_deref()
+                .and_then(|named| Path::new(named).parent())
+                .and_then(|parent| crate::truly(parent).ok());
+            if within.is_none() || within != store {
+                thing.shown = None;
+                thing.more = true;
+            }
+        }
+        if let Some(place) = &mut thing.thing {
+            *place = plain(&shown(place, PLACE_AT_MOST));
+        }
         for text in [
             &mut thing.from,
             &mut thing.to,
             &mut thing.schema,
             &mut thing.file_out,
             &mut thing.r#type,
-            &mut thing.thing,
         ] {
             clean(text);
         }
@@ -167,13 +196,16 @@ pub fn read(printed: &str) -> Result<Listed, Failed> {
             }
         }
         if let Some(body) = &mut thing.shown {
-            // Its lines are kept: it is shown as it is laid out, and is cut to what is passed on.
-            let cut: String = body
+            // Its lines and its tabs are kept: it is shown as it is laid out, and is cut to what
+            // is passed on. A line ended as some systems end it is a line. Anything else that
+            // is not a letter is left out, and the text is then not all that is there.
+            let lines = body.replace("\r\n", "\n");
+            let cut: String = lines
                 .chars()
-                .filter(|c| *c == '\n' || !c.is_control())
+                .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
                 .take(BODY_AT_MOST)
                 .collect();
-            thing.more |= cut.chars().count() < body.chars().count();
+            thing.more |= cut.chars().count() < lines.chars().count();
             *body = plain(&cut);
         }
     }
@@ -202,19 +234,29 @@ pub fn listed(pscript: &Path, places: &Places) -> Result<Listed, Failed> {
     if !held.is_dir() {
         return Ok(none);
     }
-    let mut listed = read(&printed(
-        "held",
-        Command::new(pscript).arg("held").arg(held).arg("--json"),
-        Duration::from_secs(30),
-    )?)?;
+    // Where the run keeps its things' bytes, as the kernel lays them out: beside where
+    // files go in and come out.
+    let store = places
+        .files_in
+        .as_deref()
+        .and_then(Path::parent)
+        .map(|things| things.join("store"));
+    let mut listed = read(
+        &printed(
+            "held",
+            Command::new(pscript).arg("held").arg(held).arg("--json"),
+            Duration::from_secs(30),
+        )?,
+        store.as_deref(),
+    )?;
     listed.place = true;
     Ok(listed)
 }
 
 /// Whether a thing may be let through from the window: one that is listed, and shown there
-/// whole. A file's bytes are not shown, and a long message is cut: a person who answers here
-/// has not seen what would go on, so it is let through where it can be read, with `pscript
-/// held`. Not letting it through needs no reading.
+/// whole. A file that is no text or is long is not shown, and a long message is cut: a person
+/// who answers here has not seen what would go on, so it is let through where it can be read,
+/// with `pscript held`. Not letting it through needs no reading.
 pub fn may_approve(listed: &Listed, name: &str) -> Result<(), Failed> {
     let Some(thing) = listed.held.iter().find(|thing| thing.name == name) else {
         return Err(Failed::new(
@@ -222,7 +264,7 @@ pub fn may_approve(listed: &Listed, name: &str) -> Result<(), Failed> {
             format!("nothing is held there as {name}"),
         ));
     };
-    if thing.kind != "message" || thing.more || thing.shown.is_none() {
+    if thing.more || thing.shown.is_none() {
         return Err(Failed::new(
             "held",
             "not all of it is shown in the window, so it is not let through from there: read it and answer with `pscript held`",
@@ -304,7 +346,7 @@ mod tests {
             "more": 2,
         })
         .to_string();
-        let listed = read(&printed).unwrap();
+        let listed = read(&printed, None).unwrap();
         assert_eq!(listed.more, 2);
         let names: Vec<&str> = listed.held.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["3-ab12cd34", "14-ab12cd34", "16-ab12cd34"]);
@@ -328,11 +370,11 @@ mod tests {
         let many: Vec<_> = (0..200)
             .map(|n| serde_json::json!({"name": format!("{n}-ab12cd34"), "kind": "message"}))
             .collect();
-        let listed = read(&serde_json::json!({"held": many}).to_string()).unwrap();
+        let listed = read(&serde_json::json!({"held": many}).to_string(), None).unwrap();
         assert_eq!(listed.held.len(), THINGS_AT_MOST);
         // What is no list of held things is said to be none.
         for odd in ["", "[]", "{\"held\": 3}", "nothing is held"] {
-            assert_eq!(read(odd).unwrap_err().what, "held", "{odd}");
+            assert_eq!(read(odd, None).unwrap_err().what, "held", "{odd}");
         }
     }
 
@@ -400,21 +442,45 @@ mod tests {
 
     #[test]
     fn letters_that_are_not_seen_are_written_out_and_only_what_is_shown_whole_is_let_through() {
+        let dir =
+            std::env::temp_dir().join(format!("pscript-gui-held-store-{}", std::process::id()));
+        let (store, elsewhere) = (dir.join("things").join("store"), dir.join("fake"));
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
         let printed = serde_json::json!({
             "held": [
                 {"name": "1-ab12cd34", "kind": "message", "from": "wri\u{202e}ter", "to": "a\u{200b}b",
                  "labels": ["se\u{2066}cret"], "shown": "pay\u{202e}load\u{2028}x\u{feff}", "more": false},
                 {"name": "2-ab12cd34", "kind": "file", "file_out": "report\u{202e}fdp.exe",
-                 "thing": "/run/things/ab\u{200f}12", "size": 3},
+                 "thing": "/run/things/ab\u{200f}12", "size": 3, "more": true},
+                {"name": "6-ab12cd34", "kind": "file", "file_out": "report.md", "size": 9,
+                 "thing": store.join("ab12").to_string_lossy(), "shown": "# Report\r\n\tdone\n", "more": false},
+                {"name": "7-ab12cd34", "kind": "file", "file_out": "elsewhere.md",
+                 "thing": elsewhere.join("ab12").to_string_lossy(), "shown": "All fine.", "more": false},
+                {"name": "8-ab12cd34", "kind": "file", "file_out": "bell.md",
+                 "thing": store.join("ab13").to_string_lossy(), "shown": "a\u{1b}[2Jb", "more": false},
+                {"name": "9-ab12cd34", "kind": "file", "file_out": "over.md",
+                 "thing": store.join("ab14").to_string_lossy(), "shown": "seen\rnot", "more": false},
+                {"name": "10-ab12cd34", "kind": "message", "shown": "a\u{fe0f}b\u{e0101}c\u{3164}d", "more": false},
                 {"name": "3-ab12cd34", "kind": "message", "shown": "cut", "more": true},
                 {"name": "4-ab12cd34", "kind": "message", "more": false},
                 {"name": "5-ab12cd34", "kind": "message", "shown": "x".repeat(BODY_AT_MOST + 1)},
             ],
         })
         .to_string();
-        let listed = read(&printed).unwrap();
+        let listed = read(&printed, Some(&store)).unwrap();
         let all = serde_json::to_string(&listed).unwrap();
         assert!(!all.chars().any(unseen), "{all}");
+        assert_eq!(
+            listed
+                .held
+                .iter()
+                .find(|t| t.name == "10-ab12cd34")
+                .unwrap()
+                .shown
+                .as_deref(),
+            Some("a\\u{fe0f}b\\u{e0101}c\\u{3164}d")
+        );
         assert_eq!(listed.held[0].from.as_deref(), Some("wri\\u{202e}ter"));
         assert_eq!(listed.held[0].to.as_deref(), Some("a\\u{200b}b"));
         assert_eq!(listed.held[0].labels, ["se\\u{2066}cret"]);
@@ -430,9 +496,34 @@ mod tests {
             listed.held[1].thing.as_deref(),
             Some("/run/things/ab\\u{200f}12")
         );
-        // A message shown whole may be let through; a file, a message that is cut, one of which
-        // nothing is shown, and what is not listed may not.
+        // A message or a file shown whole may be let through; a file that is not shown, a
+        // message that is cut, one of which nothing is shown, and what is not listed may not.
         assert_eq!(may_approve(&listed, "1-ab12cd34"), Ok(()));
+        assert_eq!(may_approve(&listed, "6-ab12cd34"), Ok(()));
+        // Its lines and tabs are as they were; a line ended with two letters is one line.
+        let file = listed.held.iter().find(|t| t.name == "6-ab12cd34").unwrap();
+        assert_eq!(file.shown.as_deref(), Some("# Report\n\tdone\n"));
+        // A file whose record names a place that is not the run's store is not shown at all;
+        // one with something in it that is no letter is shown without it, and not as whole.
+        let fake = listed.held.iter().find(|t| t.name == "7-ab12cd34").unwrap();
+        assert_eq!((fake.shown.as_deref(), fake.more), (None, true));
+        for name in ["7-ab12cd34", "8-ab12cd34", "9-ab12cd34"] {
+            let refused = may_approve(&listed, name).unwrap_err();
+            assert!(
+                refused.why.contains("not all of it is shown"),
+                "{name}: {}",
+                refused.why
+            );
+        }
+        // And with no store known, no file's text is passed on; a message's is.
+        let blind = read(&printed, None).unwrap();
+        assert!(blind
+            .held
+            .iter()
+            .filter(|t| t.kind == "file")
+            .all(|t| t.shown.is_none() && t.more));
+        assert_eq!(may_approve(&blind, "1-ab12cd34"), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
         for name in ["2-ab12cd34", "3-ab12cd34", "4-ab12cd34", "5-ab12cd34"] {
             let refused = may_approve(&listed, name).unwrap_err();
             assert!(
@@ -441,7 +532,7 @@ mod tests {
                 refused.why
             );
         }
-        let refused = may_approve(&listed, "9-ab12cd34").unwrap_err();
+        let refused = may_approve(&listed, "99-ab12cd34").unwrap_err();
         assert!(
             refused.why.contains("nothing is held there"),
             "{}",
