@@ -173,7 +173,14 @@ could go wrong. What it can ask of the shell is held to this:
   rules of a kind than two hundred, or a rule more names than
   sixty-four, the rest are left out and the page says at the top that
   not all is shown. Nothing is decided by it, in the shell or the
-  page, and nothing in the window changes a policy.
+  page, and nothing in the window changes a policy. The same is
+  shown where a session is made, before it is made: the rules a run
+  of the chosen profile would carry, for as many files as the window
+  makes runs for, remembering or not and asking before it writes out
+  or not as is asked there (`pscript rules --profile`). The page
+  names a profile by its name alone, which the shell holds to small
+  letters, figures and hyphens; nothing is made and no place on the
+  disk is named.
 - It names a run by its directory, and the shell opens it only if the
   shell itself made that run (it keeps its own list, `runs.json`, in the
   application's configuration directory), its `run.json` reads as a
