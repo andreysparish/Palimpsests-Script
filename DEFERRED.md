@@ -457,7 +457,10 @@ after the fact.
   thing answered by its whole digest, and the window's own part of
   the way tried with a kernel (the way from a kernel that holds a file
   to the answer in its journal is tried with `pscript held`, which the
-  window asks); what a policy lets drawn, and the schemas it names
+  window asks); of the installers: signing them, one for macOS, an
+  AppImage and an `.msi`, the Windows one installed and tried in CI, a
+  model's library built for a graphics card, the window opened from
+  one by a person; what a policy lets drawn, and the schemas it names
   said in words; the topology, stops and
   budgets as
   pictures; in the window, how many exchanges a run that remembers is
