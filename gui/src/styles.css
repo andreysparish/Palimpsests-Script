@@ -1522,3 +1522,22 @@ details > summary {
   border: 1px solid var(--rule);
   overflow-wrap: anywhere;
 }
+
+/* What a session may do: each kind of rule under its own heading, one rule to a line. */
+.rules section {
+  margin-top: var(--step);
+}
+
+.rules h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1em;
+}
+
+.rules .plain {
+  font-size: 0.9rem;
+}
+
+.rules li {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
