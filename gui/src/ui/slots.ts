@@ -80,6 +80,7 @@ export function wantedOf(
   picks: Picks,
   models: Model[],
   remember = false,
+  askOut = false,
 ): Wanted | { problem: string } {
   if (!profile) return { problem: "new.problem.profile" };
   if (directory.trim() === "") return { problem: "new.problem.place" };
@@ -112,6 +113,8 @@ export function wantedOf(
     files: profile.takes_files ? FILES : null,
     // Only a profile with an actor that can be given it again, in a run that takes more than one file.
     remember: remember && profile.takes_files && profile.remembers ? REMEMBERS : null,
+    // Only a profile that writes files out, in a run that stays open for the person's answer.
+    ask_out: askOut && profile.takes_files && profile.asks_out === true,
   };
 }
 
