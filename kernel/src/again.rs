@@ -323,7 +323,25 @@ mod tests {
         }
         assert!(resume.take_said().is_empty());
         // Changed, it is another wish: heeded as any, and removed now that it can be.
+        // A directory's time is as coarse as the system's clock, and all of this can be
+        // done within one tick of it: changed until it shows.
+        let time = |resume: &Resume| {
+            fs::symlink_metadata(resume.file())
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let before = time(&resume);
         fs::remove_file(resume.file().join("inside")).unwrap();
+        for _ in 0..500 {
+            if time(&resume) != before {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(resume.file().join("inside"), "").unwrap();
+            fs::remove_file(resume.file().join("inside")).unwrap();
+        }
+        assert_ne!(time(&resume), before, "the directory's time never changed");
         assert_eq!(heeded(&mut resume, &mut clock).as_deref(), Some(BY_FILE));
         resume.heeded();
         assert!(!resume.file().exists() && resume.take_said().is_empty());
