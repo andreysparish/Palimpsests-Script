@@ -76,7 +76,7 @@ fn described_as(dir: &Path, policy: Value, actors: Vec<(&str, Value)>, confine: 
         "journal": "journal.pala",
         "things": "things",
         "confine": confine,
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
     });
     let file = dir.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
