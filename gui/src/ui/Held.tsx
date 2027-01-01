@@ -20,15 +20,16 @@ interface Props {
 
 /** Whether a thing is shown here whole: only then is it let through from here. */
 export function shownWhole(thing: HeldThing): boolean {
-  return thing.kind === "message" && thing.more !== true && typeof thing.shown === "string";
+  return thing.more !== true && typeof thing.shown === "string";
 }
 
 /**
  * What a run holds for a person, and the two answers that need nothing
  * but a decision: it goes on as it is, or it does not. What is shown was
  * said by a model or taken from what it was given; it is shown as text,
- * and nothing is done by it. What is not shown whole (a file, a message
- * that is cut) is not let through from here: the shell refuses it too.
+ * and nothing is done by it. What is not shown whole (a file that is no
+ * text or is long, a message that is cut) is not let through from here:
+ * the shell refuses it too.
  */
 export function Held({ backend, directory, going }: Props) {
   useLocale();
@@ -198,10 +199,24 @@ export function Held({ backend, directory, going }: Props) {
                   {thing.marks_cut ? ` ${t("run.held.marks.cut")}` : null}
                 </dd>
               </dl>
-              {thing.kind === "message" && thing.shown ? (
-                <pre className="held-body" lang="" tabIndex={0} role="group" aria-label={t("run.held.body")}>
+              {typeof thing.shown === "string" ? (
+                <pre
+                  className={whole ? "held-body whole" : "held-body"}
+                  lang=""
+                  tabIndex={0}
+                  role="group"
+                  aria-label={t(thing.kind === "file" ? "run.held.body.file" : "run.held.body")}
+                >
                   {verbatim(thing.shown)}
                 </pre>
+              ) : null}
+              {typeof thing.shown === "string" && whole ? (
+                <p className="hint">
+                  {t("run.held.size", {
+                    lines: String(thing.shown.split("\n").length - (thing.shown.endsWith("\n") ? 1 : 0)),
+                    letters: String([...thing.shown].length),
+                  })}
+                </p>
               ) : null}
               {!whole ? (
                 <p className="hint">
