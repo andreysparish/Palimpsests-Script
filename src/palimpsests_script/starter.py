@@ -355,6 +355,52 @@ def make(
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
 
 
+def _asked(profile: str, about: dict, files: int, remember: int, ask_out: bool) -> None:
+    """Hold what is asked of a profile's policy to what can be asked of it, or say why not."""
+    if not 1 <= files <= FILES_AT_MOST:
+        raise ScriptError(f"a run takes from 1 to {FILES_AT_MOST} files, not {files}")
+    if remember and not 1 <= remember <= REMEMBERS_AT_MOST:
+        raise ScriptError(f"a run remembers from 1 to {REMEMBERS_AT_MOST} exchanges, not {remember}")
+    if remember and files < 2:
+        raise ScriptError(
+            "a run that takes one file has nothing said before it: a run is made to remember together with "
+            "`files` of 2 or more"
+        )
+    if remember:
+        remembering(profile, about)
+    if ask_out:
+        if not asks_out(about):
+            raise ScriptError(f"the {profile} profile writes no files out: there is nothing to ask a person about")
+        if files < 2:
+            raise ScriptError(
+                "a run ends when its actors have answered the last file it takes, whether or not a file still "
+                "waits for a person: a run is made to ask before it writes out together with `files` of 2 or "
+                "more, and is to take more files than it will be given, and be ended when everything is answered"
+            )
+    if files > 1 and about.get("run", {}).get("things") is None:
+        raise ScriptError(f"the {profile} profile takes no files: how many is not for it to be told")
+
+
+def _policy(profile: str, about: dict, files: int, remember: int, ask_out: bool) -> str:
+    """A profile's policy as a run of it is given it: for so many files, remembering or not, asking or not."""
+    # What its budgets allow in a window is for as many files as the run takes.
+    turns = {kept["id"]: kept["told"].get("turns", 1) for kept in about["actor"]}
+    # One that remembers has rules of its own for it, written after the profile's.
+    recalls = remembering(profile, about) if remember else None
+    policy = about["policy"] if recalls is None else said_before(about["policy"], recalls)
+    policy = budgets_for(policy, files, turns)
+    return asked_out(policy) if ask_out else policy
+
+
+def policy_of(profile: str, files: int = 1, remember: int = 0, ask_out: bool = False) -> str:
+    """The policy a run made of a profile would be given, as it would be written: nothing is made."""
+    known = profiles()
+    if profile not in known:
+        raise ScriptError(f"no profile named {profile!r}: there are {sorted(known)}")
+    _asked(profile, known[profile], files, remember, ask_out)
+    return _policy(profile, known[profile], files, remember, ask_out)
+
+
 def _make(
     where: Path,
     profile: str,
@@ -382,28 +428,7 @@ def _make(
         model = model.resolve()
         if not model.is_file():
             raise ScriptError(f"{model}: no such file: a model is named by its file")
-    if not 1 <= files <= FILES_AT_MOST:
-        raise ScriptError(f"a run takes from 1 to {FILES_AT_MOST} files, not {files}")
-    if remember and not 1 <= remember <= REMEMBERS_AT_MOST:
-        raise ScriptError(f"a run remembers from 1 to {REMEMBERS_AT_MOST} exchanges, not {remember}")
-    if remember and files < 2:
-        raise ScriptError(
-            "a run that takes one file has nothing said before it: a run is made to remember together with "
-            "`files` of 2 or more"
-        )
-    if remember:
-        remembering(profile, known[profile])
-    if ask_out:
-        if not asks_out(known[profile]):
-            raise ScriptError(f"the {profile} profile writes no files out: there is nothing to ask a person about")
-        if files < 2:
-            raise ScriptError(
-                "a run ends when its actors have answered the last file it takes, whether or not a file still "
-                "waits for a person: a run is made to ask before it writes out together with `files` of 2 or "
-                "more, and is to take more files than it will be given, and be ended when everything is answered"
-            )
-    if files > 1 and known[profile].get("run", {}).get("things") is None:
-        raise ScriptError(f"the {profile} profile takes no files: how many is not for it to be told")
+    _asked(profile, known[profile], files, remember, ask_out)
     own: dict[str, Path] = {}
     for actor, file in (models_for or {}).items():
         writes = [kept["id"] for kept in known[profile]["actor"] if kept.get("module", LANGUAGE) == LANGUAGE]
@@ -533,14 +558,8 @@ def _fill(
         (where / things / "in").mkdir(parents=True)
     (where / KEY).parent.mkdir(mode=0o700)
     make_key(where / KEY)
-    # What its budgets allow in a window is for as many files as the run takes.
-    turns = {kept["id"]: kept["told"].get("turns", 1) for kept in about["actor"]}
-    # One that remembers has rules of its own for it, written after the profile's.
+    policy = _policy(profile, about, files, remember, ask_out)
     recalls = remembering(profile, about) if remember else None
-    policy = about["policy"] if recalls is None else said_before(about["policy"], recalls)
-    policy = budgets_for(policy, files, turns)
-    if ask_out:
-        policy = asked_out(policy)
     (where / "policy.toml").write_text(policy, encoding="utf-8", newline="\n")
     for kept in about["actor"]:
         actor, described = kept["id"], dict(kept["told"])
