@@ -321,9 +321,97 @@ pub fn described(pscript: &Path, places: &Places) -> Result<Rules, Failed> {
     )?)
 }
 
+/// Whether a text names a profile as profiles are named: small letters, figures and hyphens,
+/// beginning with a letter. Nothing that could be taken for an option, or a path.
+pub fn is_profile(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// What is asked of pscript for the policy a run of a profile would carry: as where a run
+/// is made of it, for so many files, remembering or not, asking before it writes out or not.
+pub fn asked(
+    profile: &str,
+    files: Option<u32>,
+    remember: Option<u32>,
+    ask_out: bool,
+) -> Result<Vec<String>, Failed> {
+    if !is_profile(profile) {
+        return Err(Failed::new("rules", "that is not the name of a profile"));
+    }
+    let mut args = vec!["rules".to_string(), "--profile".into(), profile.into()];
+    if let Some(files) = files {
+        args.push("--files".into());
+        args.push(files.to_string());
+    }
+    if let Some(remember) = remember {
+        args.push("--remember".into());
+        args.push(remember.to_string());
+    }
+    if ask_out {
+        args.push("--ask-before-out".into());
+    }
+    Ok(args)
+}
+
+/// What the policy of a run made of a profile would let, before any is made: nothing is
+/// made by it. What cannot be asked of the profile is refused by pscript, as where a run is.
+pub fn of_profile(
+    pscript: &Path,
+    profile: &str,
+    files: Option<u32>,
+    remember: Option<u32>,
+    ask_out: bool,
+) -> Result<Rules, Failed> {
+    read(&printed(
+        "rules",
+        Command::new(pscript).args(asked(profile, files, remember, ask_out)?),
+        Duration::from_secs(30),
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_s_rules_are_asked_for_as_a_run_of_it_would_be_made() {
+        assert_eq!(
+            asked("documents", None, None, false).unwrap(),
+            ["rules", "--profile", "documents"]
+        );
+        assert_eq!(
+            asked("documents", Some(200), Some(6), true).unwrap(),
+            [
+                "rules",
+                "--profile",
+                "documents",
+                "--files",
+                "200",
+                "--remember",
+                "6",
+                "--ask-before-out"
+            ]
+        );
+        for name in [
+            "",
+            "--profile",
+            "-x",
+            "../documents",
+            "Documents",
+            "docu ments",
+            "9lives",
+            "документи",
+        ] {
+            let refused = asked(name, None, None, false).unwrap_err();
+            assert!(refused.why.contains("not the name of a profile"), "{name}");
+        }
+        assert!(!is_profile(&"a".repeat(65)));
+        assert!(is_profile("two-pass2"));
+    }
 
     const DIGEST: &str = "bb1887fe50237936ba56c4d27af1f2d772eb226baaf3ea901c550c2312bf9cac";
 
