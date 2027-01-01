@@ -1314,4 +1314,31 @@ mod tests {
         assert_eq!(order(["alpha", "beta"], [word, meaning]), ["alpha", "beta"]);
         assert_eq!(order(["beta", "alpha"], [meaning, word]), ["alpha", "beta"]);
     }
+
+    #[test]
+    fn what_is_found_by_meaning_is_the_nearest_first_whatever_order_the_texts_were_read_in() {
+        // No text has the word asked for: each is found by how near it lies alone.
+        let order = |texts: [(&str, [f32; 2]); 3]| {
+            let mut laws = Collection::default();
+            for (n, (text, _)) in texts.iter().enumerate() {
+                laws.add(format!("{n:064x}"), text, 0);
+            }
+            laws.near = texts.iter().map(|(_, row)| row.to_vec()).collect();
+            let mut aid = Lies(Some(vec![1.0, 0.0]), 0, 0);
+            let found = laws.search("elsewhere", 3, &mut aid);
+            found.iter().map(|p| p.text.clone()).collect::<Vec<_>>()
+        };
+        let (far, nearer, nearest) = (
+            ("far", [0.6, 0.8]),
+            ("nearer", [0.8, 0.6]),
+            ("nearest", [1.0, 0.0]),
+        );
+        for texts in [
+            [far, nearer, nearest],
+            [nearest, nearer, far],
+            [nearer, far, nearest],
+        ] {
+            assert_eq!(order(texts), ["nearest", "nearer", "far"]);
+        }
+    }
 }
