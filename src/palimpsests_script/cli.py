@@ -562,6 +562,7 @@ def _init(args: argparse.Namespace) -> int:
         known,
         args.check_models,
         args.remember,
+        args.ask_before_out,
     )
     others = "the toy model" if model is None else str(model)
     print(
@@ -578,6 +579,12 @@ def _init(args: argparse.Namespace) -> int:
         print(
             f"it remembers: before it answers, {who} is given again what was said before in the run, up to "
             f"{args.remember} exchange(s) of it, which the kernel keeps on its board"
+        )
+    if args.ask_before_out:
+        print(
+            f"it asks before it writes out: each file waits in {packed.parent / starter.HELD} for a person to let it "
+            "through or not (pscript held), and a file that still waits when the run ends is never written: the run "
+            "ends when it has answered the last file it takes, so have it take more than it will be given"
         )
     if eye is not None:
         print(f"what looks is {eye[0]}, with {eye[1]}")
@@ -762,6 +769,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=1,
         metavar="N",
         help="how many files the run takes in, one after another, in a profile that takes files (1 unless said)",
+    )
+    init_cmd.add_argument(
+        "--ask-before-out",
+        action="store_true",
+        help="have every file an actor would write out wait for a person to let it through or not (pscript held), "
+        "in a run of 2 files or more",
     )
     init_cmd.add_argument(
         "--remember",
