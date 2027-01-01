@@ -24,6 +24,11 @@ against version 1.
   what is kept between answers, what stops whom). `pscript rules
   run.json` gives the policy a packed run carries, rule by rule, as
   JSON for a program to show, named by the digest the kernel prints.
+  The same is said where a session is made, before it is made, and
+  follows what is asked for there: `pscript rules --profile NAME`,
+  with `--files`, `--remember` and `--ask-before-out` as `pscript
+  init` takes them, gives the policy a run so made would carry, and
+  makes nothing.
 - A run can be made to ask before it writes out (`pscript init
   --ask-before-out`, with `--files` of 2 or more; in the window, a
   switch where a session is made, off until turned on): every file an
