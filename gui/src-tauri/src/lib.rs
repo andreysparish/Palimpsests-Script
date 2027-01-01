@@ -905,6 +905,22 @@ mod now {
         core_rules::described(&pscript, &places)
     }
 
+    /// What the policy of a run made of a profile would let, before one is made. Nothing is
+    /// made, and no place on the disk is named: the profiles are the program's own.
+    pub(super) fn rules_of_profile(
+        app: tauri::AppHandle,
+        profile: String,
+        files: Option<u32>,
+        remember: Option<u32>,
+        ask_out: bool,
+    ) -> Result<Rules, Failed> {
+        let pscript = place_of(&app, "pscript")
+            .ok_or_else(|| Failed::new("rules", "the program pscript was not found"))?;
+        let shell = app.state::<Shell>();
+        let _one = shell.asking_rules.lock().map_err(|_| spoilt("rules"))?;
+        core_rules::of_profile(&pscript, &profile, files, remember, ask_out)
+    }
+
     /// What a run made here holds for a person. The program that makes runs lists it; with
     /// that program not found nothing can be listed, and that is said.
     pub(super) fn held_listed(
@@ -1236,6 +1252,17 @@ async fn rules_of(app: tauri::AppHandle, directory: String) -> Result<Rules, Fai
 }
 
 #[tauri::command]
+async fn rules_of_profile(
+    app: tauri::AppHandle,
+    profile: String,
+    files: Option<u32>,
+    remember: Option<u32>,
+    ask_out: bool,
+) -> Result<Rules, Failed> {
+    aside(move || now::rules_of_profile(app, profile, files, remember, ask_out)).await?
+}
+
+#[tauri::command]
 async fn held_listed(
     app: tauri::AppHandle,
     directory: String,
@@ -1378,6 +1405,7 @@ pub fn run() {
             full_stop,
             set_going,
             rules_of,
+            rules_of_profile,
             held_listed,
             held_answer,
             list_files,
