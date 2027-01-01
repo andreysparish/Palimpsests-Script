@@ -6,12 +6,17 @@
 //! was installed into by where that Python is. A bundle is put wherever the
 //! person puts it, so nothing in it can name a place: this finds the Python
 //! by where it is itself (`../python`), and has it run the package's
-//! command with what it was given. Isolated (`-I`): the Python looks at
-//! nothing of the person's own, not their packages and not their
-//! environment's word on where packages are.
+//! command with what it was given. Isolated (`-I`): for this command the
+//! Python looks at nothing of the person's own, not their packages and not
+//! their environment's word on where packages are. The programs a run
+//! names (its actors, its converters) are begun by the kernel as the run
+//! describes them, and are not begun so.
 //!
-//! On Unix this program becomes that Python; on Windows, where a program
-//! cannot, it begins it, waits, and ends as it ended.
+//! On Unix this program becomes that Python. On Windows, where a program
+//! cannot, it begins it, waits, and ends with the code it ended with; the
+//! Python is ended if this program is (what the Python itself began goes
+//! on: a run begun with `--start` is not ended with the command that
+//! began it), and Ctrl+C is left to the Python to hear.
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -67,9 +72,21 @@ fn main() -> ExitCode {
     }
     #[cfg(not(unix))]
     {
-        match command.status() {
-            // Ended by something other than itself: said as a failure.
-            Ok(status) => ExitCode::from(status.code().map_or(1, |code| (code & 0xff) as u8)),
+        #[cfg(windows)]
+        pscript_confine::limits::outlast_interrupts();
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                eprintln!("pscript: {}: {error}", python.display());
+                return ExitCode::from(2);
+            }
+        };
+        // Where the system will not have it, the Python is only not ended with this.
+        #[cfg(windows)]
+        let _ = pscript_confine::limits::ended_with_this(&child);
+        match child.wait() {
+            // The whole code, as the system carries it.
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
             Err(error) => {
                 eprintln!("pscript: {}: {error}", python.display());
                 ExitCode::from(2)
