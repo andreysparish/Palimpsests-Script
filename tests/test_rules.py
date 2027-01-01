@@ -138,3 +138,54 @@ def test_every_part_of_every_rule_is_said_or_is_named_as_left_out() -> None:
             changed = dataclasses.replace(policy, **{field: (dataclasses.replace(rule, **{part.name: other}),)})
             said = dict(rules.described(changed), digest=told["digest"])
             assert json.dumps(said, sort_keys=True) != flat, f"{kind}: {part.name} is not said"
+
+
+def test_what_a_run_of_a_profile_would_be_let_is_what_the_run_made_is(tmp_path: Path, capsys) -> None:
+    # Said before a run is made, it is what the run then carries: the same rules, under the same name.
+    asked = [
+        ("pair", {}),
+        ("documents", {}),
+        ("documents", {"files": 40}),
+        ("documents", {"files": 3, "remember": 6, "ask_out": True}),
+        ("pictures", {"files": 2, "ask_out": True}),
+        ("sound", {"files": 200}),
+    ]
+    for at, (profile, how) in enumerate(asked):
+        starter.make(tmp_path / str(at), profile, **how)
+        assert rules.of_profile(profile, **how) == rules.of_run(tmp_path / str(at) / "run.json"), (profile, how)
+    # And for every profile there is, each way it can be asked to be made.
+    beside = tmp_path / "bin"
+    beside.mkdir()
+    for name in ("pscript-journal-text", "pscript-journal-text.exe"):
+        (beside / name).write_text("", encoding="utf-8")
+        (beside / name).chmod(0o755)
+    for told in starter.listed():
+        ways = [{}]
+        if told["takes_files"]:
+            ways.append({"files": 200})
+        if told["remembers"]:
+            ways.append({"files": 200, "remember": 6})
+        if told["asks_out"]:
+            ways.append({"files": 200, "ask_out": True})
+        for at, how in enumerate(ways):
+            where = tmp_path / f"{told['name']}-{at}"
+            starter.make(where, told["name"], beside=beside, **how)
+            assert rules.of_profile(told["name"], **how) == rules.of_run(where / "run.json"), (told["name"], how)
+    assert main(["rules", "--profile", "documents", "--files", "3", "--remember", "--ask-before-out"]) == 0
+    out = capsys.readouterr().out
+    assert out.isascii() and out.count("\n") == 1
+    assert json.loads(out) == rules.of_run(tmp_path / "3" / "run.json")
+    # Nothing is made by it, and what cannot be asked of a profile is refused as where a run is made.
+    refused = [
+        (["rules"], "one of the two"),
+        (["rules", str(tmp_path / "0" / "run.json"), "--profile", "pair"], "one of the two"),
+        (["rules", str(tmp_path / "0" / "run.json"), "--files", "3"], "go with --profile"),
+        (["rules", "--profile", "none"], "no profile named"),
+        (["rules", "--profile", "pair", "--files", "3"], "takes no files"),
+        (["rules", "--profile", "pair", "--ask-before-out"], "writes no files out"),
+        (["rules", "--profile", "documents", "--remember"], "2 or more"),
+        (["rules", "--profile", "documents", "--files", "0"], "from 1 to"),
+    ]
+    for args, why in refused:
+        assert main(args) == 2, args
+        assert why in capsys.readouterr().err, args
