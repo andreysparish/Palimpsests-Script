@@ -43,6 +43,9 @@ from .policy import ALL, MAX_OVER, parse_policy
 OUT = "out"
 # Where a made run keeps the key of its journal's head file.
 KEY = "keys/journal.key"
+# Where a run made to ask before it writes out shows what waits for a person.
+HELD = "held"
+FILE_OUT = "[[allow.file_out]]"
 # The programs an actor of a profile can be: a model that writes, unless it says it is one that looks.
 LANGUAGE = "palimpsests_script.language"
 EYE = "palimpsests_script.eye"
@@ -129,6 +132,44 @@ target = "{actor}"
 level = "pause"
 """
     )
+
+
+def asks_out(about: dict) -> bool:
+    """Whether a profile can be made to ask a person before a file is written out: it takes files, and writes some."""
+    if "things" not in about.get("run", {}):
+        return False
+    try:
+        asked_out(about["policy"])
+    except ScriptError:
+        return False
+    return True
+
+
+def asked_out(policy: str) -> str:
+    """A profile's policy with every rule for files written out made to hold them for a person."""
+    lines = []
+    for line in policy.splitlines():
+        lines.append(line)
+        if line.strip() == FILE_OUT:
+            lines += [
+                "# Nothing is written out until a person has let it through: it is shown where the run",
+                "# says (`held`), and answered there or in the window. Refused, it is never written.",
+                "hold = true",
+            ]
+    held = "\n".join(lines) + "\n"
+    # Read as the policy is read: every rule for files written out holds, or it is not given.
+    try:
+        rules = tomllib.loads(held).get("allow", {}).get("file_out", [])
+    except tomllib.TOMLDecodeError as error:
+        raise ScriptError(f"the policy's rules for files written out cannot be made to hold: {error}") from error
+    if not rules:
+        raise ScriptError("the policy has no rule for files written out: there is nothing to hold")
+    if not all(isinstance(rule, dict) and rule.get("hold") is True for rule in rules):
+        raise ScriptError(
+            "a rule of the policy for files written out is written in a way that cannot be made to hold: "
+            "write each as a table of its own, `[[allow.file_out]]` alone on its line"
+        )
+    return held
 
 
 def budgets_for(policy: str, files: int, turns: dict[str, int]) -> str:
@@ -239,7 +280,8 @@ def listed() -> list[dict]:
     (`speech`); `kinds`, which of those each actor is given, by its name;
     `takes_text`, whether a text file is among the files it takes; and
     `remembers`, the actor that can be given again what was said before in a
-    run made to remember, or nothing if the profile has none such.
+    run made to remember, or nothing if the profile has none such; and `asks_out`,
+    whether a run of it can be made to ask a person before a file is written out.
     """
     kind = {LANGUAGE: "language", EYE: "vision", EAR: "speech"}
     told = []
@@ -256,6 +298,7 @@ def listed() -> list[dict]:
                 "kinds": {actor["id"]: kind.get(actor.get("module", LANGUAGE), "") for actor in about["actor"]},
                 "takes_text": _takes_text(about["policy"]),
                 "remembers": _remembers(name, about),
+                "asks_out": asks_out(about),
             }
         )
     return told
@@ -286,6 +329,7 @@ def make(
     known: dict[Path, tuple[str, int, int]] | None = None,
     check_models: str | None = None,
     remember: int = 0,
+    ask_out: bool = False,
 ) -> Path:
     """Make the run in `where`, which is not there yet or is empty. Gives the packed run's file.
 
@@ -300,10 +344,13 @@ def make(
     so that they are not read whole again; `check_models` is how the run holds
     them to that as it begins, if not by their length and date. `remember`, if
     not nothing, has the actor that answers the person given again what was
-    said before in the run: that many exchanges of it at most.
+    said before in the run: that many exchanges of it at most. `ask_out` has every
+    file an actor would write out wait for a person to let it through or not.
     """
     try:
-        return _make(where, profile, model, n_ctx, beside, eye, ear, models_for, files, known, check_models, remember)
+        return _make(
+            where, profile, model, n_ctx, beside, eye, ear, models_for, files, known, check_models, remember, ask_out
+        )
     except OSError as error:
         raise ScriptError(f"{where}: the run cannot be made there: {error.strerror or error}") from error
 
@@ -321,6 +368,7 @@ def _make(
     known_models: dict[Path, tuple[str, int, int]] | None = None,
     check_models: str | None = None,
     remember: int = 0,
+    ask_out: bool = False,
 ) -> Path:
     known = profiles()
     if profile not in known:
@@ -345,6 +393,15 @@ def _make(
         )
     if remember:
         remembering(profile, known[profile])
+    if ask_out:
+        if not asks_out(known[profile]):
+            raise ScriptError(f"the {profile} profile writes no files out: there is nothing to ask a person about")
+        if files < 2:
+            raise ScriptError(
+                "a run ends when its actors have answered the last file it takes, whether or not a file still "
+                "waits for a person: a run is made to ask before it writes out together with `files` of 2 or "
+                "more, and is to take more files than it will be given, and be ended when everything is answered"
+            )
     if files > 1 and known[profile].get("run", {}).get("things") is None:
         raise ScriptError(f"the {profile} profile takes no files: how many is not for it to be told")
     own: dict[str, Path] = {}
@@ -400,6 +457,7 @@ def _make(
             known_models,
             check_models,
             remember,
+            ask_out,
         )
         if where.exists():
             # An empty directory that is there is filled as it is: whoever stands in it stays in it.
@@ -431,6 +489,7 @@ def _fill(
     known_models: dict[Path, tuple[str, int, int]] | None = None,
     check_models: str | None = None,
     remember: int = 0,
+    ask_out: bool = False,
 ) -> None:
     """Put the run's files into `where`, which is empty, and pack the run."""
     # Which program each actor is, and which files of a model it reads.
@@ -480,6 +539,8 @@ def _fill(
     recalls = remembering(profile, about) if remember else None
     policy = about["policy"] if recalls is None else said_before(about["policy"], recalls)
     policy = budgets_for(policy, files, turns)
+    if ask_out:
+        policy = asked_out(policy)
     (where / "policy.toml").write_text(policy, encoding="utf-8", newline="\n")
     for kept in about["actor"]:
         actor, described = kept["id"], dict(kept["told"])
@@ -538,6 +599,15 @@ def _fill(
                 f"things = {_quoted(things)}",
             ]
             if things is not None
+            else []
+        ),
+        *(
+            [
+                "# Where what the run holds for a person is shown, and answered: `pscript held`.",
+                "# No actor is given it.",
+                f"held = {_quoted(HELD)}",
+            ]
+            if ask_out
             else []
         ),
         "",
