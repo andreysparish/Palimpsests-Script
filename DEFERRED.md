@@ -457,7 +457,9 @@ after the fact.
   thing answered by its whole digest, and the window's own part of
   the way tried with a kernel (the way from a kernel that holds a file
   to the answer in its journal is tried with `pscript held`, which the
-  window asks); the topology, stops and
+  window asks); what a policy lets drawn, and shown for a profile
+  before a run is made of it, and the schemas and budgets it names
+  said in words; the topology, stops and
   budgets as
   pictures; in the window, how many exchanges a run that remembers is
   given again (it is six, as `pscript init --remember` has it with no
