@@ -28,6 +28,8 @@ export interface Profile {
   takes_text?: boolean;
   /** The actor that can be given again what was said before, in a run made to remember; none if the profile has no such actor. */
   remembers?: string | null;
+  /** Whether a run of it can be made to ask a person before a file is written out. */
+  asks_out?: boolean;
 }
 
 /** What a model is for, as its file says. */
@@ -97,6 +99,8 @@ export interface Wanted {
   files: number | null;
   /** How many exchanges of what was said before the answering actor is given again; null if each file is answered by itself. */
   remember: number | null;
+  /** Whether every file an actor would write out waits for the person to let it through or not. */
+  ask_out: boolean;
 }
 
 export interface Places {
@@ -237,14 +241,14 @@ export interface HeldThing {
   labels: string[];
   /** The marks one who vouches for it may take off; vouching is not done from the window. */
   may_vouch: string[];
-  /** What a message says, cut where it is long (`more` then). */
+  /** What a message says, or a file of text that waits to be written out, cut where it is long (`more` then). */
   shown?: string | null;
   more?: boolean;
   /** For a file: the name it would be written out under, what it is said to be, its length. */
   file_out?: string | null;
   type?: string | null;
   size?: number | null;
-  /** For a file: where its bytes can be read. The window does not read them. */
+  /** For a file: where its bytes can be read. */
   thing?: string | null;
   /** It carries marks that are not among those listed. */
   marks_cut?: boolean;
