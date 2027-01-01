@@ -7,7 +7,8 @@ import { addModels } from "./Models";
 import { Problem, Said, whyOf, type Why } from "./Problem";
 import { bytes } from "./format";
 import { lastPart } from "./recent";
-import { fitting, picked as pickedInto, REMEMBERS, slotsOf, type Picks, wantedOf } from "./slots";
+import { RulesAsked } from "./Rules";
+import { askedOf, fitting, picked as pickedInto, REMEMBERS, slotsOf, type Picks, wantedOf } from "./slots";
 
 interface Props {
   backend: Backend;
@@ -278,6 +279,16 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
                 </span>
               </div>
             </div>
+          ) : null}
+          {/* What a session made this way may do, before it is made: as it is asked to be above. */}
+          {profile ? (
+            <RulesAsked
+              title="rules.title.before"
+              before
+              ask={() => backend.rulesOfProfile(askedOf(profile, remember, askOut))}
+              // Another program chosen to make sessions with may say otherwise: it is asked anew.
+              of={JSON.stringify([tools.pscript, tools.version, askedOf(profile, remember, askOut)])}
+            />
           ) : null}
         </li>
 
