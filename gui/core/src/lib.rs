@@ -21,6 +21,7 @@ pub mod held;
 pub mod line;
 pub mod make;
 pub mod models;
+pub mod rules;
 pub mod run;
 pub mod tools;
 
