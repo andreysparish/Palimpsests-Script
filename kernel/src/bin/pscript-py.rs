@@ -19,7 +19,13 @@ use std::process::{Command, ExitCode};
 /// Where the bundle's Python is, from where this program is: `bin/` and `python/` lie side by side.
 fn python() -> Result<PathBuf, String> {
     let here = std::env::current_exe()
-        .and_then(|exe| exe.canonicalize())
+        .map_err(|error| format!("where this program is cannot be told: {error}"))?;
+    // Where a link to this program leads is where the bundle is. Not asked on Windows,
+    // where the answer is a path in a form (`\\?\`) that not every program takes, and
+    // that the Python would hand on as its own place to all it begins.
+    #[cfg(unix)]
+    let here = here
+        .canonicalize()
         .map_err(|error| format!("where this program is cannot be told: {error}"))?;
     let root = here
         .parent()
