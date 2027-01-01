@@ -188,6 +188,18 @@ fn main() {
             .count()
     );
     let places = control::places(&directory).expect("the run's places");
+    // What the run's policy lets, as the program that made it reads the one it carries.
+    let rules = pscript_gui_core::rules::described(pscript, &places).expect("the rules");
+    println!(
+        "rules: policy of {} hex, {} message rule(s), {} for files in, {} for files out, {} stop(s), first {:?} to {:?}",
+        rules.digest.len(),
+        rules.messages.len(),
+        rules.files_in.len(),
+        rules.files_out.len(),
+        rules.stops.len(),
+        rules.messages.first().map(|rule| rule.from.clone()),
+        rules.messages.first().map(|rule| rule.to.clone()),
+    );
     println!(
         "actors: {:?}; held: {:?}",
         places.actors,
