@@ -74,6 +74,11 @@ describe("what a session may do, in words", () => {
       const nothing = renderToStaticMarkup(<RulesShown told={NONE} />);
       expect(nothing).not.toContain("<h3>");
       expect(nothing).toContain(locale === "uk" ? "нічого не дозволяє" : "lets nothing");
+      // Of a session that is not made yet, they are said as what it will carry.
+      const made = renderToStaticMarkup(<RulesShown told={ALL} />);
+      const unmade = renderToStaticMarkup(<RulesShown told={ALL} before />);
+      expect(unmade).not.toBe(made);
+      expect(unmade.replace(/<p class="hint">[^<]*<\/p>/, "")).toContain("<h3>");
       const whole = renderToStaticMarkup(<RulesShown told={ALL} />);
       expect(whole).not.toContain("notice warn");
       for (const cut of [{ more: 3 }, { names_more: 1 }]) {
