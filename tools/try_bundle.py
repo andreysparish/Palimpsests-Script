@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Try a bundle as a person's machine would have it: moved, and with nothing of this machine's.
+
+    python tools/try_bundle.py bundle
+
+The bundle (`tools/bundle.py`) is copied to a place whose name has a space
+in it, and everything is run from there with an environment that names no
+Python, no packages and no path: its `pscript` says which it is and lists
+the profiles; a run is made of the documents profile and begun with the
+bundle's own kernel; a note is put in, and what the two models wrote of it
+comes out; the run is asked to end, and its journal is checked.
+
+It is the toy model that writes: what is tried is that the programs find
+each other wherever they are put, not what a model says.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+EXE = ".exe" if sys.platform == "win32" else ""
+# What a program cannot do without on the system, and nothing of a Python's.
+KEPT = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE")
+
+
+def hold(so: bool, why: object) -> None:
+    """What is tried holds, or the trial ends saying what did not."""
+    if not so:
+        raise SystemExit(f"the bundle does not do as it should: {why}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    env = {name: os.environ[name] for name in KEPT if name in os.environ}
+    with tempfile.TemporaryDirectory(prefix="pscript bundle ") as tmp:
+        bundle = Path(tmp) / "moved here" / "bundle"
+        shutil.copytree(argv[1], bundle, symlinks=True)
+        pscript, kernel = (str(bundle / "bin" / f"{name}{EXE}") for name in ("pscript", "pscript-run"))
+
+        def said(*args: str) -> str:
+            done = subprocess.run([pscript, *args], capture_output=True, text=True, env=env, check=False)
+            if done.returncode != 0:
+                raise SystemExit(f"pscript {' '.join(args)} failed:\n{done.stdout}{done.stderr}")
+            return done.stdout
+
+        print("pscript:", said("--version").strip())
+        profiles = [profile["name"] for profile in json.loads(said("profiles"))["profiles"]]
+        hold("documents" in profiles, profiles)
+        run = Path(tmp) / "a run"
+        said("init", str(run), "--profile", "documents", "--files", "2", "--program", kernel)
+        described = json.loads((run / "run.json").read_text(encoding="utf-8"))
+        # Every program the run names is the bundle's own.
+        named = [actor["program"] for actor in described["actors"]]
+        hold(all(Path(program).is_relative_to(bundle) for program in named), named)
+        (run / "things" / "in" / "note.txt").write_text("The bridge is closed on Monday.\n", encoding="utf-8")
+        with (Path(tmp) / "shown.txt").open("w", encoding="utf-8") as shown:
+            going = subprocess.Popen([kernel, str(run / "run.json")], stdout=shown, stderr=subprocess.STDOUT, env=env)
+            try:
+                out = run / "things" / "out"
+                until = time.monotonic() + 180
+                while (
+                    (not out.is_dir() or len(list(out.iterdir())) < 2)
+                    and going.poll() is None
+                    and time.monotonic() < until
+                ):
+                    time.sleep(0.5)
+                (run / "watch" / "end").touch()
+                code = going.wait(timeout=60)
+            finally:
+                if going.poll() is None:
+                    going.kill()
+        told = (Path(tmp) / "shown.txt").read_text(encoding="utf-8")
+        written = sorted(path.name for path in out.iterdir())
+        hold(written == ["check-1.md", "summary-1.md"], (written, told[-2000:]))
+        # Six is what a run says that was asked to end, and ended as it should.
+        hold(code == 6 and '"how":"asked"' in told, (code, told[-2000:]))
+        print("a run of the moved bundle:", ", ".join(written))
+        print(next(line for line in told.splitlines() if line.startswith("confinement:")))
+        verified = subprocess.run(
+            [kernel, "--key", str(run / "keys" / "journal.key"), "--verify", str(run / "journal.pala")],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        hold(verified.returncode == 0, verified.stdout + verified.stderr)
+        print("its journal:", verified.stdout.strip().splitlines()[-1])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
