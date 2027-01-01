@@ -240,7 +240,15 @@ fn said(app: &tauri::AppHandle) -> Said {
         .unwrap_or_default()
 }
 
-/// Where one of the two programs is: where it was said to be, beside this program, along `PATH`.
+/// Where the programs are that the window was installed with, if it was installed with any:
+/// the `bin` of a bundle among the window's own files (`tools/bundle.py`).
+fn bundled(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let bin = app.path().resource_dir().ok()?.join("runtime").join("bin");
+    bin.is_dir().then_some(bin)
+}
+
+/// Where one of the two programs is: where it was said to be; else among those the window
+/// was installed with; else beside this program; else along `PATH`.
 fn place_of(app: &tauri::AppHandle, which: &str) -> Option<PathBuf> {
     let said = said(app);
     let beside = std::env::current_exe()
@@ -252,6 +260,13 @@ fn place_of(app: &tauri::AppHandle, which: &str) -> Option<PathBuf> {
     } else {
         said.pscript_run
     };
+    // What a person named is not passed over for what came with the window.
+    if named.is_none() {
+        let own = bundled(app);
+        if let Some(found) = core_tools::find(which, None, own.as_deref(), &[]) {
+            return Some(found);
+        }
+    }
     core_tools::find(which, named.as_deref(), beside.as_deref(), &path)
 }
 
