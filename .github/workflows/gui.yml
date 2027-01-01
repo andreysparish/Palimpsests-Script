@@ -101,6 +101,7 @@ jobs:
           grep -q '^names: 2 actor(s), as reckoned: true' walked.txt
           grep -q '^held, a file of text in the run.s store shown: Some("# Report\\n"), whole: Some(true)' walked.txt
           grep -q '^held, a file shown whole let through as: window$' walked.txt
+          grep -q '^rules: policy of 64 hex, [1-9]' walked.txt
           grep -q '^held: 4 listed in a place: true, message 3-ab12cd34 from Some("writer") to Some("reader"), says Some(true)' walked.txt
           grep -q '^held, what is not shown whole let through: \[false, false\], an answer written: false' walked.txt
           grep -q '^held, a file refused as: window$' walked.txt
