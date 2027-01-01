@@ -36,6 +36,10 @@ EXE = ".exe" if WINDOWS else ""
 # The kernel's programs a bundle carries, and the one that stands as `pscript` in it.
 PROGRAMS = ("pscript-run", "pscript-watchdog", "pscript-journal-text", "pscript-launch")
 LAUNCHER = "pscript-py"
+# What a bundle carries, said in it: what of the package was asked for, then every
+# package in its Python by name and version.
+CARRIED = "CARRIED.txt"
+PURELIB = "import sysconfig; print(sysconfig.get_paths()['purelib'])"
 
 
 class Failed(Exception):
@@ -72,15 +76,37 @@ def make(python_home: Path, wheel: Path, programs: Path, out: Path, extras: list
     # installed into it. This copy is the bundle's own, and is installed into.
     for marker in (out / "python").rglob("EXTERNALLY-MANAGED"):
         marker.unlink()
+    scripts = out / "python" / ("Scripts" if WINDOWS else "bin")
+    before = {path.name for path in scripts.iterdir()} if scripts.is_dir() else set()
     wanted = str(wheel) + (f"[{','.join(extras)}]" if extras else "")
     # Isolated, as the bundle's Python is always run: nothing of the maker's own is looked at.
     pip = [str(python), "-I", "-m", "pip", "install", "--no-cache-dir", "--no-warn-script-location"]
     ran([*pip, "--disable-pip-version-check", wanted], "installing the package into the bundle's Python")
+    # What went in, by name and version: said in the bundle, for whoever asks what it carries.
+    carried = ran([str(python), "-I", "-m", "pip", "freeze", "--all"], "asking what was installed")
+    # Without where a package was taken from, where that is said: a place of the maker's.
+    names = "".join(f"{line.split(' @ ')[0]}\n" for line in carried.splitlines())
+    (out / CARRIED).write_text(f"with: {','.join(extras)}\n{names}", encoding="utf-8")
     # The scripts `pip` made name this Python by where it is now, and would name nothing once
     # the bundle is moved: they are taken out, and `pscript` in `bin` stands for them.
-    scripts = out / "python" / ("Scripts" if WINDOWS else "bin")
-    for script in scripts.glob("pscript*"):
-        script.unlink()
+    for script in scripts.iterdir():
+        if script.name not in before or script.name.lower().startswith("pip"):
+            script.unlink()
+    packages = Path(ran([str(python), "-I", "-c", PURELIB], "asking where packages are").strip())
+    # Nothing is installed into a bundle once it is made: the installer is not carried.
+    for left in (*packages.glob("pip"), *packages.glob("pip-*.dist-info")):
+        shutil.rmtree(left)
+    # Where the wheel was when it was installed is a place of the maker's.
+    for named in packages.glob("*.dist-info/direct_url.json"):
+        named.unlink()
+    # What was compiled as it was installed names where that was. Compiled again with no
+    # place in it, and to be used whatever date the files come to have where they are laid.
+    for cache in packages.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+    compiled = [str(python), "-I", "-m", "compileall", "-q", "-s", str(packages), "-p", "packages"]
+    ran([*compiled, "--invalidation-mode", "unchecked-hash", str(packages)], "compiling the packages")
+    for text in ("LICENSE", "NOTICE"):
+        shutil.copy2(Path(__file__).resolve().parent.parent / text, out / text)
     (out / "bin").mkdir()
     for name in PROGRAMS:
         shutil.copy2(programs / f"{name}{EXE}", out / "bin" / f"{name}{EXE}")
