@@ -46,6 +46,14 @@ def _check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _rules(args: argparse.Namespace) -> int:
+    from . import rules
+
+    # For a program: one line, in ASCII, whatever the policy names.
+    print(json.dumps(rules.of_run(Path(args.run_file)), ensure_ascii=True, sort_keys=True))
+    return 0
+
+
 def _marks(args: argparse.Namespace) -> int:
     from . import marks
 
@@ -681,6 +689,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     check_cmd.add_argument("policy")
     check_cmd.add_argument("actors", nargs="+")
     check_cmd.set_defaults(run=_check)
+
+    rules_cmd = commands.add_parser(
+        "rules",
+        help="say what the policy a packed run carries lets, rule by rule, as JSON for a program to show",
+    )
+    rules_cmd.add_argument("run_file", help="the run as it was packed (run.json)")
+    rules_cmd.set_defaults(run=_rules)
 
     marks_cmd = commands.add_parser(
         "marks", help="before a run: which marks each actor can come to carry, and what the rules then close to it"
