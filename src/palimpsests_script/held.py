@@ -62,7 +62,7 @@ def held(directory: Path) -> list[tuple[int, str, dict]]:
             if path.is_symlink() or path.stat().st_size > FILE_AT_MOST:
                 continue
             message = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             # Being written, removed by the run since it was listed, or not one of the run's.
             continue
         if isinstance(message, dict):
@@ -130,6 +130,98 @@ def read_body(source: Path) -> object:
         return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=once)
     except (OSError, ValueError, RecursionError) as exc:
         raise ScriptError(f"{source}: not a file of JSON that can be read: {exc}") from exc
+
+
+# The most held things that are listed for a program to read, and of the marks of one.
+LISTED_AT_MOST = 64
+# The most of one held message's body that is given to a program that lists them.
+LISTED_SHOWN_AT_MOST = 4000
+# The longest name, kind or mark that is given to it; a longer one is given as nothing.
+LISTED_TEXT_AT_MOST = 200
+MARKS_AT_MOST = 64
+
+
+def _read(path: Path) -> dict | None:
+    """A held thing's file, if it is one the run wrote: a table, of no more than is read."""
+    try:
+        if path.is_symlink() or path.stat().st_size > FILE_AT_MOST:
+            return None
+        message = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        # Being written, removed by the run since it was listed, or not one of the run's.
+        return None
+    return message if isinstance(message, dict) else None
+
+
+def listed(directory: Path) -> dict:
+    """What is held, for a program to read: the earliest first, no more of them than are listed at once.
+
+    Each is named as its file is, and is a `message` or a `file` that waits to be written out. What
+    a message says is given as text, cut where it is long (`more` then); what is not a text where
+    one belongs is given as nothing, since the files lie where an actor's words reach. No more
+    files are read than are listed: the rest are counted by their names.
+    """
+    if not directory.is_dir():
+        raise ScriptError(f"{directory}: not a directory")
+    # Whatever is in it, what is given is text that can be written as UTF-8.
+    sound = lambda value: value.encode("utf-8", "replace").decode("utf-8")  # noqa: E731
+
+    def text(value: object) -> str | None:
+        return sound(value) if isinstance(value, str) and len(value) <= LISTED_TEXT_AT_MOST else None
+
+    def marks(value: object) -> tuple[list[str], bool]:
+        found = [sound(mark) for mark in value if text(mark) is not None] if isinstance(value, list) else []
+        cut = isinstance(value, list) and len(value) > len(found[:MARKS_AT_MOST])
+        return found[:MARKS_AT_MOST], cut
+
+    stems = sorted(
+        (path.stem for path in directory.glob("*.json") if STEM.fullmatch(path.stem) is not None),
+        key=lambda stem: int(stem.partition("-")[0]),
+    )
+    things: list[dict] = []
+    left = 0
+    for at, stem in enumerate(stems):
+        if len(things) == LISTED_AT_MOST:
+            left = len(stems) - at
+            break
+        message = _read(directory / f"{stem}.json")
+        if message is None:
+            continue
+        labels, some = marks(message.get("labels"))
+        may_vouch, others = marks(message.get("may_vouch"))
+        about = {
+            "name": stem,
+            "from": text(message.get("from")),
+            "labels": labels,
+            # Marks there were that are not among these: too many, or not text as a mark is.
+            "marks_cut": some or others,
+            "may_vouch": may_vouch,
+        }
+        if "file_out" in message:
+            size = message.get("size")
+            about |= {
+                "kind": "file",
+                "file_out": text(message.get("file_out")),
+                "type": text(message.get("type")),
+                "size": size if type(size) is int and 0 <= size < 2**63 else None,
+                # Where its bytes can be read: nothing here reads them.
+                "thing": text(message.get("thing")),
+            }
+        else:
+            try:
+                body = sound(json.dumps(message.get("body"), ensure_ascii=False, sort_keys=True, indent=1))
+            except (RecursionError, ValueError):
+                body = None
+            about |= {
+                "kind": "message",
+                "to": text(message.get("to")),
+                "schema": text(message.get("schema")),
+                "shown": None if body is None else body[:LISTED_SHOWN_AT_MOST],
+                # Not all of it is given: cut, or not such as could be given at all.
+                "more": body is None or len(body) > LISTED_SHOWN_AT_MOST,
+            }
+        things.append(about)
+    return {"held": things, "more": left}
 
 
 def answer(directory: Path, which: str, how: str, name: str, body: object = None, off: object = None) -> Path:
