@@ -917,7 +917,8 @@ mod now {
 
     /// Answer one thing a run holds, under the window's name. Only a run that goes on, or
     /// one whose `running` file is there, is answered: a run that has ended takes no answer.
-    /// What is let through is a message the window was shown whole (`core_held::may_approve`).
+    /// What is let through is a message or a file the window was shown whole
+    /// (`core_held::may_approve`).
     pub(super) fn held_answer(
         app: tauri::AppHandle,
         directory: String,
