@@ -188,8 +188,39 @@ fn main() {
             .count()
     );
     let places = control::places(&directory).expect("the run's places");
-    // What the run's policy lets, as the program that made it reads the one it carries.
+    // What the run's policy lets, as the program that made it reads the one it carries; and
+    // what was said of it before it was made is the same.
     let rules = pscript_gui_core::rules::described(pscript, &places).expect("the rules");
+    let before = pscript_gui_core::rules::of_profile(
+        pscript,
+        &wanted.profile,
+        wanted.files,
+        wanted.remember,
+        wanted.ask_out,
+    )
+    .expect("the profile's rules");
+    println!(
+        "rules said before the run was made are those it carries: {}",
+        before == rules
+    );
+    // As the window asks where a session is made to ask before it writes out, and to remember
+    // if its profile has one who can.
+    if profile.asks_out {
+        let remembers = profile.remembers.as_ref().map(|_| 6);
+        let asked = pscript_gui_core::rules::of_profile(
+            pscript,
+            &wanted.profile,
+            Some(200),
+            remembers,
+            true,
+        )
+        .expect("the profile's rules, asked to ask and to remember");
+        println!(
+            "rules of a run asked to ask before it writes out: remembers: {}, files held: {}",
+            asked.boards.len() == usize::from(remembers.is_some()),
+            !asked.files_out.is_empty() && asked.files_out.iter().all(|rule| rule.hold)
+        );
+    }
     println!(
         "rules: policy of {} hex, {} message rule(s), {} for files in, {} for files out, {} stop(s), first {:?} to {:?}",
         rules.digest.len(),
