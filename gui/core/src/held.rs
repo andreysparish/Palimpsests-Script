@@ -106,7 +106,7 @@ fn unseen(c: char) -> bool {
 }
 
 /// A text with each such letter written out as what it is, so that it is seen.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut said = String::with_capacity(text.len());
     for c in text.chars() {
         if unseen(c) {
