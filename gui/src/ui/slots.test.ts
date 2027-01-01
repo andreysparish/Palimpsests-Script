@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Model, Profile } from "../backend/types";
-import { fitting, picked, slotsOf, wantedOf } from "./slots";
+import { askedOf, fitting, picked, slotsOf, wantedOf } from "./slots";
 
 const model = (path: string, kind: Model["kind"]): Model => ({ path, name: path, kind, bytes: 1, architecture: null, context: null });
 const CATALOG = [model("/m/w1.gguf", "language"), model("/m/w2.gguf", "language"), model("/m/p.gguf", "projector"), model("/m/s.bin", "speech"), model("/m/e.gguf", "embedder")];
@@ -73,6 +73,11 @@ describe("the places of a run that models are put into", () => {
     expect(wantedOf(writes, "/r", {}, CATALOG, false, true)).toMatchObject({ files: 200, ask_out: true, remember: null });
     expect(wantedOf(talks, "/r", {}, CATALOG, false, true)).toMatchObject({ ask_out: false });
     expect(wantedOf({ ...writes, takes_files: false }, "/r", {}, CATALOG, false, true)).toMatchObject({ ask_out: false });
+    // What its policy hangs on is the same where its rules are asked for before it is made.
+    expect(askedOf(writes, true, true)).toEqual({ profile: writes.name, files: 200, remember: 6, ask_out: true });
+    const made = wantedOf(writes, "/r", {}, CATALOG, true, true);
+    expect(made).toMatchObject(askedOf(writes, true, true));
+    expect(askedOf(PAIR, true, true)).toEqual({ profile: PAIR.name, files: null, remember: null, ask_out: false });
     // A run of one file has nothing said before it.
     expect(wantedOf({ ...talks, takes_files: false }, "/r", {}, CATALOG, true)).toMatchObject({ files: null, remember: null, ask_out: false });
     const two = wantedOf(PAIR, "/r", { "actor:author": "/m/w1.gguf", "actor:checker": "/m/w2.gguf" }, CATALOG);
