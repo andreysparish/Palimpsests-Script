@@ -18,14 +18,24 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- A run can be made to ask before it writes out (`pscript init
+  --ask-before-out`, with `--files` of 2 or more; in the window, a
+  switch where a session is made, off until turned on): every file an
+  actor would write out waits for a person, who lets it through or
+  not, and one that still waits when the run ends is never written.
+  A file of text that waits is listed with its text, read where the
+  kernel's record says and held to the digest in that record, and so
+  can be let through from the window once it has been read there.
+  `pscript profiles` says which profiles can be made to (`asks_out`).
+  `docs/ASKING.md`.
 - What a run holds for a person is listed and answered in the window:
   each held message with who sent it to whom, its marks and what it
   says, each file that waits to be written out with what it is said
   to be, and two answers, let it through or not, recorded in the
   journal under the name `window`. Letting through is asked about once
-  more, and is offered only for a message shown whole: a file, and a
-  message too long to be shown, are let through with `pscript held`,
-  where they can be read. `pscript held --json` lists what is held
+  more, and is offered only for what is shown whole: a file that is
+  no text or is long, and a message too long to be shown, are let
+  through with `pscript held`, where they can be read. `pscript held --json` lists what is held
   for a program to read, opening no more files than it lists. What came of a held thing is shown in
   the conversation where its holding was. No profile holds anything
   yet: a run holds only what a policy written for it says to.
