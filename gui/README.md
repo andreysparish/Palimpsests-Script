@@ -125,12 +125,37 @@ could go wrong. What it can ask of the shell is held to this:
   turned on; the page can ask for it only for a run of several files,
   of from 1 to 64 exchanges, and `pscript init` refuses it for a
   profile with no actor that can be made to remember.
+- What a run holds for a person (a message a rule of its policy
+  holds, or a file that waits before it is written out) is listed in
+  the run's page and answered there: let through, or not. The shell
+  reads none of those files and writes no answer itself: it asks the
+  program that makes runs (`pscript held --json`, and `--approve` or
+  `--reject`), for a run it made, in the directory that run's
+  description names for it, held to be under the run as every other
+  place is; and it answers only a run that goes on, or one whose
+  `running` file is there. The page names what it answers by the name
+  it was listed under, a number and a digest, and anything else is
+  refused before a program is run. Every answer is under the name
+  `window`, which the journal records: the window does not know who
+  sits at it. What a held message says is passed to the page as text,
+  cut to four thousand letters, with nothing in it that moves a
+  cursor, and with every letter that is not seen and changes how the
+  text beside it reads (one that turns the direction of writing, a
+  space of no width) written out as what it is; and is shown as text.
+  Only a message shown whole is let through from the window: the
+  shell lists what is held anew before it writes that answer, and
+  refuses it for a file, whose bytes the window does not show, and
+  for a message that was cut. Not letting a thing through is not held
+  to that. One listing at a time: asked again before it has answered,
+  the shell says so and runs no second program. Putting another body
+  in a message's place and vouching for marks are done with `pscript
+  held`, not here.
 - It names a run by its directory, and the shell opens it only if the
   shell itself made that run (it keeps its own list, `runs.json`, in the
   application's configuration directory), its `run.json` reads as a
   run's description, and every place that names (the journal, its key,
-  the watchdog's directory, the things, and where files go in and come
-  out) is under the directory with every link followed; a link that
+  the watchdog's directory, the things, where files go in and come
+  out, and where what is held is shown) is under the directory with every link followed; a link that
   leads nowhere is refused. This is asked anew for everything done with
   a run.
 - The dialogs say what is being chosen in the shell's words, not the
@@ -148,6 +173,14 @@ What is not held:
   dialog, begin or end a run the window made, check a journal, ask
   what the fetch policy allows (which runs a program each time, one
   at a time), close the window.
+- The page can answer what a run holds as it can end a run: without
+  the person. The page asks once more before a thing is let through,
+  but no box of the shell's own does, as one does before a file is
+  fetched.
+- A held thing is answered by its number and the first eight digits
+  of its digest, as its file is named: between its being listed and
+  its being answered, another thing of that name could stand there
+  only if a run began again and held one whose digest begins alike.
 - A fetch the person agreed to sends its address to the host as the
   page wrote it. The box shows the host and the file's name, not what
   else the address holds.
