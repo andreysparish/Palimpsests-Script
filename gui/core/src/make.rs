@@ -39,6 +39,9 @@ pub struct Profile {
     /// The actor that can be given again what was said before, in a run made to remember.
     #[serde(default)]
     pub remembers: Option<String>,
+    /// Whether a run of it can be made to ask a person before a file is written out.
+    #[serde(default)]
+    pub asks_out: bool,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +125,9 @@ pub struct Wanted {
     /// each file is answered by itself.
     #[serde(default)]
     pub remember: Option<u32>,
+    /// Whether every file an actor would write out waits for a person to let it through.
+    #[serde(default)]
+    pub ask_out: bool,
 }
 
 impl Wanted {
@@ -264,6 +270,15 @@ pub fn arguments(
         }
         args.push("--remember".into());
         args.push(remember.to_string().into());
+    }
+    if wanted.ask_out {
+        if wanted.files.is_none_or(|files| files < 2) {
+            return Err(Failed::new(
+                "make",
+                "a run ends when it has answered the last file it takes, whether or not a file still waits for a person: it is made to ask before it writes out only if it takes several",
+            ));
+        }
+        args.push("--ask-before-out".into());
     }
     if let Some(n_ctx) = wanted.n_ctx {
         if !(256..=10_000_000).contains(&n_ctx) {
@@ -702,5 +717,45 @@ mod tests {
             read_profiles(&listed).unwrap()[0].remembers.as_deref(),
             Some("a")
         );
+    }
+
+    #[test]
+    fn a_run_is_made_to_ask_before_it_writes_out_only_if_it_takes_several_files() {
+        let many = Wanted {
+            profile: "documents".into(),
+            files: Some(200),
+            ask_out: true,
+            ..wanted()
+        };
+        assert!(told(&many).contains(&"--ask-before-out".to_string()));
+        assert!(!told(&Wanted {
+            ask_out: false,
+            ..many.clone()
+        })
+        .contains(&"--ask-before-out".to_string()));
+        let run = root("bin/pscript-run");
+        for files in [None, Some(1)] {
+            let refused = arguments(
+                &Wanted {
+                    files,
+                    ..many.clone()
+                },
+                &run,
+                &[],
+            )
+            .unwrap_err()
+            .why;
+            assert!(
+                refused.contains("whether or not a file still waits"),
+                "{refused}"
+            );
+        }
+        // What an earlier page asks for, and what an earlier pscript lists, say nothing of it.
+        let old = r#"{"directory":"/r","profile":"documents","model":null,"vision_model":null,
+            "mmproj":null,"speech_model":null,"n_ctx":null}"#;
+        assert!(!serde_json::from_str::<Wanted>(old).unwrap().ask_out);
+        let listed = r#"{"profiles":[{"name":"p","about":"","then":"","actors":["a"],"takes_files":true,
+            "models":{"language":true,"vision":false,"speech":false}}]}"#;
+        assert!(!read_profiles(listed).unwrap()[0].asks_out);
     }
 }
