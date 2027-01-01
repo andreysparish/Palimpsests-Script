@@ -47,6 +47,7 @@ use std::time::{Duration, Instant};
 use pscript_gui_core::control::{self, Held, Places};
 use pscript_gui_core::fetch::{self as core_fetch, Fetching, Policy};
 use pscript_gui_core::files::{self as core_files, Listed, Text};
+use pscript_gui_core::held::{self as core_held, Answer};
 use pscript_gui_core::make::{self as core_make, Profile, Wanted};
 use pscript_gui_core::models::{self as core_models, Model};
 use pscript_gui_core::run::{self as core_run, Told};
@@ -86,6 +87,8 @@ struct Shell {
     fetching: Mutex<Fetch>,
     /// Held while the program is asked what the fetch policy allows: one asking at a time.
     asking_policy: Mutex<()>,
+    /// Held while the program is asked what a run holds, or answers it: one asking at a time.
+    asking_held: Mutex<()>,
     /// When words written on the page were last put into a run: no more than so many a minute.
     notes: Mutex<Vec<Instant>>,
     /// What was last dropped on the window, as the system said it, and when.
@@ -887,6 +890,48 @@ mod now {
         control::set_going(&going_places(&app, &directory, "resume")?)
     }
 
+    /// What a run made here holds for a person. The program that makes runs lists it; with
+    /// that program not found nothing can be listed, and that is said.
+    pub(super) fn held_listed(
+        app: tauri::AppHandle,
+        directory: String,
+    ) -> Result<core_held::Listed, Failed> {
+        let places = run_of(&app, &directory)?;
+        if places.held.is_none() {
+            return Ok(core_held::Listed::default());
+        }
+        let pscript = place_of(&app, "pscript")
+            .ok_or_else(|| Failed::new("held", "the program pscript was not found"))?;
+        // One listing at a time, whichever run it is of: a page that asks again before it is
+        // answered is told so, and no second program is run.
+        let shell = app.state::<Shell>();
+        let _one = match shell.asking_held.try_lock() {
+            Ok(one) => one,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(Failed::new("held", "what is held is being listed already"))
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err(spoilt("held")),
+        };
+        core_held::listed(&pscript, &places)
+    }
+
+    /// Answer one thing a run holds, under the window's name. Only a run that goes on, or
+    /// one whose `running` file is there, is answered: a run that has ended takes no answer.
+    /// What is let through is a message the window was shown whole (`core_held::may_approve`).
+    pub(super) fn held_answer(
+        app: tauri::AppHandle,
+        directory: String,
+        name: String,
+        how: Answer,
+    ) -> Result<(), Failed> {
+        let places = going_places(&app, &directory, "held")?;
+        let pscript = place_of(&app, "pscript")
+            .ok_or_else(|| Failed::new("held", "the program pscript was not found"))?;
+        let shell = app.state::<Shell>();
+        let _one = shell.asking_held.lock().map_err(|_| spoilt("held"))?;
+        core_held::answer(&pscript, &places, &name, how)
+    }
+
     pub(super) fn list_files(app: tauri::AppHandle, directory: String) -> Result<Files, Failed> {
         let places = run_of(&app, &directory)?;
         let list = |dir: &Option<PathBuf>| {
@@ -1170,6 +1215,24 @@ async fn set_going(app: tauri::AppHandle, directory: String) -> Result<bool, Fai
 }
 
 #[tauri::command]
+async fn held_listed(
+    app: tauri::AppHandle,
+    directory: String,
+) -> Result<core_held::Listed, Failed> {
+    aside(move || now::held_listed(app, directory)).await?
+}
+
+#[tauri::command]
+async fn held_answer(
+    app: tauri::AppHandle,
+    directory: String,
+    name: String,
+    how: Answer,
+) -> Result<(), Failed> {
+    aside(move || now::held_answer(app, directory, name, how)).await?
+}
+
+#[tauri::command]
 async fn list_files(app: tauri::AppHandle, directory: String) -> Result<Files, Failed> {
     aside(move || now::list_files(app, directory)).await?
 }
@@ -1293,6 +1356,8 @@ pub fn run() {
             ask_to_end,
             full_stop,
             set_going,
+            held_listed,
+            held_answer,
             list_files,
             add_files,
             put_dropped,
