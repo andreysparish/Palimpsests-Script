@@ -50,6 +50,7 @@ use pscript_gui_core::files::{self as core_files, Listed, Text};
 use pscript_gui_core::held::{self as core_held, Answer};
 use pscript_gui_core::make::{self as core_make, Profile, Wanted};
 use pscript_gui_core::models::{self as core_models, Model};
+use pscript_gui_core::rules::{self as core_rules, Rules};
 use pscript_gui_core::run::{self as core_run, Told};
 use pscript_gui_core::tools::{self as core_tools, Tools};
 use pscript_gui_core::Failed;
@@ -89,6 +90,8 @@ struct Shell {
     asking_policy: Mutex<()>,
     /// Held while the program is asked what a run holds, or answers it: one asking at a time.
     asking_held: Mutex<()>,
+    /// Held while the program is asked what a run's policy lets.
+    asking_rules: Mutex<()>,
     /// When words written on the page were last put into a run: no more than so many a minute.
     notes: Mutex<Vec<Instant>>,
     /// What was last dropped on the window, as the system said it, and when.
@@ -890,6 +893,18 @@ mod now {
         control::set_going(&going_places(&app, &directory, "resume")?)
     }
 
+    /// What the policy of a run made here lets: the one the run carries, as the program that
+    /// makes runs reads it. Shown, and nothing is decided by it.
+    pub(super) fn rules_of(app: tauri::AppHandle, directory: String) -> Result<Rules, Failed> {
+        let places = run_of(&app, &directory)?;
+        let pscript = place_of(&app, "pscript")
+            .ok_or_else(|| Failed::new("rules", "the program pscript was not found"))?;
+        // One asking at a time: a page that asks again waits for the first.
+        let shell = app.state::<Shell>();
+        let _one = shell.asking_rules.lock().map_err(|_| spoilt("rules"))?;
+        core_rules::described(&pscript, &places)
+    }
+
     /// What a run made here holds for a person. The program that makes runs lists it; with
     /// that program not found nothing can be listed, and that is said.
     pub(super) fn held_listed(
@@ -1216,6 +1231,11 @@ async fn set_going(app: tauri::AppHandle, directory: String) -> Result<bool, Fai
 }
 
 #[tauri::command]
+async fn rules_of(app: tauri::AppHandle, directory: String) -> Result<Rules, Failed> {
+    aside(move || now::rules_of(app, directory)).await?
+}
+
+#[tauri::command]
 async fn held_listed(
     app: tauri::AppHandle,
     directory: String,
@@ -1357,6 +1377,7 @@ pub fn run() {
             ask_to_end,
             full_stop,
             set_going,
+            rules_of,
             held_listed,
             held_answer,
             list_files,
