@@ -1,0 +1,73 @@
+//! `pscript`, where the programs are given to a person whole: a Python of
+//! their own beside them, and this in the place of the script an installed
+//! package would have.
+//!
+//! A package installed with `pip` has a `pscript` that names the Python it
+//! was installed into by where that Python is. A bundle is put wherever the
+//! person puts it, so nothing in it can name a place: this finds the Python
+//! by where it is itself (`../python`), and has it run the package's
+//! command with what it was given. Isolated (`-I`): the Python looks at
+//! nothing of the person's own, not their packages and not their
+//! environment's word on where packages are.
+//!
+//! On Unix this program becomes that Python; on Windows, where a program
+//! cannot, it begins it, waits, and ends as it ended.
+
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+/// Where the bundle's Python is, from where this program is: `bin/` and `python/` lie side by side.
+fn python() -> Result<PathBuf, String> {
+    let here = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .map_err(|error| format!("where this program is cannot be told: {error}"))?;
+    let root = here
+        .parent()
+        .and_then(|bin| bin.parent())
+        .ok_or("this program is not in a bundle's bin directory")?;
+    let python = if cfg!(windows) {
+        root.join("python").join("python.exe")
+    } else {
+        root.join("python").join("bin").join("python3")
+    };
+    if !python.is_file() {
+        return Err(format!(
+            "{}: the bundle's Python is not there; this `pscript` is for a bundle, with `python` beside `bin`",
+            python.display()
+        ));
+    }
+    Ok(python)
+}
+
+fn main() -> ExitCode {
+    let python = match python() {
+        Ok(python) => python,
+        Err(why) => {
+            eprintln!("pscript: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut command = Command::new(&python);
+    command
+        .args(["-I", "-m", "palimpsests_script.cli"])
+        .args(std::env::args_os().skip(1));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Comes back only if it could not be begun.
+        let error = command.exec();
+        eprintln!("pscript: {}: {error}", python.display());
+        ExitCode::from(2)
+    }
+    #[cfg(not(unix))]
+    {
+        match command.status() {
+            // Ended by something other than itself: said as a failure.
+            Ok(status) => ExitCode::from(status.code().map_or(1, |code| (code & 0xff) as u8)),
+            Err(error) => {
+                eprintln!("pscript: {}: {error}", python.display());
+                ExitCode::from(2)
+            }
+        }
+    }
+}
