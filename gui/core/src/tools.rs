@@ -2,7 +2,8 @@
 //!
 //! `pscript` (the Python package's command) makes runs; `pscript-run` (the
 //! kernel) carries them out. Each is looked for where the person said it
-//! is, then beside the window's own program, then along `PATH`.
+//! is, then (by the shell) among the programs the window was installed
+//! with, then beside the window's own program, then along `PATH`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
