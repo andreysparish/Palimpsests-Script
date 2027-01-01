@@ -49,8 +49,18 @@ def _check(args: argparse.Namespace) -> int:
 def _rules(args: argparse.Namespace) -> int:
     from . import rules
 
+    asked = args.files != 1 or args.remember or args.ask_before_out
+    if (args.run_file is None) == (args.profile is None):
+        raise ScriptError("name a packed run (run.json), or a profile with --profile: one of the two")
+    if args.profile is None and asked:
+        raise ScriptError("--files, --remember and --ask-before-out go with --profile: a packed run carries its own")
+    told = (
+        rules.of_run(Path(args.run_file))
+        if args.profile is None
+        else rules.of_profile(args.profile, args.files, args.remember, args.ask_before_out)
+    )
     # For a program: one line, in ASCII, whatever the policy names.
-    print(json.dumps(rules.of_run(Path(args.run_file)), ensure_ascii=True, sort_keys=True))
+    print(json.dumps(told, ensure_ascii=True, sort_keys=True))
     return 0
 
 
@@ -692,9 +702,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rules_cmd = commands.add_parser(
         "rules",
-        help="say what the policy a packed run carries lets, rule by rule, as JSON for a program to show",
+        help="say what the policy a packed run carries lets, or the one a run of a profile would, rule by rule, "
+        "as JSON for a program to show",
     )
-    rules_cmd.add_argument("run_file", help="the run as it was packed (run.json)")
+    rules_cmd.add_argument("run_file", nargs="?", help="the run as it was packed (run.json)")
+    rules_cmd.add_argument(
+        "--profile", help="in the place of a run: the profile a run would be made of, and nothing is made"
+    )
+    rules_cmd.add_argument("--files", type=int, default=1, help="with --profile: as for a run made to take so many")
+    rules_cmd.add_argument(
+        "--remember",
+        type=_exchanges,
+        nargs="?",
+        const=REMEMBERS,
+        default=0,
+        metavar="N",
+        help="with --profile: as for a run made to remember",
+    )
+    rules_cmd.add_argument(
+        "--ask-before-out", action="store_true", help="with --profile: as for a run made to ask before it writes out"
+    )
     rules_cmd.set_defaults(run=_rules)
 
     marks_cmd = commands.add_parser(
