@@ -160,6 +160,20 @@ could go wrong. What it can ask of the shell is held to this:
   the shell says so and runs no second program. Putting another body
   in a message's place and vouching for marks are done with `pscript
   held`, not here.
+- What a run's policy lets is shown in the run's page, in words: who
+  may say what to whom, what comes in and goes out as files, what
+  waits for a person, what is kept, and what stops whom. It is the
+  policy the run carries as it was packed, which is the one the kernel
+  holds it to, and not `policy.toml` beside it; the program that makes
+  runs reads it as the kernel does (`pscript rules run.json`) and the
+  shell passes on what it said, each name cut and cleaned as what a
+  run holds is. It is asked for when the person opens it, for a run
+  the window made, one asking at a time. Every part of a rule is
+  said but what the fields of a message are; where a policy has more
+  rules of a kind than two hundred, or a rule more names than
+  sixty-four, the rest are left out and the page says at the top that
+  not all is shown. Nothing is decided by it, in the shell or the
+  page, and nothing in the window changes a policy.
 - It names a run by its directory, and the shell opens it only if the
   shell itself made that run (it keeps its own list, `runs.json`, in the
   application's configuration directory), its `run.json` reads as a
