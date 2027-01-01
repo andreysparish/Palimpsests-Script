@@ -68,16 +68,27 @@ fn held(pscript: &Path, directory: &Path) {
     std::fs::create_dir_all(&shown).expect("a directory for what is held");
     std::fs::write(
         directory.join("run.json"),
-        r#"{"journal":"journal.jsonl","watchdog":{"dir":"watch"},"held":"held"}"#,
+        r#"{"journal":"journal.jsonl","watchdog":{"dir":"watch"},"held":"held","things":"things"}"#,
     )
     .expect("a description");
+    // A file of text that waits, its bytes in the run's store under their digest, as the
+    // kernel keeps them: shown whole, and so let through. "# Report\n" is what it says.
+    let digest = "497b7725a00101d6cf82489ef502fb0918962b10aaa7279962ab5ec3edc62533";
+    let store = directory.join("things").join("store");
+    std::fs::create_dir_all(&store).expect("a store");
+    std::fs::write(store.join(digest), "# Report\n").expect("a thing");
+    let place = serde_json::to_string(&store.join(digest).to_string_lossy()).expect("a place");
+    let waits = format!(
+        r#"{{"hold":6,"file_out":"report.md","from":"writer","type":"text/markdown","size":9,"labels":[],"digest":"{digest}","thing":{place}}}"#
+    );
+    std::fs::write(shown.join("6-497b7725.json"), waits).expect("a held file of text");
     let message = format!(
         r#"{{"hold":3,"from":"writer","to":"reader","schema":"report/1","labels":["secret"],"digest":"ab12cd34{}","body":{{"text":"it says"}}}}"#,
         "0".repeat(56)
     );
     std::fs::write(shown.join("3-ab12cd34.json"), message).expect("a held message");
-    // A file that waits to be written out, and a message longer than is shown: not let through
-    // from the window, which has not shown them whole.
+    // A file that waits to be written out whose bytes are not where it says, and a message
+    // longer than is shown: not let through from the window, which has not shown them whole.
     let zeros = "0".repeat(56);
     let file = format!(
         r#"{{"hold":4,"file_out":"report.md","from":"writer","type":"text/markdown","size":20,"labels":[],"digest":"ab12cd34{zeros}","thing":"/run/things/ab12"}}"#
@@ -85,7 +96,7 @@ fn held(pscript: &Path, directory: &Path) {
     std::fs::write(shown.join("4-ab12cd34.json"), file).expect("a held file");
     let long = format!(
         r#"{{"hold":5,"from":"writer","to":"reader","schema":"report/1","labels":[],"digest":"ab12cd34{zeros}","body":{{"text":"{}"}}}}"#,
-        "x".repeat(6000)
+        "x".repeat(20_000)
     );
     std::fs::write(shown.join("5-ab12cd34.json"), long).expect("a long held message");
     let places = control::places(directory).expect("the places");
@@ -113,6 +124,19 @@ fn held(pscript: &Path, directory: &Path) {
     let written =
         shown.join("4-ab12cd34.approve").exists() || shown.join("5-ab12cd34.approve").exists();
     println!("held, what is not shown whole let through: {unseen:?}, an answer written: {written}");
+    let text = listed.held.iter().find(|thing| thing.name == "6-497b7725");
+    println!(
+        "held, a file of text in the run's store shown: {:?}, whole: {:?}",
+        text.and_then(|thing| thing.shown.as_deref()),
+        text.map(|thing| !thing.more)
+    );
+    held::answer(pscript, &places, "6-497b7725", Answer::Approve).expect("it let through");
+    println!(
+        "held, a file shown whole let through as: {}",
+        std::fs::read_to_string(shown.join("6-497b7725.approve"))
+            .expect("its file")
+            .trim_end()
+    );
     held::answer(pscript, &places, "4-ab12cd34", Answer::Reject).expect("a refusal");
     println!(
         "held, a file refused as: {}",
