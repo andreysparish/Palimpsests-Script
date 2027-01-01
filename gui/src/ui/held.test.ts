@@ -24,6 +24,12 @@ describe("what a run holds, in the window", () => {
     const told: Told[] = [];
     await backend.begin(directory, (one) => told.push(one));
     expect(await backend.held(directory)).toEqual({ held: [], more: 0, place: true });
+    // What it may do is said before it is made as it is asked to be, and after.
+    const before = await backend.rulesOfProfile({ profile: "documents", files: 200, remember: null, ask_out: true });
+    expect([before.boards.length, before.files_out.every((rule) => rule.hold)]).toEqual([0, true]);
+    const plain = await backend.rulesOfProfile({ profile: "documents", files: 200, remember: 6, ask_out: false });
+    expect([plain.boards.length, plain.files_out.some((rule) => rule.hold)]).toEqual([1, false]);
+    expect((await backend.rules(directory)).digest).toHaveLength(64);
     await backend.putNote(directory, "one");
     await backend.putNote(directory, "two");
     const listed = await backend.held(directory);
