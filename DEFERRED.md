@@ -441,7 +441,7 @@ after the fact.
   short, and too long); FLAC is not among the files the tests carry;
   sound without end, which waits for streams; a model that speaks.
 - The window (`docs/adr/0017`), not done: opened by a person, on any
-  system; an installer with the Python package and the kernel in it;
+  system;
   the lock files of the shell's crates and of the page's packages in
   the repository; of what a run holds, in the window: messages held
   by a run the window makes (its switch holds files written out, and
@@ -460,7 +460,14 @@ after the fact.
   window asks); of the installers: signing them, one for macOS, an
   AppImage and an `.msi`, the Windows one installed and tried in CI, a
   model's library built for a graphics card, the window opened from
-  one by a person; what a policy lets drawn, and the schemas it names
+  one by a person, the versions of the packages a bundle's Python
+  carries held to a list with their digests (they are as they were on
+  the day it was made, and are said in the bundle's `CARRIED.txt`), a
+  notice of the licences of all that is carried (the crates, the
+  page's packages, the libraries inside the Python and its packages),
+  the programs a run names begun isolated as `pscript` in a bundle is,
+  `pscript` in a bundle using the bundle's own kernel when begun from
+  a terminal, an installer told from another by its version; what a policy lets drawn, and the schemas it names
   said in words; the topology, stops and
   budgets as
   pictures; in the window, how many exchanges a run that remembers is
