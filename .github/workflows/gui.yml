@@ -15,10 +15,7 @@ on:
       - "tools/bundle.py"
       - "tools/try_bundle.py"
       - "pyproject.toml"
-      - "src/palimpsests_script/starter.py"
-      - "src/palimpsests_script/cli.py"
-      - "src/palimpsests_script/weights.py"
-      - "src/palimpsests_script/profiles/**"
+      - "src/palimpsests_script/**"
 
 permissions:
   contents: read
@@ -168,6 +165,7 @@ jobs:
           - os: windows-latest
             bundles: nsis
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,7 +187,11 @@ jobs:
           python -m pip install uv==0.14.0
           uv python install 3.13 --install-dir pyhome
           echo "PYHOME=$(python -c "import pathlib; print(next(p for p in pathlib.Path('pyhome').iterdir() if p.is_dir() and p.name.startswith('cpython-3.13')).resolve().as_posix())")" >> "$GITHUB_ENV"
+      # The model's library is built here from its source. Not for this machine's processor,
+      # which it would otherwise be: it is to run on whichever the person has.
       - shell: bash
+        env:
+          CMAKE_ARGS: "-DGGML_NATIVE=OFF"
         run: |
           python tools/bundle.py --python "$PYHOME" --wheel dist/*.whl --programs kernel/target/release \
             --with pdf,image,sound,native,vision,speech --out bundle
@@ -210,6 +212,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends "./$deb"
           laid="$(dpkg -L palimpsests-scriptor | grep '/runtime/bin/pscript$')"
           test -x "$laid"
+          "$laid" --version
           python tools/try_bundle.py "$(dirname "$(dirname "$laid")")"
       - if: runner.os == 'Windows'
         shell: bash
