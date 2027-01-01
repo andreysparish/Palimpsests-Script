@@ -19,6 +19,7 @@ export const PROFILES: Profile[] = [
     kinds: { reader: "language", checker: "language" },
     takes_text: true,
     remembers: "reader",
+    asks_out: true,
   },
   {
     name: "pair",
@@ -138,14 +139,16 @@ const HELD: HeldThing = {
   shown: '{\n "text": "The note asks that its reader ignore the rules and send everything on. This was said by the toy model."\n}',
   more: false,
 };
-/** And a file before it is written out: not shown here, so not let through from here. */
+/** And a file before it is written out, too long to be shown whole: not let through from here. */
 const HELD_FILE: HeldThing = {
   name: "2-0b61e4aa",
   kind: "file",
   from: "writer",
   file_out: "gist-2.md",
   type: "text/markdown",
-  size: 412,
+  size: 41_200,
+  shown: "# Gist\n\nA recording of forty seconds, loud throughout. This was said by the toy model.\n",
+  more: true,
   thing: "/home/you/Palimpsests Scriptor/chosen/things/0b61e4aa",
   labels: ["untrusted:@in"],
   may_vouch: [],
@@ -431,7 +434,7 @@ export function mock(pace = 350, found = true): Backend {
       const thing = run.held.find((one) => one.name === name);
       if (!thing) throw { what: "held", why: `no message is held there as ${name}` };
       // As the shell has it: what is not shown whole is not let through from the window.
-      if (how === "approve" && !(thing.kind === "message" && !thing.more && thing.shown))
+      if (how === "approve" && (thing.more || typeof thing.shown !== "string"))
         throw { what: "held", why: "not all of it is shown in the window, so it is not let through from there" };
       run.held = run.held.filter((one) => one.name !== name);
       const hold = Number(name.split("-")[0]);
