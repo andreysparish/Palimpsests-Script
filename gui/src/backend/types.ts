@@ -203,6 +203,8 @@ export interface Backend {
   begin(directory: string, tell: (told: Told) => void): Promise<void>;
   askToEnd(directory: string): Promise<void>;
   fullStop(directory: string): Promise<void>;
+  /** What the policy of a run made this way would let, before one is made: nothing is made by asking. */
+  rulesOfProfile(wanted: Pick<Wanted, "profile" | "files" | "remember" | "ask_out">): Promise<Rules>;
   /** What the policy the run carries lets, rule by rule. */
   rules(directory: string): Promise<Rules>;
   /** What the run holds for a person to let through or not. */
