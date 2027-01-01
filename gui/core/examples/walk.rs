@@ -59,6 +59,69 @@ fn named(pscript: &Path, pscript_run: &Path, directory: &Path, file: &Path) {
     assert!(as_reckoned, "{names:?}");
 }
 
+/// What a run holds, listed and answered by the program that makes runs: a message as a run
+/// writes it, in a directory a run's description names, and the answer the window gives.
+fn held(pscript: &Path, directory: &Path) {
+    use pscript_gui_core::held::{self, Answer};
+    let _ = std::fs::remove_dir_all(directory);
+    let shown = directory.join("held");
+    std::fs::create_dir_all(&shown).expect("a directory for what is held");
+    std::fs::write(
+        directory.join("run.json"),
+        r#"{"journal":"journal.jsonl","watchdog":{"dir":"watch"},"held":"held"}"#,
+    )
+    .expect("a description");
+    let message = format!(
+        r#"{{"hold":3,"from":"writer","to":"reader","schema":"report/1","labels":["secret"],"digest":"ab12cd34{}","body":{{"text":"it says"}}}}"#,
+        "0".repeat(56)
+    );
+    std::fs::write(shown.join("3-ab12cd34.json"), message).expect("a held message");
+    // A file that waits to be written out, and a message longer than is shown: not let through
+    // from the window, which has not shown them whole.
+    let zeros = "0".repeat(56);
+    let file = format!(
+        r#"{{"hold":4,"file_out":"report.md","from":"writer","type":"text/markdown","size":20,"labels":[],"digest":"ab12cd34{zeros}","thing":"/run/things/ab12"}}"#
+    );
+    std::fs::write(shown.join("4-ab12cd34.json"), file).expect("a held file");
+    let long = format!(
+        r#"{{"hold":5,"from":"writer","to":"reader","schema":"report/1","labels":[],"digest":"ab12cd34{zeros}","body":{{"text":"{}"}}}}"#,
+        "x".repeat(6000)
+    );
+    std::fs::write(shown.join("5-ab12cd34.json"), long).expect("a long held message");
+    let places = control::places(directory).expect("the places");
+    let listed = held::listed(pscript, &places).expect("what is held");
+    let one = &listed.held[0];
+    println!(
+        "held: {} listed in a place: {}, {} {} from {:?} to {:?}, says {:?}",
+        listed.held.len(),
+        listed.place,
+        one.kind,
+        one.name,
+        one.from,
+        one.to,
+        one.shown.as_deref().map(|text| text.contains("it says"))
+    );
+    held::answer(pscript, &places, &one.name, Answer::Approve).expect("an answer");
+    let answer = std::fs::read_to_string(shown.join("3-ab12cd34.approve")).expect("its file");
+    println!("held answered as: {}", answer.trim_end());
+    let none = held::answer(pscript, &places, "9-00000000", Answer::Reject).is_err();
+    println!("held, one that is not there answered: {}", !none);
+    let unseen: Vec<bool> = ["4-ab12cd34", "5-ab12cd34"]
+        .iter()
+        .map(|name| held::answer(pscript, &places, name, Answer::Approve).is_ok())
+        .collect();
+    let written =
+        shown.join("4-ab12cd34.approve").exists() || shown.join("5-ab12cd34.approve").exists();
+    println!("held, what is not shown whole let through: {unseen:?}, an answer written: {written}");
+    held::answer(pscript, &places, "4-ab12cd34", Answer::Reject).expect("a refusal");
+    println!(
+        "held, a file refused as: {}",
+        std::fs::read_to_string(shown.join("4-ab12cd34.reject"))
+            .expect("its file")
+            .trim_end()
+    );
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 4 || args.len() > 6 {
@@ -78,6 +141,7 @@ fn main() {
         let beside = PathBuf::from(format!("{}-named", args[2]));
         named(pscript, pscript_run, &beside, Path::new(model));
     }
+    held(pscript, &PathBuf::from(format!("{}-held", args[2])));
     let profiles = make::profiles(pscript).expect("the profiles");
     let profile = profiles
         .iter()
