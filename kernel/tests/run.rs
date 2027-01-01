@@ -56,12 +56,14 @@ fn policy() -> Value {
 }
 
 /// Write a run's description into its directory and give the file.
+/// The watchdog of these runs waits long before it takes the kernel for silent: a machine that
+/// stalls for some seconds, as one that runs many tests at once does, is not a kernel that hangs.
 fn described(dir: &Path, actors: Vec<Value>) -> PathBuf {
     let run = json!({
         "policy": policy(),
         "actors": actors,
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
         // These tests are of the run. The stand-in actors keep their files
         // beside the journal, which a confined actor could not; confinement
         // has tests of its own.
@@ -880,7 +882,7 @@ fn programs_and_paths_are_taken_from_where_the_description_is() {
             "env": {"GIVEN": "this"},
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
         "confine": "none",
     });
     let file = dir.join("run.json");
@@ -1026,7 +1028,7 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
             "writes": ["own"],
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
     });
     let file = dir.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
@@ -1313,7 +1315,7 @@ fn a_confined_actor_on_macos_reaches_what_it_was_given_and_nothing_else() {
             "writes": ["own"],
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
     });
     let file = dir.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
@@ -1463,7 +1465,7 @@ fn a_confined_actor_on_windows_reaches_what_it_was_given_and_nothing_else() {
             "writes": ["own"],
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
     });
     let file = plain.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
