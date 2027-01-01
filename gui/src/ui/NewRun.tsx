@@ -40,6 +40,8 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
   const [adding, setAdding] = useState(false);
   // Whether the run is to remember what was said before: not unless the person says so.
   const [remember, setRemember] = useState(false);
+  // Whether each file waits for the person before it is written out: not unless the person says so.
+  const [askOut, setAskOut] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Why | null>(null);
   const group = useId();
@@ -80,6 +82,7 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
     setPicks({});
     // And is not made to remember unless the person says so for it.
     setRemember(false);
+    setAskOut(false);
   };
 
   const place = async () => {
@@ -90,7 +93,7 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
     }
   };
 
-  const wanted = wantedOf(profile, directory, picks, models, remember);
+  const wanted = wantedOf(profile, directory, picks, models, remember, askOut);
   const problem = "problem" in wanted ? wanted.problem : null;
 
   const make = async (begin: boolean) => {
@@ -252,6 +255,26 @@ export function NewRun({ backend, tools, profiles, models, onModels, onMade }: P
                 </label>
                 <span className="row-value" id={`${group}-remember-hint`}>
                   {t("new.remember.hint", { actor: profile.remembers, n: String(REMEMBERS) })}
+                </span>
+              </div>
+            </div>
+          ) : null}
+          {/* A run that writes files out is asked whether each is to wait for the person first. */}
+          {profile?.takes_files && profile.asks_out ? (
+            <div className="row ask-out">
+              <div className="row-text">
+                <label className="toggle" htmlFor={`${group}-ask-out`}>
+                  <input
+                    id={`${group}-ask-out`}
+                    type="checkbox"
+                    checked={askOut}
+                    aria-describedby={`${group}-ask-out-hint`}
+                    onChange={(event) => setAskOut(event.target.checked)}
+                  />
+                  {t("new.ask_out.label")}
+                </label>
+                <span className="row-value" id={`${group}-ask-out-hint`}>
+                  {t("new.ask_out.hint")}
                 </span>
               </div>
             </div>
