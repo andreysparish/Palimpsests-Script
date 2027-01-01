@@ -443,8 +443,17 @@ after the fact.
 - The window (`docs/adr/0017`), not done: opened by a person, on any
   system; an installer with the Python package and the kernel in it;
   the lock files of the shell's crates and of the page's packages in
-  the repository; answering what
-  a run holds from the window; the topology, stops and budgets as
+  the repository; of what a run holds, in the window: a profile or a
+  switch that makes a run hold anything (no run the window makes holds
+  a thing unless its policy is written to), another body put in a
+  message's place, marks vouched for, a held file's bytes read or a
+  long message read whole (neither is let through from the window
+  until it is), the answers under a person's own name and not
+  `window`, a box of the shell's own before an answer is written, a
+  thing answered by its whole digest, and the whole way tried from a
+  kernel that holds a thing to the answer in its journal (the window's
+  part is tried with a held file written by hand); the topology, stops and
+  budgets as
   pictures; in the window, how many exchanges a run that remembers is
   given again (it is six, as `pscript init --remember` has it with no
   number; `docs/REMEMBERING.md`), and a run already made set to
