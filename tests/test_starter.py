@@ -612,6 +612,7 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
             "kinds",
             "takes_text",
             "remembers",
+            "asks_out",
         }, name
         assert sorted(profile["kinds"]) == sorted(profile["actors"]), name
         assert profile["about"] == starter.profiles()[name]["about"] and profile["actors"], name
@@ -624,6 +625,10 @@ def test_the_profiles_are_told_to_a_program_that_offers_them(capsys) -> None:
     assert told["sound"]["kinds"] == {"ear": "speech", "writer": "language"}
     # A text file is among what the documents profile takes, and not among what the others do.
     assert [name for name, profile in told.items() if profile["takes_text"]] == ["documents"]
+    # Which can be made to ask a person before a file is written out: those that take files.
+    assert {name for name, profile in told.items() if profile["asks_out"]} == {
+        name for name, profile in told.items() if profile["takes_files"]
+    }
     # Who can be given again what was said before, in a run made to remember: where one answers in writing.
     assert {name: profile["remembers"] for name, profile in told.items() if profile["remembers"]} == {
         "documents": "reader",
