@@ -17,6 +17,7 @@
 pub mod control;
 pub mod fetch;
 pub mod files;
+pub mod held;
 pub mod line;
 pub mod make;
 pub mod models;
