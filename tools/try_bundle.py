@@ -55,6 +55,10 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     env = {name: os.environ[name] for name in KEPT if name in os.environ}
+    # Windows has a list of places for programs on every machine, and some libraries take
+    # it as given: the system's own place alone, where no Python is.
+    if EXE and "SYSTEMROOT" in env:
+        env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32")
     with tempfile.TemporaryDirectory(prefix="pscript bundle ", ignore_cleanup_errors=True) as tmp:
         bundle = Path(tmp) / "moved here" / "bundle"
         shutil.copytree(argv[1], bundle, symlinks=True)
