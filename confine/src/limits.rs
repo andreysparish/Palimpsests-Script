@@ -57,6 +57,20 @@ mod job;
 #[cfg(all(unix, target_pointer_width = "64"))]
 mod sys;
 
+/// On Windows, a process this one began is ended when this one ends, however it ends;
+/// what that process starts is not. For a program that stands before another and waits.
+#[cfg(windows)]
+pub fn ended_with_this(process: &impl std::os::windows::io::AsRawHandle) -> Result<(), String> {
+    job::ended_with_this(process).map_err(|error| format!("a job: {error}"))
+}
+
+/// On Windows, this process is not ended by Ctrl+C at its console: it waits for the one
+/// it began, which hears the same.
+#[cfg(windows)]
+pub fn outlast_interrupts() {
+    job::outlast_interrupts();
+}
+
 /// The least memory a process can be held to: below this not even the
 /// program that sets the limit goes on.
 pub const LEAST_MEMORY: u64 = 16 << 20;
