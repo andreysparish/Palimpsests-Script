@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Backend, Files, Opened, Text } from "../backend/types";
 import { Held } from "./Held";
+import { Rules } from "./Rules";
 import { t, tn, tr, useLocale, verbatim } from "../i18n";
 import { endedWell, type Actor, type Entry, type Run } from "../run/state";
 import { Dialog } from "./Dialog";
@@ -818,6 +819,7 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
               <p className="hint">{t("run.about.later")}</p>
             )}
           </details>
+          <Rules backend={backend} directory={directory} />
         </aside>
       </div>
 
