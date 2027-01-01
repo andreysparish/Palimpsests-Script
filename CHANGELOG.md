@@ -24,7 +24,10 @@ against version 1.
   put anywhere and names no place. `pscript` in it is a small program
   (`pscript-py`) that finds that Python by where it is itself.
   `tools/try_bundle.py` tries a bundle moved, with nothing of the
-  machine's own. The window looks first among the programs it was
+  machine's own: its Python looks nowhere outside it, each part asked
+  for loads, and a run of it is carried out and its journal holds. On
+  Windows the Python `pscript` begins is ended if `pscript` is, and the
+  kernel's programs carry the C runtime in themselves. The window looks first among the programs it was
   installed with, and CI builds installers of the window with a bundle
   inside (`.deb`, and a Windows installer), kept with each run to be
   fetched. They are not signed, and the window in them has been
