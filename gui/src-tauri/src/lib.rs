@@ -244,7 +244,11 @@ fn said(app: &tauri::AppHandle) -> Said {
 /// the `bin` of a bundle among the window's own files (`tools/bundle.py`).
 fn bundled(app: &tauri::AppHandle) -> Option<PathBuf> {
     let bin = app.path().resource_dir().ok()?.join("runtime").join("bin");
-    bin.is_dir().then_some(bin)
+    // Both or neither: one of them is not paired with another from somewhere else.
+    let both = ["pscript", "pscript-run"]
+        .iter()
+        .all(|which| core_tools::find(which, None, Some(&bin), &[]).is_some());
+    both.then_some(bin)
 }
 
 /// Where one of the two programs is: where it was said to be; else among those the window
