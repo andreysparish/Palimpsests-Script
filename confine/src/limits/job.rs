@@ -54,6 +54,10 @@ const LIMIT_JOB_TIME: u32 = 0x0000_0004;
 const LIMIT_JOB_MEMORY: u32 = 0x0000_0200;
 /// A process of the job that fails is ended, with nothing shown.
 const DIE_ON_UNHANDLED_EXCEPTION: u32 = 0x0000_0400;
+/// The job's processes are ended when the last handle to the job is closed.
+const KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+/// What a process of the job starts is not in the job.
+const SILENT_BREAKAWAY_OK: u32 = 0x0000_1000;
 /// `JobObjectExtendedLimitInformation`.
 const EXTENDED_LIMIT_INFORMATION: i32 = 9;
 
@@ -69,6 +73,73 @@ extern "system" {
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     fn GetCurrentProcess() -> Handle;
     fn CloseHandle(handle: Handle) -> i32;
+    fn SetConsoleCtrlHandler(heard: Option<unsafe extern "system" fn(u32) -> i32>, add: i32)
+        -> i32;
+}
+
+/// What the console sends (Ctrl+C, Ctrl+Break) is taken as heard, and nothing is done.
+unsafe extern "system" fn heard(_: u32) -> i32 {
+    1
+}
+
+/// This process is not ended by Ctrl+C or Ctrl+Break at its console. For one that only
+/// waits for another it began: that one hears the same keys and ends as it will, and this
+/// one is there to end as it ended.
+pub fn outlast_interrupts() {
+    // SAFETY: `heard` is a function of this program that lives as long as the program,
+    // takes what the system passes and touches nothing.
+    unsafe { SetConsoleCtrlHandler(Some(heard), 1) };
+}
+
+/// Put a process this one began in a job that ends it when this process ends, however
+/// this one ends. What that process starts is not in the job. The handle to the job is
+/// kept for as long as this process lives: the system closes it then, and that is what
+/// ends the other.
+pub fn ended_with_this(process: &impl std::os::windows::io::AsRawHandle) -> io::Result<()> {
+    // SAFETY: no attributes and no name: two null pointers the system takes as that.
+    let job = unsafe { CreateJobObjectW(null(), null()) };
+    if job.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let limits = ExtendedLimits {
+        basic: BasicLimits {
+            per_process_user_time: 0,
+            per_job_user_time: 0,
+            flags: KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK,
+            minimum_working_set: 0,
+            maximum_working_set: 0,
+            active_processes: 0,
+            affinity: 0,
+            priority_class: 0,
+            scheduling_class: 0,
+        },
+        io: IoCounters { counts: [0; 6] },
+        process_memory: 0,
+        job_memory: 0,
+        peak_process_memory: 0,
+        peak_job_memory: 0,
+    };
+    // SAFETY: `limits` is laid out as the system's header has it, lives until
+    // the call returns, and its length is given; the system reads it and keeps nothing.
+    let set = unsafe {
+        SetInformationJobObject(
+            job,
+            EXTENDED_LIMIT_INFORMATION,
+            (&raw const limits).cast(),
+            size_of::<ExtendedLimits>() as u32,
+        )
+    };
+    // SAFETY: the job's handle is this function's own; the process's is the caller's,
+    // open for as long as the caller holds what it was taken from.
+    let held = set != 0 && unsafe { AssignProcessToJobObject(job, process.as_raw_handle()) } != 0;
+    if held {
+        // Not closed: closing it is what ends the process.
+        return Ok(());
+    }
+    let failed = io::Error::last_os_error();
+    // SAFETY: the handle is this function's own, and is not used again.
+    unsafe { CloseHandle(job) };
+    Err(failed)
 }
 
 /// Put this process in a job of its own, limited to so many bytes of
