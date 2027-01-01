@@ -18,6 +18,19 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- What a run holds for a person is listed and answered in the window:
+  each held message with who sent it to whom, its marks and what it
+  says, each file that waits to be written out with what it is said
+  to be, and two answers, let it through or not, recorded in the
+  journal under the name `window`. Letting through is asked about once
+  more, and is offered only for a message shown whole: a file, and a
+  message too long to be shown, are let through with `pscript held`,
+  where they can be read. `pscript held --json` lists what is held
+  for a program to read, opening no more files than it lists. What came of a held thing is shown in
+  the conversation where its holding was. No profile holds anything
+  yet: a run holds only what a policy written for it says to.
+- In the window a run is called a session, in English and Ukrainian;
+  the commands, the journal and the documents keep `run`.
 - The window asks, where a run is made from a profile that can
   remember, whether it should: a switch, off until the person turns
   it on, that says who is then given what again, and that an earlier
