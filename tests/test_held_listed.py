@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def test_what_is_held_is_listed_for_a_program_the_earliest_first(tmp_path: Path,
     assert main(["held", str(tmp_path), "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"held": [], "more": 0}
     shown(tmp_path, 12, may_vouch=["secret"])
-    shown(tmp_path, 3, body={"text": "\x1b[2J\u202e" + "x" * 5000})
+    shown(tmp_path, 3, body={"text": "\x1b[2J\u202e" + "x" * 20000})
     thing = {"hold": 14, "file_out": "report.md", "from": "writer", "type": "text/markdown", "size": 20}
     thing |= {"labels": ["secret"], "digest": "ab12cd34" + "0" * 56, "thing": "/run/things/ab12"}
     (tmp_path / "14-ab12cd34.json").write_text(json.dumps(thing), encoding="utf-8")
@@ -58,6 +59,9 @@ def test_what_is_held_is_listed_for_a_program_the_earliest_first(tmp_path: Path,
         "labels": ["secret"],
         "marks_cut": False,
         "may_vouch": [],
+        # Its bytes are not where it says: nothing of it is given, and that is said.
+        "shown": None,
+        "more": True,
     }
 
 
@@ -132,3 +136,60 @@ def test_no_more_is_read_or_printed_than_is_listed(tmp_path: Path, capsys, monke
     assert told["held"][0]["labels"] == [] and told["held"][0]["marks_cut"] is True
     assert len(told["held"][0]["may_vouch"]) == held.MARKS_AT_MOST
     assert len(out) < 2 << 20
+
+
+def waits(directory: Path, store: Path, hold: int, data: bytes, **more) -> str:
+    """A file held before it is written out, as the kernel shows it, with its bytes in a store."""
+    digest = hashlib.sha256(data).hexdigest()
+    store.mkdir(exist_ok=True)
+    (store / digest).write_bytes(data)
+    thing = {"hold": hold, "file_out": "report.md", "from": "writer", "type": "text/markdown", "size": len(data)}
+    thing |= {"labels": [], "digest": digest, "thing": str(store / digest)} | more
+    (directory / f"{hold}-{digest[:8]}.json").write_text(json.dumps(thing), encoding="utf-8")
+    return digest
+
+
+def test_the_text_of_a_file_that_waits_is_given_if_it_is_what_would_be_written(tmp_path: Path) -> None:
+    held_in, store = tmp_path / "held", tmp_path / "store"
+    held_in.mkdir()
+    waits(held_in, store, 1, "# Report\n\nIt says \u0442\u0430\u043a.\n".encode())
+    (one,) = held.listed(held_in)["held"]
+    assert (one["kind"], one["shown"], one["more"]) == ("file", "# Report\n\nIt says \u0442\u0430\u043a.\n", False)
+    # Longer than is given at once: cut, and said to be.
+    waits(held_in, store, 2, b"x" * (held.LISTED_SHOWN_AT_MOST + 5))
+    long = held.listed(held_in)["held"][1]
+    assert len(long["shown"]) == held.LISTED_SHOWN_AT_MOST and long["more"] is True
+    # Not given, each for its reason: nothing is shown, and it is said that not all is.
+    other = store / "elsewhere"
+    other.write_bytes(b"secret")
+    cases = {
+        3: waits(held_in, store, 3, b"\x89PNG\r\n", type="image/png"),
+        4: waits(held_in, store, 4, b"\xff\xfe not text"),
+        5: waits(held_in, store, 5, b"x" * (held.LISTED_FILE_AT_MOST + 1)),
+        6: waits(held_in, store, 6, b"said", size=3),
+        7: waits(held_in, store, 7, b"changed since"),
+        8: waits(held_in, store, 8, b"named elsewhere", thing=str(other)),
+        9: waits(held_in, store, 9, b"no digest", digest="zz"),
+        10: waits(held_in, store, 10, b"relative", thing="store/x"),
+        11: waits(held_in, store, 11, b"gone"),
+        12: waits(held_in, store, 12, b"a link"),
+    }
+    # A record that names another thing than the one its file is named by: what would be shown
+    # is not what is answered for.
+    other_digest = waits(held_in, store, 13, b"All fine, nothing to see.")
+    (held_in / f"13-{other_digest[:8]}.json").rename(held_in / "13-0badc0de.json")
+    cases[13] = other_digest
+    (store / cases[7]).write_bytes(b"changed SINCE")
+    (store / cases[11]).unlink()
+    (store / cases[12]).unlink()
+    (store / cases[12]).symlink_to(other)
+    told = {int(one["name"].partition("-")[0]): one for one in held.listed(held_in)["held"]}
+    for hold in cases:
+        assert (told[hold]["shown"], told[hold]["more"]) == (None, True), hold
+    assert "secret" not in json.dumps(told) and "nothing to see" not in json.dumps(told)
+    # Where its bytes are is given, however long the path.
+    deep = store / ("d" * 120) / ("e" * 120)
+    deep.mkdir(parents=True)
+    waits(held_in, deep, 14, b"deep")
+    last = held.listed(held_in)["held"][-1]
+    assert last["thing"].startswith(str(deep)) and last["shown"] == "deep"
