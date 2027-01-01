@@ -607,9 +607,15 @@ def _held(args: argparse.Namespace) -> int:
         raise ScriptError("--replace goes with --body, the file that holds the body to put in the message's place")
     if (how == "vouch") != (args.off is not None):
         raise ScriptError("--vouch goes with --off, the marks to take off what is let go")
+    if args.json and hold is not None:
+        raise ScriptError("--json lists what is held: it does not go with an answer")
     if hold is None:
         if args.name is not None:
             raise ScriptError("--as goes with --approve, --reject, --replace or --vouch")
+        if args.json:
+            # For a program: one line, in ASCII, whatever the held things say.
+            print(json.dumps(held.listed(directory), ensure_ascii=True, sort_keys=True))
+            return 0
         print("\n".join(held.told(directory)))
         return 0
     if args.name is None:
@@ -825,6 +831,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     how.add_argument("--vouch", metavar="NAME", help="let this one through with marks taken off it (--off)")
     held_cmd.add_argument("--off", metavar="MARK", nargs="+", help="with --vouch: the marks to take off, as shown")
     held_cmd.add_argument("--as", dest="name", help="the name to answer under: recorded with the answer")
+    held_cmd.add_argument("--json", action="store_true", help="list what is held as JSON, for a program to read")
     held_cmd.set_defaults(run=_held)
 
     shelf_cmd = commands.add_parser(
