@@ -124,7 +124,10 @@ could go wrong. What it can ask of the shell is held to this:
   said before is the person's to say, with a switch that is off until
   turned on; the page can ask for it only for a run of several files,
   of from 1 to 64 exchanges, and `pscript init` refuses it for a
-  profile with no actor that can be made to remember.
+  profile with no actor that can be made to remember. Whether every
+  file waits for the person before it is written out is the person's
+  to say in the same way; the page can ask for it only for a run of
+  several files, since a run of one ends before anyone could answer.
 - What a run holds for a person (a message a rule of its policy
   holds, or a file that waits before it is written out) is listed in
   the run's page and answered there: let through, or not. The shell
@@ -138,14 +141,21 @@ could go wrong. What it can ask of the shell is held to this:
   refused before a program is run. Every answer is under the name
   `window`, which the journal records: the window does not know who
   sits at it. What a held message says is passed to the page as text,
-  cut to four thousand letters, with nothing in it that moves a
+  cut to sixteen thousand letters, with nothing in it that moves a
   cursor, and with every letter that is not seen and changes how the
   text beside it reads (one that turns the direction of writing, a
   space of no width) written out as what it is; and is shown as text.
-  Only a message shown whole is let through from the window: the
-  shell lists what is held anew before it writes that answer, and
-  refuses it for a file, whose bytes the window does not show, and
-  for a message that was cut. Not letting a thing through is not held
+  A file of text that waits to be written out is shown too: the
+  program reads its bytes where the kernel's record says and gives
+  them only if they are those the record names by its digest, which
+  is the digest its file is named by; and the shell passes them on
+  only if that place is the run's own store. So what is shown is what
+  would be written, where the actors are confined and cannot write
+  where the records are. A file with anything in it that is not a
+  letter, a tab or the end of a line is not shown as whole. Only what is shown whole is
+  let through from the window: the shell lists what is held anew
+  before it writes that answer, and refuses it for a file that is no
+  text or is long, and for a message that was cut. Not letting a thing through is not held
   to that. One listing at a time: asked again before it has answered,
   the shell says so and runs no second program. Putting another body
   in a message's place and vouching for marks are done with `pscript
