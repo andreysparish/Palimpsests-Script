@@ -427,6 +427,31 @@ export function mock(pace = 350, found = true): Backend {
     },
     askToEnd: async (directory) => end(directory, "end"),
     fullStop: async (directory) => end(directory, "stop"),
+    // What the stand-in's session may do: as a documents session made to ask and to remember.
+    rules: async () => ({
+      digest: "bb1887fe50237936ba56c4d27af1f2d772eb226baaf3ea901c550c2312bf9cac",
+      more: 0,
+      names_more: 0,
+      messages: [
+        { from: ["reader"], to: ["checker"], schema: "summary/1", hold: false, not_with: ["secret:*"], vouch: [] },
+        { from: ["checker"], to: ["reader"], schema: "check/1", hold: false, not_with: [], vouch: [] },
+      ],
+      boards: [{ area: "said-before", mode: "latest", writers: ["reader"], readers: ["reader"] }],
+      files_in: [
+        { to: "reader", schema: "document/1", types: ["application/pdf"], max_bytes: 50_000_000, by: "pdf", makes: "text/markdown", max_made_bytes: 8000, labels: [] },
+        { to: "reader", schema: "document/1", types: ["text/markdown", "text/plain"], max_bytes: 50_000_000, by: "plain", makes: "text/markdown", max_made_bytes: 8000, labels: [] },
+      ],
+      files_out: [{ actors: ["checker", "reader"], types: ["text/markdown"], max_bytes: 100_000, hold: true, not_with: [], vouch: [] }],
+      tools: [],
+      searches: [],
+      things: [],
+      signals: [],
+      stop_requests: [{ from: ["checker"], targets: ["reader"], levels: ["pause"] }],
+      stops: [
+        { target: "@all", level: "pause", budget: "messages", over: 219, window_ms: 60_000, signal: null },
+        { target: "reader", level: "pause", budget: "steps", over: 600_000, window_ms: 60_000, signal: null },
+      ],
+    }),
     held: async (directory) => ({ held: going.get(directory)?.held ?? [], more: 0, place: true }),
     async answerHeld(directory, name, how) {
       const run = going.get(directory);
