@@ -60,7 +60,11 @@ pub fn read_profiles(printed: &str) -> Result<Vec<Profile>, Failed> {
 
 /// Run a program to its end and take what it printed: `Failed` with what it
 /// said on standard error if it could not be run or ended with a failure.
-fn printed(what: &'static str, command: &mut Command, within: Duration) -> Result<String, Failed> {
+pub(crate) fn printed(
+    what: &'static str,
+    command: &mut Command,
+    within: Duration,
+) -> Result<String, Failed> {
     // What Python prints is read as UTF-8 here, whatever the system's own way of writing is.
     let out = ran(what, command.env("PYTHONUTF8", "1"), within)?;
     if !out.well {
