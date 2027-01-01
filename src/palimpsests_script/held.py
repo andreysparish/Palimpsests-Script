@@ -18,6 +18,7 @@ a run before is not one to whatever has that number now.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -135,9 +136,12 @@ def read_body(source: Path) -> object:
 # The most held things that are listed for a program to read, and of the marks of one.
 LISTED_AT_MOST = 64
 # The most of one held message's body that is given to a program that lists them.
-LISTED_SHOWN_AT_MOST = 4000
+LISTED_SHOWN_AT_MOST = 16000
+# The largest held file whose text is read to be given with it.
+LISTED_FILE_AT_MOST = 64 << 10
 # The longest name, kind or mark that is given to it; a longer one is given as nothing.
 LISTED_TEXT_AT_MOST = 200
+PATH_AT_MOST = 4096
 MARKS_AT_MOST = 64
 
 
@@ -153,13 +157,54 @@ def _read(path: Path) -> dict | None:
     return message if isinstance(message, dict) else None
 
 
+def _text_of(message: dict, stem: str) -> str | None:
+    """The text of a file that waits to be written out, if it is one that can be given whole.
+
+    It is text by what the kernel says of it, no larger than is read, and its bytes are those the
+    kernel named: they are read where its record says, and held to the digest in that record,
+    which is the one its file is named by, so that what is given is what would be written out
+    and nothing else. Anything short of that is given as nothing. (It is the record that is
+    believed: where an actor is not confined and can write where the records are, it can answer
+    them too.)
+    """
+    kind, size, digest, thing = (message.get(key) for key in ("type", "size", "digest", "thing"))
+    if not (isinstance(kind, str) and kind.startswith("text/")):
+        return None
+    if type(size) is not int or not 0 <= size <= LISTED_FILE_AT_MOST:
+        return None
+    if not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) and isinstance(thing, str)):
+        return None
+    # The record is answered by the name of its file, which begins its digest: a record that
+    # names another digest would show one thing and have another answered for.
+    if stem.partition("-")[2] != digest[:8]:
+        return None
+    path = Path(thing)
+    try:
+        # Named by its digest, as the store names it: nothing else is opened.
+        if path.name != digest or not path.is_absolute() or path.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_size != size:
+            return None
+        with path.open("rb") as file:
+            data = file.read(LISTED_FILE_AT_MOST + 1)
+    except (OSError, ValueError):
+        return None
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def listed(directory: Path) -> dict:
     """What is held, for a program to read: the earliest first, no more of them than are listed at once.
 
     Each is named as its file is, and is a `message` or a `file` that waits to be written out. What
-    a message says is given as text, cut where it is long (`more` then); what is not a text where
-    one belongs is given as nothing, since the files lie where an actor's words reach. No more
-    files are read than are listed: the rest are counted by their names.
+    a message says is given as text, cut where it is long (`more` then); so is what a file says
+    that waits to be written out, if it is text of no great length (`_text_of`). What is not a
+    text where one belongs is given as nothing, since the files lie where an actor's words reach.
+    No more files are read than are listed: the rest are counted by their names.
     """
     if not directory.is_dir():
         raise ScriptError(f"{directory}: not a directory")
@@ -204,8 +249,16 @@ def listed(directory: Path) -> dict:
                 "file_out": text(message.get("file_out")),
                 "type": text(message.get("type")),
                 "size": size if type(size) is int and 0 <= size < 2**63 else None,
-                # Where its bytes can be read: nothing here reads them.
-                "thing": text(message.get("thing")),
+                # Where its bytes can be read: a path, however long.
+                "thing": sound(message["thing"])
+                if isinstance(message.get("thing"), str) and len(message["thing"]) <= PATH_AT_MOST
+                else None,
+            }
+            said = _text_of(message, stem)
+            about |= {
+                # Its text, if it is text that can be given: all of it, or cut (`more` then).
+                "shown": None if said is None else said[:LISTED_SHOWN_AT_MOST],
+                "more": said is None or len(said) > LISTED_SHOWN_AT_MOST,
             }
         else:
             try:
