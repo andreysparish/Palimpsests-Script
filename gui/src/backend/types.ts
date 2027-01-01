@@ -199,6 +199,10 @@ export interface Backend {
   begin(directory: string, tell: (told: Told) => void): Promise<void>;
   askToEnd(directory: string): Promise<void>;
   fullStop(directory: string): Promise<void>;
+  /** What the run holds for a person to let through or not. */
+  held(directory: string): Promise<HeldListed>;
+  /** Answer one held thing, by the name it is listed under. The run takes the answer within a moment. */
+  answerHeld(directory: string, name: string, how: "approve" | "reject"): Promise<void>;
   /** Ask the run to let go on what is paused. False if a request was there already, not heeded yet. */
   setGoing(directory: string): Promise<boolean>;
   files(directory: string): Promise<Files>;
@@ -220,4 +224,36 @@ export interface Backend {
   closeAnyway(): Promise<void>;
   /** The person said to keep the window open: asked to close again, the window asks again. */
   keepOpen(): Promise<void>;
+}
+
+/** One thing a run holds for a person. What it says was said by an actor. */
+export interface HeldThing {
+  /** What it is answered by: the name its file has, number and digest. */
+  name: string;
+  kind: "message" | "file";
+  from: string | null;
+  to?: string | null;
+  schema?: string | null;
+  labels: string[];
+  /** The marks one who vouches for it may take off; vouching is not done from the window. */
+  may_vouch: string[];
+  /** What a message says, cut where it is long (`more` then). */
+  shown?: string | null;
+  more?: boolean;
+  /** For a file: the name it would be written out under, what it is said to be, its length. */
+  file_out?: string | null;
+  type?: string | null;
+  size?: number | null;
+  /** For a file: where its bytes can be read. The window does not read them. */
+  thing?: string | null;
+  /** It carries marks that are not among those listed. */
+  marks_cut?: boolean;
+}
+
+/** What is held, the earliest first, and how many more there are than are listed. */
+export interface HeldListed {
+  held: HeldThing[];
+  more: number;
+  /** Whether the run shows what it holds anywhere: where it does not, nothing can be answered. */
+  place: boolean;
 }
