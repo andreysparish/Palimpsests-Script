@@ -220,7 +220,7 @@
   "about.title": "This system",
   "about.lede": "This window is a program beside the kernel, not a part of it. It does what a person at a terminal could do, and nothing more.",
   "about.programs": "Programs",
-  "about.programs.hint": "Both are looked for beside this window's own program, then where the system looks for programs.",
+  "about.programs.hint": "Both are looked for among the programs this window was installed with, then beside this window's own program, then where the system looks for programs.",
   "about.program.pscript": "makes sessions",
   "about.program.pscript_run": "carries them out (the kernel)",
   "about.program.missing": "not found",
