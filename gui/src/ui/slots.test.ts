@@ -57,18 +57,24 @@ describe("the places of a run that models are put into", () => {
       n_ctx: null,
       models_for: {},
       files: null,
-      remember: null,
+      remember: null, ask_out: false,
     });
     // A run that takes files is made to take many, one after another.
     expect(wantedOf({ ...SOUND, takes_files: true }, "/r", {}, CATALOG)).toMatchObject({ files: 200 });
     // It remembers only if the person says so, and only where an actor can be given what was said before.
     const talks = { ...PAIR, takes_files: true, remembers: "author" };
-    expect(wantedOf(talks, "/r", {}, CATALOG)).toMatchObject({ files: 200, remember: null });
+    expect(wantedOf(talks, "/r", {}, CATALOG)).toMatchObject({ files: 200, remember: null, ask_out: false });
     expect(wantedOf(talks, "/r", {}, CATALOG, true)).toMatchObject({ files: 200, remember: 6 });
-    expect(wantedOf({ ...talks, remembers: null }, "/r", {}, CATALOG, true)).toMatchObject({ remember: null });
-    expect(wantedOf({ ...SOUND, takes_files: true }, "/r", {}, CATALOG, true)).toMatchObject({ remember: null });
+    expect(wantedOf({ ...talks, remembers: null }, "/r", {}, CATALOG, true)).toMatchObject({ remember: null, ask_out: false });
+    expect(wantedOf({ ...SOUND, takes_files: true }, "/r", {}, CATALOG, true)).toMatchObject({ remember: null, ask_out: false });
+    // It asks before it writes out only if the person says so, and only where files are written out.
+    const writes = { ...talks, asks_out: true };
+    expect(wantedOf(writes, "/r", {}, CATALOG)).toMatchObject({ ask_out: false });
+    expect(wantedOf(writes, "/r", {}, CATALOG, false, true)).toMatchObject({ files: 200, ask_out: true, remember: null });
+    expect(wantedOf(talks, "/r", {}, CATALOG, false, true)).toMatchObject({ ask_out: false });
+    expect(wantedOf({ ...writes, takes_files: false }, "/r", {}, CATALOG, false, true)).toMatchObject({ ask_out: false });
     // A run of one file has nothing said before it.
-    expect(wantedOf({ ...talks, takes_files: false }, "/r", {}, CATALOG, true)).toMatchObject({ files: null, remember: null });
+    expect(wantedOf({ ...talks, takes_files: false }, "/r", {}, CATALOG, true)).toMatchObject({ files: null, remember: null, ask_out: false });
     const two = wantedOf(PAIR, "/r", { "actor:author": "/m/w1.gguf", "actor:checker": "/m/w2.gguf" }, CATALOG);
     expect(two).toMatchObject({ model: null, models_for: { author: "/m/w1.gguf", checker: "/m/w2.gguf" } });
     // One that was taken out of the catalog, one of the wrong kind, and one for a place the profile has not.
