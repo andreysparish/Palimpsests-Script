@@ -99,7 +99,9 @@ jobs:
           grep -Eq '^reckoned: [0-9a-f]{64} as Language' walked.txt
           grep -q '^made of a known model without reading it whole: true' walked.txt
           grep -q '^names: 2 actor(s), as reckoned: true' walked.txt
-          grep -q '^held: 3 listed in a place: true, message 3-ab12cd34 from Some("writer") to Some("reader"), says Some(true)' walked.txt
+          grep -q '^held, a file of text in the run.s store shown: Some("# Report\\n"), whole: Some(true)' walked.txt
+          grep -q '^held, a file shown whole let through as: window$' walked.txt
+          grep -q '^held: 4 listed in a place: true, message 3-ab12cd34 from Some("writer") to Some("reader"), says Some(true)' walked.txt
           grep -q '^held, what is not shown whole let through: \[false, false\], an answer written: false' walked.txt
           grep -q '^held, a file refused as: window$' walked.txt
           grep -q '^held answered as: window$' walked.txt
