@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -176,3 +177,14 @@ def of_run(run_file: Path) -> dict:
         return described(parse_policy(policy))
     except (PolicyError, UnicodeError, RecursionError) as error:
         raise ScriptError(f"{run_file}: its policy is not one: {error}") from error
+
+
+def of_profile(profile: str, files: int = 1, remember: int = 0, ask_out: bool = False) -> dict:
+    """The policy a run made of a profile would carry, described: as the run's own is, before it is made."""
+    from . import starter
+
+    written = starter.policy_of(profile, files, remember, ask_out)
+    try:
+        return described(parse_policy(tomllib.loads(written)))
+    except (PolicyError, tomllib.TOMLDecodeError, UnicodeError, RecursionError) as error:
+        raise ScriptError(f"the {profile} profile: its policy is not one: {error}") from error
