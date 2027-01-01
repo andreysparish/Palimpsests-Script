@@ -86,9 +86,22 @@ python tools/try_bundle.py bundle      # moved, with nothing of this machine's
 
 The Python is one that can be put anywhere (a "standalone" build, such
 as `uv python install --install-dir` fetches). CI makes a `.deb` and a
-Windows installer this way at each change (`installers` in
-`.github/workflows/gui.yml`) and keeps them with the run for fourteen
-days; on Linux it installs the `.deb` and tries what was laid down.
+Windows installer this way (`installers` in `.github/workflows/gui.yml`:
+at each change to `main`, and at each change proposed that touches the
+window, the kernel, the package or these tools) and keeps them with the
+run for fourteen days; on Linux it installs the `.deb` and tries what
+was laid down. The Windows installer is made and is not installed there.
+
+What a bundle carries is said in it (`CARRIED.txt`: what of the package
+was asked for, and every package in its Python by name and version, as
+they were on the day it was made). `try_bundle.py` holds that the moved
+Python looks nowhere outside the bundle and that each part asked for
+loads.
+
+The model's library (llama.cpp) is built in CI for any 64-bit processor
+of its kind, not for the one it is built on (`GGML_NATIVE=OFF`), which
+makes it slower than one built on the person's own machine. The `.deb`
+is built on Ubuntu 24.04 and needs a system as new (glibc 2.39).
 
 They are not signed: Windows will say so when one is begun. The window
 in them has been opened by no one yet.
