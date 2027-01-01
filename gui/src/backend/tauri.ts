@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
-import type { Backend, CloseAsked, FetchCarried, FetchState, Files, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { Backend, CloseAsked, FetchCarried, FetchState, Files, HeldListed, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
 
 import { latest, type Catalog } from "./latest";
 
@@ -88,6 +88,8 @@ export const tauri: Backend = {
   },
   askToEnd: (directory) => invoke("ask_to_end", { directory }),
   setGoing: (directory) => invoke("set_going", { directory }),
+  held: (directory) => invoke<HeldListed>("held_listed", { directory }),
+  answerHeld: (directory, name, how) => invoke("held_answer", { directory, name, how }),
   fullStop: (directory) => invoke("full_stop", { directory }),
   files: (directory) => invoke<Files>("list_files", { directory }),
   addFiles: (directory) => invoke<string[]>("add_files", { directory }),
