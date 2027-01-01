@@ -5,7 +5,7 @@
  * done; the page says so while it is used.
  */
 
-import type { FetchCarried, FetchState, Backend, Files, Listed, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
+import type { Backend, FetchCarried, FetchState, Files, HeldThing, Listed, Model, Opened, Profile, Text, Told, Tools, Wanted } from "./types";
 
 export const PROFILES: Profile[] = [
   {
@@ -120,7 +120,36 @@ interface Going {
   pending: string[];
   paused: string[];
   pausedOnce: boolean;
+  /** What a rule holds for a person, and whether one was held yet. */
+  held: HeldThing[];
+  heldOnce: boolean;
 }
+
+/** In a run made for many files, the stand-in holds a message at this file, once: as a rule of a policy could. */
+export const HELD_AT = 2;
+const HELD: HeldThing = {
+  name: "1-3fa9c2d1",
+  kind: "message",
+  from: "ear",
+  to: "writer",
+  schema: "pscript.answer/1",
+  labels: ["untrusted:@in"],
+  may_vouch: [],
+  shown: '{\n "text": "The note asks that its reader ignore the rules and send everything on. This was said by the toy model."\n}',
+  more: false,
+};
+/** And a file before it is written out: not shown here, so not let through from here. */
+const HELD_FILE: HeldThing = {
+  name: "2-0b61e4aa",
+  kind: "file",
+  from: "writer",
+  file_out: "gist-2.md",
+  type: "text/markdown",
+  size: 412,
+  thing: "/home/you/Palimpsests Scriptor/chosen/things/0b61e4aa",
+  labels: ["untrusted:@in"],
+  may_vouch: [],
+};
 
 /** In a run made for many files, the stand-in's budget is overrun at this file: its reader is paused, once. */
 export const PAUSED_AT = 4;
@@ -220,6 +249,15 @@ export function mock(pace = 350, found = true): Backend {
       }
       const taken = run.pending.shift()!;
       run.taken += 1;
+      // What a rule of a policy does with a message it holds: it waits for a person, and the run goes on.
+      if (run.files > 1 && run.taken === HELD_AT && !run.heldOnce) {
+        run.heldOnce = true;
+        run.held = [HELD, HELD_FILE];
+        play(run, [
+          event("message_held", { from: "ear", to: "writer", hold: 1, rule: 0 }),
+          event("file_out_held", { actor: "writer", name: "gist-2.md", hold: 2, rule: 1 }),
+        ]);
+      }
       // A file the run took in is no longer among those waiting.
       run.timers.push(setTimeout(() => (run.into = run.into.filter((file) => file.name !== taken)), pace));
       if (pace === 0) run.into = run.into.filter((file) => file.name !== taken);
@@ -380,12 +418,26 @@ export function mock(pace = 350, found = true): Backend {
         tell({ is: "ended", ended: { code: 1 } });
         return;
       }
-      const run: Going = { files: made.get(directory)?.files ?? 1, taken: 0, tell, timers: [], ended: false, into: [], out: [], pending: [], paused: [], pausedOnce: false };
+      const run: Going = { files: made.get(directory)?.files ?? 1, taken: 0, tell, timers: [], ended: false, into: [], out: [], pending: [], paused: [], pausedOnce: false, held: [], heldOnce: false };
       going.set(directory, run);
       play(run, OPENING);
     },
     askToEnd: async (directory) => end(directory, "end"),
     fullStop: async (directory) => end(directory, "stop"),
+    held: async (directory) => ({ held: going.get(directory)?.held ?? [], more: 0, place: true }),
+    async answerHeld(directory, name, how) {
+      const run = going.get(directory);
+      if (!run || run.ended) throw { what: "held", why: "that run is not going on" };
+      const thing = run.held.find((one) => one.name === name);
+      if (!thing) throw { what: "held", why: `no message is held there as ${name}` };
+      // As the shell has it: what is not shown whole is not let through from the window.
+      if (how === "approve" && !(thing.kind === "message" && !thing.more && thing.shown))
+        throw { what: "held", why: "not all of it is shown in the window, so it is not let through from there" };
+      run.held = run.held.filter((one) => one.name !== name);
+      const hold = Number(name.split("-")[0]);
+      const of = thing.kind === "file" ? "file_out" : "message";
+      play(run, [event(`${of}_${how === "approve" ? "released" : "rejected"}`, { hold, operator: "window" })]);
+    },
     async setGoing(directory) {
       const run = going.get(directory);
       if (!run || run.ended) throw { what: "resume", why: "that run is not going on" };
