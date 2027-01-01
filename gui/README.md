@@ -50,8 +50,9 @@ cargo install tauri-cli --version "^2"
 cargo tauri dev
 ```
 
-The window looks for `pscript` and `pscript-run` beside its own program,
-then along `PATH`; or choose them under "This system".
+The window looks for `pscript` and `pscript-run` among the programs it
+was installed with, then beside its own program, then along `PATH`; or
+choose them under "This system".
 
 Neither lock file of the window (`package-lock.json`, and
 `src-tauri/Cargo.lock`) is in the repository: both are larger, or of a
@@ -63,6 +64,34 @@ depend on in turn is taken as it is on the day of the build.
 inside it. A plain `cargo build` of `src-tauri` makes a developer's
 program, which looks for the page at `localhost:1430`; that is what CI
 compiles and lints, on Linux and Windows.
+
+## An installer
+
+An installer carries the window and, inside it, the programs it runs: a
+bundle (`tools/bundle.py`), which is a directory with a Python of its
+own (`python/`: this package and what it can use) and the kernel's
+programs (`bin/`). Nothing in a bundle names a place, so it can be laid
+down wherever an installer lays it; `pscript` in it finds its Python by
+where it is itself. From the root of the repository:
+
+```
+(cd kernel && cargo build --release --bins)
+python -m pip wheel --no-deps -w dist .
+python tools/bundle.py --python /path/to/a/standalone/python \
+    --wheel dist/*.whl --programs kernel/target/release \
+    --with pdf,image,sound,native,vision,speech --out bundle
+python tools/try_bundle.py bundle      # moved, with nothing of this machine's
+(cd gui && npx tauri build --config src-tauri/tauri.bundle.conf.json)
+```
+
+The Python is one that can be put anywhere (a "standalone" build, such
+as `uv python install --install-dir` fetches). CI makes a `.deb` and a
+Windows installer this way at each change (`installers` in
+`.github/workflows/gui.yml`) and keeps them with the run for fourteen
+days; on Linux it installs the `.deb` and tries what was laid down.
+
+They are not signed: Windows will say so when one is begun. The window
+in them has been opened by no one yet.
 
 ## What the page can ask for
 
@@ -181,6 +210,11 @@ could go wrong. What it can ask of the shell is held to this:
   names a profile by its name alone, which the shell holds to small
   letters, figures and hyphens; nothing is made and no place on the
   disk is named.
+- The window finds the two programs where the person said they are;
+  else among the programs it was installed with (`runtime/bin` among
+  its own files, a bundle made by `tools/bundle.py`); else beside
+  itself; else along `PATH`. What a person named is not passed over
+  for what came with the window.
 - It names a run by its directory, and the shell opens it only if the
   shell itself made that run (it keeps its own list, `runs.json`, in the
   application's configuration directory), its `run.json` reads as a
