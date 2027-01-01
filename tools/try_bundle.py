@@ -60,7 +60,10 @@ def main(argv: list[str]) -> int:
         described = json.loads((run / "run.json").read_text(encoding="utf-8"))
         # Every program the run names is the bundle's own.
         named = [actor["program"] for actor in described["actors"]]
-        hold(all(Path(program).is_relative_to(bundle) for program in named), named)
+        within = os.path.realpath(bundle)
+        hold(all(Path(os.path.realpath(program)).is_relative_to(within) for program in named), named)
+        # And is named plainly: not in the form of a path that only some programs take.
+        hold(not any(program.startswith("\\\\") for program in named), named)
         (run / "things" / "in" / "note.txt").write_text("The bridge is closed on Monday.\n", encoding="utf-8")
         with (Path(tmp) / "shown.txt").open("w", encoding="utf-8") as shown:
             going = subprocess.Popen([kernel, str(run / "run.json")], stdout=shown, stderr=subprocess.STDOUT, env=env)
