@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Backend, Rules as Told } from "../backend/types";
 import { getLocale, t, tr, useLocale } from "../i18n";
 import { bytes } from "./format";
@@ -8,6 +8,17 @@ import { Problem, Said, type Why, whyOf } from "./Problem";
 interface Props {
   backend: Backend;
   directory: string;
+}
+
+interface AskedProps {
+  /** The line that opens it. */
+  title: string;
+  /** Asks for the rules: each time it is opened, and again when what they are of changes while it is open. */
+  ask: () => Promise<Told>;
+  /** What the rules are of, as a text: when it is another, what is shown is of something else. */
+  of: string;
+  /** They are of a session that is not made yet. */
+  before?: boolean;
 }
 
 /** The counts a policy can stop an actor by, which this page has words for. */
@@ -58,7 +69,7 @@ function also(parts: (ReactNode | null)[]): ReactNode {
 }
 
 /** The rules themselves, in words: shown as they were told, and nothing is decided by them. */
-export function RulesShown({ told }: { told: Told }) {
+export function RulesShown({ told, before = false }: { told: Told; before?: boolean }) {
   useLocale();
   const group = (title: string, lines: ReactNode[], note?: string) =>
     lines.length === 0 ? null : (
@@ -95,7 +106,7 @@ export function RulesShown({ told }: { told: Told }) {
 
   return (
     <>
-      <p className={cut ? "notice warn" : "hint"}>{t(cut ? "rules.cut" : "rules.lede")}</p>
+      <p className={cut ? "notice warn" : "hint"}>{t(cut ? "rules.cut" : before ? "rules.lede.before" : "rules.lede")}</p>
       {nothing ? <p>{t("rules.none")}</p> : null}
       {group(
         "rules.messages",
@@ -227,7 +238,7 @@ export function RulesShown({ told }: { told: Told }) {
         told.signals.length + told.stop_requests.length > 0 ? "rules.outside" : undefined,
       )}
       <p className="hint">
-        {tr("rules.digest", { digest: <code lang="en">{told.digest.slice(0, 16)}</code> })} {t("rules.always")}
+        {tr("rules.digest", { digest: <code lang="en">{told.digest.slice(0, 16)}</code> })} {t(before ? "rules.always.before" : "rules.always")}
       </p>
     </>
   );
@@ -242,38 +253,59 @@ export function RulesShown({ told }: { told: Told }) {
  * opened.
  */
 export function Rules({ backend, directory }: Props) {
+  return <RulesAsked title="rules.title" ask={() => backend.rules(directory)} of={directory} />;
+}
+
+/** The rules of something, asked for when they are opened: of a session, or of one that would be made. */
+export function RulesAsked({ title, ask: asked, of, before = false }: AskedProps) {
   useLocale();
   const [told, setTold] = useState<Told | null>(null);
   const [problem, setProblem] = useState<Why | null>(null);
-  const asking = useRef(false);
+  const [open, setOpen] = useState(false);
+  // Of two askings, what the later one was told stands, whichever comes back last.
+  const latest = useRef(0);
+  const asker = useRef(asked);
+  asker.current = asked;
 
-  const ask = async () => {
-    if (asking.current) return;
-    asking.current = true;
+  const ask = useCallback(async () => {
+    const mine = ++latest.current;
     setProblem(null);
     try {
-      setTold(await backend.rules(directory));
+      const rules = await asker.current();
+      if (mine === latest.current) setTold(rules);
     } catch (error) {
+      if (mine !== latest.current) return;
       setTold(null);
       setProblem(whyOf(error));
-    } finally {
-      asking.current = false;
     }
-  };
+  }, []);
+
+  // What was shown was of something else: it is not left standing while the new is asked for.
+  useEffect(() => {
+    latest.current += 1;
+    setTold(null);
+    setProblem(null);
+    if (open) void ask();
+  }, [of, open, ask]);
 
   return (
     <details
       className="about-run rules"
-      onToggle={(event) => {
-        if (event.currentTarget.open) void ask();
-      }}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>{t("rules.title")}</summary>
+      <summary>{t(title)}</summary>
       {problem ? (
         <>
           <Problem problem={problem} />
           <p>
-            <button type="button" onClick={() => void ask()}>
+            <button
+              type="button"
+              onClick={(pressed) => {
+                // The button goes while they are read: the keyboard is left at the line that opens them.
+                pressed.currentTarget.closest("details")?.querySelector("summary")?.focus();
+                void ask();
+              }}
+            >
               {t("rules.again")}
             </button>
           </p>
@@ -281,11 +313,11 @@ export function Rules({ backend, directory }: Props) {
       ) : null}
       {told === null && problem === null ? (
         <p className="hint" role="status">
-          {t("rules.asking")}
+          {t(before ? "rules.asking.before" : "rules.asking")}
         </p>
       ) : null}
       {told ? (
-        <RulesShown told={told} />
+        <RulesShown told={told} before={before} />
       ) : null}
     </details>
   );
