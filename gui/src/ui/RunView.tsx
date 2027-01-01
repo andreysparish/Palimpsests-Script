@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Backend, Files, Opened, Text } from "../backend/types";
+import { Held } from "./Held";
 import { t, tn, tr, useLocale, verbatim } from "../i18n";
 import { endedWell, type Actor, type Entry, type Run } from "../run/state";
 import { Dialog } from "./Dialog";
@@ -37,6 +38,16 @@ const TONE_ICON: Record<Entry["tone"], string> = { plain: "dot", good: "check", 
 const TONE_WORD: Partial<Record<Entry["tone"], string>> = { warn: "run.tone.warn", bad: "run.tone.bad" };
 // What is always told of a run read as a conversation, whatever its tone: how it stopped and how it ended.
 const ENDINGS = new Set(["run_ended", "full_stop", "stop_effect"]);
+/** What came of a thing that was held: shown where the holding was, so that it is not left standing as a warning. */
+const ANSWERS = new Set([
+  "message_released",
+  "message_rejected",
+  "message_replaced",
+  "message_vouched",
+  "file_out_released",
+  "file_out_rejected",
+  "file_out_vouched",
+]);
 
 /** How the run stands, in a word and a picture: never by colour alone. */
 function StatusPill({ run }: { run: Run }) {
@@ -337,7 +348,7 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
     ? run.timeline
     : run.timeline.filter((entry) =>
         takesFiles
-          ? entry.tone === "mine" || entry.file !== null || entry.tone === "warn" || entry.tone === "bad" || ENDINGS.has(entry.kind ?? "")
+          ? entry.tone === "mine" || entry.file !== null || entry.tone === "warn" || entry.tone === "bad" || ENDINGS.has(entry.kind ?? "") || ANSWERS.has(entry.kind ?? "")
           : entry.tone !== "quiet",
       );
   // The models are at it: something was given that nothing has come of yet, or the run did
@@ -508,13 +519,14 @@ export function RunView({ backend, directory, run, takesText, notes, onNote, not
             <span>{t("run.notice.wants_file")}</span>
           </p>
         ) : null}
-        {run.waiting > 0 ? (
-          <p className="notice warn">
+        {run.waiting > 0 && run.status !== "ended" ? (
+          <div className="notice warn" id="run-waiting">
             <Icon name="pause" />
-            <span>
-              {tn("run.notice.waiting", run.waiting)} <code lang="en">pscript held</code>
-            </span>
-          </p>
+            <div>
+              <p>{tn("run.notice.waiting", run.waiting)}</p>
+              <Held backend={backend} directory={directory} going={run.status === "running"} />
+            </div>
+          </div>
         ) : null}
         {run.status === "ended" ? (
           <p className={endedWell(run.code) ? "notice good" : "notice bad"}>
