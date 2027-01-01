@@ -73,6 +73,18 @@ export function fitting(slot: Slot, models: Model[]): Model[] {
   return models.filter((model) => model.kind === slot.takes);
 }
 
+/** What a run of a profile is asked to be besides its models and its place: what its policy hangs on. */
+export function askedOf(profile: Profile, remember = false, askOut = false): Pick<Wanted, "profile" | "files" | "remember" | "ask_out"> {
+  return {
+    profile: profile.name,
+    files: profile.takes_files ? FILES : null,
+    // Only a profile with an actor that can be given it again, in a run that takes more than one file.
+    remember: remember && profile.takes_files && profile.remembers ? REMEMBERS : null,
+    // Only a profile that writes files out, in a run that stays open for the person's answer.
+    ask_out: askOut && profile.takes_files && profile.asks_out === true,
+  };
+}
+
 /** What is asked of `pscript init`, or which sentence says why it cannot be yet. */
 export function wantedOf(
   profile: Profile | null,
@@ -99,7 +111,6 @@ export function wantedOf(
   }
   return {
     directory: directory.trim(),
-    profile: profile.name,
     model: of("*"),
     vision_model: of("vision"),
     mmproj: of("mmproj"),
@@ -110,11 +121,7 @@ export function wantedOf(
     ),
     models_for: own,
     // A run that takes files takes them one after another, as a conversation goes, until it is ended.
-    files: profile.takes_files ? FILES : null,
-    // Only a profile with an actor that can be given it again, in a run that takes more than one file.
-    remember: remember && profile.takes_files && profile.remembers ? REMEMBERS : null,
-    // Only a profile that writes files out, in a run that stays open for the person's answer.
-    ask_out: askOut && profile.takes_files && profile.asks_out === true,
+    ...askedOf(profile, remember, askOut),
   };
 }
 
