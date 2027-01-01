@@ -323,6 +323,42 @@ jobs:
           told = json.load(open("/tmp/long/out/reader.json", encoding="utf-8"))
           assert told["kept"] == 6 and told["recalled"] >= 4 and told["given_before"] >= told["recalled"], told
           PY
+      # A run made to ask before it writes out: each file waits, is listed whole for a program
+      # to show, and is written out or never written as a person answers. The whole way, with
+      # the kernel: held, listed, answered, recorded.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript init /tmp/asks --profile documents --files 2 --ask-before-out
+          echo "A note: the bridge is closed on Monday." > /tmp/asks/things/in/note.txt
+          (timeout 300 kernel/target/release/pscript-run /tmp/asks/run.json > shown.txt 2>&1 || true) &
+          for n in $(seq 120); do sleep 1; [ "$(ls /tmp/asks/held 2>/dev/null | grep -c '\.json$')" = 2 ] && break; done
+          test "$(ls /tmp/asks/held | grep -c '\.json$')" = 2
+          test -z "$(ls /tmp/asks/things/out)"
+          /tmp/clean/bin/pscript held /tmp/asks/held --json > held.json
+          /tmp/clean/bin/python - <<'PY'
+          import json
+          told = json.load(open("held.json", encoding="utf-8"))
+          one, two = told["held"]
+          assert [t["kind"] for t in told["held"]] == ["file", "file"] and told["more"] == 0, told
+          names = (one["file_out"], one["from"], two["file_out"], two["from"])
+          assert names == ("summary-1.md", "reader", "check-1.md", "checker"), told
+          # Each is given whole, as it would be written out.
+          assert all(t["more"] is False and len(t["shown"].encode()) == t["size"] for t in told["held"]), told
+          open("names.txt", "w", encoding="utf-8").write(f'{one["name"]} {two["name"]}\n')
+          PY
+          read -r one two < names.txt
+          /tmp/clean/bin/pscript held /tmp/asks/held --approve "$one" --as someone
+          /tmp/clean/bin/pscript held /tmp/asks/held --reject "$two" --as someone
+          for n in $(seq 60); do sleep 1; grep -q '^file_out_rejected ' shown.txt && grep -q '^thing_left ' shown.txt && break; done
+          touch /tmp/asks/watch/end
+          wait
+          test "$(grep -c '^file_out_held ' shown.txt)" = 2
+          grep -q '^file_out_released .*"hold":0.*"operator":"someone"' shown.txt
+          grep -q '^thing_left .*"actor":"reader".*"as":"summary-1.md"' shown.txt
+          grep -q '^file_out_rejected .*"hold":1.*"operator":"someone"' shown.txt
+          grep -q '^run_ended .*"how":"asked"' shown.txt
+          test "$(ls /tmp/asks/things/out)" = "summary-1.md"
+          kernel/target/release/pscript-run --key /tmp/asks/keys/journal.key --verify /tmp/asks/journal.pala
       # A run that looks at a picture: the converter is the package's own and needs Pillow,
       # which is put beside the package here; the eye is the one that has no model.
       - run: |
