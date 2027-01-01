@@ -11,13 +11,15 @@ describe("what a run holds, in the window", () => {
     expect(shownWhole({ ...message, more: true })).toBe(false);
     expect(shownWhole({ ...message, shown: null })).toBe(false);
     expect(shownWhole({ ...message, shown: undefined })).toBe(false);
-    expect(shownWhole({ ...message, kind: "file", file_out: "out.md" })).toBe(false);
+    // A file of text given whole is shown whole; one whose text is not given is not.
+    expect(shownWhole({ ...message, kind: "file", file_out: "out.md" })).toBe(true);
+    expect(shownWhole({ ...message, kind: "file", file_out: "out.pdf", shown: null, more: true })).toBe(false);
   });
 
   it("is listed and answered through the backend, each answer said by the run", async () => {
     const backend = mock(0);
     const directory = "/home/you/Palimpsests Scriptor/held-1";
-    const wanted: Wanted = { directory, profile: "documents", model: null, vision_model: null, mmproj: null, speech_model: null, n_ctx: null, models_for: {}, files: 200, remember: null };
+    const wanted: Wanted = { directory, profile: "documents", model: null, vision_model: null, mmproj: null, speech_model: null, n_ctx: null, models_for: {}, files: 200, remember: null, ask_out: false };
     await backend.make(wanted);
     const told: Told[] = [];
     await backend.begin(directory, (one) => told.push(one));
