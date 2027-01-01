@@ -203,6 +203,8 @@ export interface Backend {
   begin(directory: string, tell: (told: Told) => void): Promise<void>;
   askToEnd(directory: string): Promise<void>;
   fullStop(directory: string): Promise<void>;
+  /** What the policy the run carries lets, rule by rule. */
+  rules(directory: string): Promise<Rules>;
   /** What the run holds for a person to let through or not. */
   held(directory: string): Promise<HeldListed>;
   /** Answer one held thing, by the name it is listed under. The run takes the answer within a moment. */
@@ -260,4 +262,24 @@ export interface HeldListed {
   more: number;
   /** Whether the run shows what it holds anywhere: where it does not, nothing can be answered. */
   place: boolean;
+}
+
+/** What a run's policy lets, rule by rule, in the order the rules were written. Shown, and nothing is decided by it. */
+export interface Rules {
+  /** What the kernel names the policy by when the run begins. */
+  digest: string;
+  /** Rules there are that are not among these. */
+  more: number;
+  /** Names there are, in these rules, that are not among those given: while either is more than none, what is not shown is not thereby not let. */
+  names_more: number;
+  messages: { from: string[]; to: string[]; schema: string; hold: boolean; not_with: string[]; vouch: string[] }[];
+  boards: { area: string; mode: string; writers: string[]; readers: string[] }[];
+  files_in: { to: string; schema: string; types: string[]; max_bytes: number; by: string | null; makes: string | null; max_made_bytes: number | null; labels: string[] }[];
+  files_out: { actors: string[]; types: string[]; max_bytes: number; hold: boolean; not_with: string[]; vouch: string[] }[];
+  tools: { actors: string[]; tool: string; returns_untrusted: boolean }[];
+  searches: { actors: string[]; collection: string; max_passages: number; returns_untrusted: boolean; labels: string[] }[];
+  things: { actors: string[]; types: string[]; max_bytes: number }[];
+  signals: { from: string[]; signal: string }[];
+  stop_requests: { from: string[]; targets: string[]; levels: string[] }[];
+  stops: { target: string; level: string; budget: string | null; over: number; window_ms: number; signal: string | null }[];
 }
