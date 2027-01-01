@@ -18,6 +18,17 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- The programs can be given to a person whole. `tools/bundle.py` puts
+  together a bundle: a Python of its own with this package and what
+  it can use, and the kernel's programs, in a directory that can be
+  put anywhere and names no place. `pscript` in it is a small program
+  (`pscript-py`) that finds that Python by where it is itself.
+  `tools/try_bundle.py` tries a bundle moved, with nothing of the
+  machine's own. The window looks first among the programs it was
+  installed with, and CI builds installers of the window with a bundle
+  inside (`.deb`, and a Windows installer), kept with each run to be
+  fetched. They are not signed, and the window in them has been
+  opened by no one yet.
 - The window says what a session may do: on its page, the rules of the
   policy it carries, in words under headings (who may say what to
   whom, what comes in and goes out as files, what waits for a person,
