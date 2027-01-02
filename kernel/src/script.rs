@@ -112,6 +112,18 @@ fn shape(name: &str) -> Option<Shape> {
         ),
         "search_answer" => (&[("ask", Id), ("passages", Any)], &[]),
         "search_fail" => (&[("ask", Id), ("reason", Text)], &[]),
+        "query" => (
+            &[
+                ("actor", Text),
+                ("source", Text),
+                ("query", Text),
+                ("params", Table),
+            ],
+            &[],
+        ),
+        "query_free" => (&[("actor", Text), ("source", Text), ("sql", Text)], &[]),
+        "query_answer" => (&[("ask", Id), ("answer", Any)], &[]),
+        "query_fail" => (&[("ask", Id), ("reason", Text)], &[]),
         "request_stop" => (
             &[("by", Text), ("target", Text), ("level", Text)],
             &[("why", Text)],
@@ -379,6 +391,26 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
         }
         "search_fail" => kernel
             .search_fail(id(op, "ask")?, text(op, "reason")?)
+            .map(done),
+        "query" => kernel
+            .query(
+                text(op, "actor")?,
+                text(op, "source")?,
+                text(op, "query")?,
+                table(op, "params")?,
+            )
+            .map(|ask| json!(ask)),
+        "query_free" => kernel
+            .query_free(text(op, "actor")?, text(op, "source")?, text(op, "sql")?)
+            .map(|ask| json!(ask)),
+        "query_answer" => {
+            let answer = op.get("answer").ok_or_else(|| missing("answer"))?;
+            kernel
+                .query_answer(id(op, "ask")?, answer)
+                .map(|digest| json!(digest))
+        }
+        "query_fail" => kernel
+            .query_fail(id(op, "ask")?, text(op, "reason")?)
             .map(done),
         "request_stop" => kernel
             .request_stop(
