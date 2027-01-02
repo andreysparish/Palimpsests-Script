@@ -14,6 +14,7 @@ const NONE: Rules = {
   files_out: [],
   tools: [],
   searches: [],
+  queries: [],
   things: [],
   signals: [],
   stop_requests: [],
@@ -35,6 +36,10 @@ const ALL: Rules = {
   files_out: [{ actors: ["reader"], types: ["text/markdown"], max_bytes: 100_000, hold: true, not_with: [], vouch: [] }],
   tools: [{ actors: ["reader"], tool: "clock", returns_untrusted: true }],
   searches: [{ actors: ["reader"], collection: "laws", max_passages: 3, returns_untrusted: true, labels: ["read:laws"] }],
+  queries: [
+    { actors: ["reader"], source: "claims", query: "by_policy", sql: "select no from claims where policy = %(policy)s", params: ["policy: text"], max_rows: 7, returns_untrusted: true, labels: ["client"], not_with: ["untrusted:@in"] },
+    { actors: ["checker"], source: "claims", query: null, sql: null, params: [], max_rows: 9, returns_untrusted: false, labels: [], not_with: [] },
+  ],
   things: [{ actors: ["eye"], types: ["image/*"], max_bytes: 2_000_000 }],
   signals: [{ from: ["checker"], signal: "alarm" }],
   stop_requests: [{ from: ["checker"], targets: ["reader"], levels: ["pause", "emergency", "unheard-of"] }],
@@ -58,7 +63,7 @@ describe("what a session may do, in words", () => {
       // No word is wanting, and nothing of a rule is left as a blank or as its name in the program.
       expect(missing().length).toBe(before);
       expect(said).not.toMatch(/\{[a-z_]+\}|rules\.|undefined|null|NaN/);
-      for (const named of ["reader", "checker", "summary/1", "secret:*", "untrusted:@in", "notes", "said-before", "application/pdf", "text/markdown", "seen", "image/png", "clock", "laws", "read:laws", "image/*", "alarm", "unheard-of", "unheard_of", "bb1887fe50237936"])
+      for (const named of ["reader", "checker", "summary/1", "secret:*", "untrusted:@in", "notes", "said-before", "application/pdf", "text/markdown", "seen", "image/png", "clock", "laws", "read:laws", "claims", "by_policy", "select no from claims where policy = %(policy)s", "policy: text", "client", "image/*", "alarm", "unheard-of", "unheard_of", "bb1887fe50237936"])
         expect(said).toContain(named);
       // A count it knows is said in words, not by its name; every actor is said to be counted each by itself.
       expect(said).not.toContain("messages:");
