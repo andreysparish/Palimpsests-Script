@@ -280,6 +280,8 @@ export interface Rules {
   files_out: { actors: string[]; types: string[]; max_bytes: number; hold: boolean; not_with: string[]; vouch: string[] }[];
   tools: { actors: string[]; tool: string; returns_untrusted: boolean }[];
   searches: { actors: string[]; collection: string; max_passages: number; returns_untrusted: boolean; labels: string[] }[];
+  /** Who may ask what of a source of records outside the run; `query` and `sql` are null where the model writes what it asks. */
+  queries: { actors: string[]; source: string; query: string | null; sql: string | null; params: string[]; max_rows: number; returns_untrusted: boolean; labels: string[]; not_with: string[] }[];
   things: { actors: string[]; types: string[]; max_bytes: number }[];
   signals: { from: string[]; signal: string }[];
   stop_requests: { from: string[]; targets: string[]; levels: string[] }[];
