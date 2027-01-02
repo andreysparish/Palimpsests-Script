@@ -57,7 +57,7 @@
     "denied": {
       "says": "Something an actor or an operator asked for was refused: what it was, why, and what it was about.",
       "fields": {"actor": "text?", "reason": "text", "what": "text"},
-      "may": {"area": "text", "call": "count?", "collection": "text", "digest": "text", "hold": "count", "labels": "texts", "name": "text", "schema": "text", "signal": "text", "to": "text", "tool": "text", "type": "text"}
+      "may": {"area": "text", "call": "count?", "collection": "text", "digest": "text", "hold": "count", "labels": "texts", "name": "text", "query": "text", "schema": "text", "signal": "text", "source": "text", "to": "text", "tool": "text", "type": "text"}
     },
     "board_patch": {
       "says": "An actor wrote to an area of the board; \"digest\" names what it wrote.",
@@ -85,6 +85,18 @@
     },
     "search_failed": {
       "says": "An open question was not answered, and why: the search could not be made, or the one who asked was no longer there to be answered.",
+      "fields": {"actor": "text", "ask": "count", "reason": "text"}
+    },
+    "query_asked": {
+      "says": "An actor's question to a source of records outside the run was let through by the rule of that number. \"query\" is the name of the query the rule writes, or the empty string when the actor wrote what it asked itself; \"digest\" names what was asked (the query's name and what was given for it, or the actor's own words), and \"labels\" is what the actor carries from then on for it.",
+      "fields": {"actor": "text", "ask": "count", "digest": "digest", "labels": "texts", "query": "text", "rule": "count", "source": "text"}
+    },
+    "query_answered": {
+      "says": "What came back for an open question to a source was recorded; \"digest\" names the answer (the columns' names and the rows), \"rows\" and \"columns\" say how many of each it has.",
+      "fields": {"actor": "text", "ask": "count", "columns": "count", "digest": "digest", "labels": "texts", "rows": "count"}
+    },
+    "query_failed": {
+      "says": "An open question to a source was not answered, and why: the source could not be asked, or the one who asked was no longer there to be answered.",
       "fields": {"actor": "text", "ask": "count", "reason": "text"}
     },
     "signal": {
