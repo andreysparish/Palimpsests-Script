@@ -53,9 +53,10 @@ kernel.
   spread over several files, in order, only to keep each file small.
 - `kernel-checks-NN.json`: `checks`, policies and actors with the expected
   digest and findings, spread over files in the same way
-- `kernel-refused.json`: `malformed`, `malformed_actors`,
-  `malformed_scripts` and `unreadable`, what must be refused, and
-  `readable`, what must not be
+- `kernel-malformed-NN.json`: `malformed`, policies that must be refused,
+  spread over files in the same way
+- `kernel-refused.json`: `malformed_actors`, `malformed_scripts` and
+  `unreadable`, what must be refused, and `readable`, what must not be
 
 In a script the bytes of a thing are nowhere: `put` gives the kernel a
 digest, a type and a size, as whoever read the bytes would, and
