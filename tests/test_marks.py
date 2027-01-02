@@ -298,3 +298,20 @@ labels = ["secret"]
     assert main([*args, str(worker)]) == 2 and "an actor is given twice" in capsys.readouterr().err
     planner.write_bytes(b'[actor]\nid = "planner\xff"\n')
     assert main(args) == 2 and "text in UTF-8" in capsys.readouterr().err
+
+
+def test_what_a_source_s_answer_marks_with_is_carried_by_who_may_ask_it() -> None:
+    asking = json.loads(json.dumps(POLICY))
+    asking["allow"]["query"] = [
+        {"actor": "clerk", "source": "claims", "free": True, "labels": ["rec"]},
+        # Never come to for the clerk: the first rule for that actor, source and query answers.
+        {"actor": ["clerk", "idle"], "source": "claims", "free": True, "labels": ["other"]},
+        {"actor": "idle", "source": "rates", "query": "all", "sql": "select 1", "returns_untrusted": False},
+    ]
+    result = carried(parse_policy(asking), [parse_manifest(one) for one in ACTORS])
+    marks = {name: set(labels) for name, labels in result.marks.items()}
+    assert {"rec", "untrusted:query:claims"} <= marks["clerk"] and "other" not in marks["clerk"]
+    assert marks["idle"] == {"other", "untrusted:query:claims"}
+    ways = result.marks
+    assert ways["clerk"]["rec"] == ("clerk asks the source claims (allow.query[0])",)
+    assert ways["idle"]["other"] == ("idle asks the source claims (allow.query[1])",)
