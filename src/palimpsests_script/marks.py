@@ -124,6 +124,18 @@ def carried(policy: Policy, manifests: Iterable[ActorManifest]) -> Carried:
                 way = (f"{actor} searches {_named(rule.collection)} (allow.search[{i}])",)
                 for label in sorted(together):
                     give(actor, label, together, way)
+        asked: set[tuple[str, str | None]] = set()
+        for i, rule in enumerate(policy.queries):
+            # The first rule for an actor, a source and a query that passes no one over answers.
+            # A rule that passes some over for what they carry leaves them to the rules after it.
+            if actor in rule.actors and (rule.source, rule.query) not in asked:
+                if not rule.not_with:
+                    asked.add((rule.source, rule.query))
+                found = {UNTRUSTED_PREFIX + "query:" + rule.source} if rule.returns_untrusted else set()
+                together = frozenset(found | rule.labels)
+                way = (f"{actor} asks the source {_named(rule.source)} (allow.query[{i}])",)
+                for label in sorted(together):
+                    give(actor, label, together, way)
         # A tool is closed to one that holds outside data: one that does from the first calls none
         # (and a policy that gives such a one a tool is found before this is asked).
         if not always[actor]:
