@@ -37,7 +37,7 @@ def test_the_policy_a_run_carries_is_given_rule_by_rule(tmp_path: Path, capsys) 
     assert set(stop) == {"target", "level", "budget", "over", "window_ms", "signal"}
     assert stop["level"] in {"pause", "stop", "switch", "emergency"} and stop["over"] > 0
     # Every kind of rule is there, as a list, whether or not the policy has any of it.
-    kinds = ("messages", "boards", "files_in", "files_out", "tools", "searches", "things", "signals")
+    kinds = ("messages", "boards", "files_in", "files_out", "tools", "searches", "queries", "things", "signals")
     assert all(isinstance(told[kind], list) for kind in (*kinds, "stop_requests", "stops"))
 
 
@@ -99,6 +99,11 @@ def test_every_part_of_every_rule_is_said_or_is_named_as_left_out() -> None:
         files_in=(p.FileInRule("a", "f/1", some({"application/pdf"}), 90, ("pdf", "text/plain", 50), some({"seen"})),),
         files_out=(p.FileOutRule(some({"a"}), some({"text/plain"}), 9, some({"x:*"}), True, some({"z:*"})),),
         searches=(p.SearchRule(some({"a"}), "laws", some({"read:laws"}), False, 3),),
+        queries=(
+            p.QueryRule(
+                some({"a"}), "claims", "by_no", "select 1", {"no": "integer"}, some({"client"}), False, 3, some({"x:*"})
+            ),
+        ),
         signals=(p.SignalRule(some({"a"}), "alarm"),),
         stop_requests=(p.StopRequestRule(some({"a"}), some({"b"}), some({p.StopLevel.PAUSE})),),
         stops=(p.StopRule("a", p.StopLevel.PAUSE, "messages", 3, 1000, None),),
@@ -112,6 +117,7 @@ def test_every_part_of_every_rule_is_said_or_is_named_as_left_out() -> None:
         "files_in": "files_in",
         "files_out": "files_out",
         "searches": "searches",
+        "queries": "queries",
         "signals": "signals",
         "stop_requests": "stop_requests",
         "stops": "stops",
@@ -128,6 +134,7 @@ def test_every_part_of_every_rule_is_said_or_is_named_as_left_out() -> None:
                 bool: lambda v: not v,
                 int: lambda v: v + 1,
                 str: lambda v: v + "x",
+                dict: lambda v: {**v, "more": "text"},
                 frozenset: lambda v: frozenset(
                     {*v, "more"} if isinstance(next(iter(v)), str) else set(policies.StopLevel)
                 ),
