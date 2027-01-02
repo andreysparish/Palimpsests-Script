@@ -18,6 +18,25 @@ against version 1.
   given its old length and date back).
   `pscript check-models` reads them whole at any time. The profile of
   events has the new event (`pscript-events/2-dev`).
+- A policy can say who may ask what of a source of records outside the
+  run, a database of whoever runs it
+  (`docs/adr/0024-asking-a-source-of-records.md`): `[[allow.query]]`,
+  with what is asked written in the rule under a name and what the
+  actor gives for it, each of a kind, or with `free = true`, by which
+  the actor writes what it asks. The kernels have the calls
+  (`query`, `query_free`, `query_answer`, `query_fail`), a count of
+  asking for budgets (`queries`), and three events (`query_asked`,
+  `query_answered`, `query_failed`, in `pscript-events/2-dev`); the
+  one who asked carries `untrusted:query:<source>` from when the
+  question is let through, unless the rule says that what the source
+  says is not from outside. A rule can pass over one who carries a
+  mark it names (`not_with`); without that, an actor that carries what
+  is from outside may ask, and what it read can be in what it asks.
+  An answer is held to the rule's rows and to 512 KiB. What was asked
+  and what came back are among what `--kept` looks at. `pscript rules`
+  and the window say these rules, a written question whole. No program asks a source yet, so no run does: this is the
+  kernel's part. The policies that must be refused are spread over
+  files now, as the scripts are (`kernel-malformed-NN.json`).
 - The programs can be given to a person whole. `tools/bundle.py` puts
   together a bundle: a Python of its own with this package and what
   it can use, and the kernel's programs, in a directory that can be
