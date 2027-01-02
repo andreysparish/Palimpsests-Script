@@ -22,6 +22,9 @@ use crate::{shown, Failed};
 const NAME_AT_MOST: usize = 200;
 const NAMES_AT_MOST: usize = 64;
 const RULES_AT_MOST: usize = 200;
+/// The most letters that are passed on of what a rule asks of a source: as many as a rule
+/// can write, so that what is shown is all of it.
+const ASKED_AT_MOST: usize = 8000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
@@ -101,6 +104,33 @@ pub struct Tool {
     pub tool: String,
     #[serde(default)]
     pub returns_untrusted: bool,
+}
+
+/// Who may ask what of a source of records outside the run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Query {
+    #[serde(default)]
+    pub actors: Vec<String>,
+    #[serde(default)]
+    pub source: String,
+    /// The name of what the rule writes; none where the actor writes what it asks.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// What the rule writes, in the source's own language.
+    #[serde(default)]
+    pub sql: Option<String>,
+    /// What the actor gives for it, each with its kind.
+    #[serde(default)]
+    pub params: Vec<String>,
+    #[serde(default)]
+    pub max_rows: u64,
+    #[serde(default)]
+    pub returns_untrusted: bool,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// What one who asks must not carry.
+    #[serde(default)]
+    pub not_with: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +220,8 @@ pub struct Rules {
     #[serde(default)]
     pub searches: Vec<Search>,
     #[serde(default)]
+    pub queries: Vec<Query>,
+    #[serde(default)]
     pub things: Vec<Thing>,
     #[serde(default)]
     pub signals: Vec<Signal>,
@@ -245,6 +277,7 @@ pub fn read(printed: &str) -> Result<Rules, Failed> {
         + some(&mut rules.files_out)
         + some(&mut rules.tools)
         + some(&mut rules.searches)
+        + some(&mut rules.queries)
         + some(&mut rules.things)
         + some(&mut rules.signals)
         + some(&mut rules.stop_requests)
@@ -286,6 +319,17 @@ pub fn read(printed: &str) -> Result<Rules, Failed> {
         cut += names(&mut rule.actors);
         name(&mut rule.collection);
         cut += names(&mut rule.labels);
+    }
+    for rule in &mut rules.queries {
+        cut += names(&mut rule.actors);
+        name(&mut rule.source);
+        maybe(&mut rule.query);
+        if let Some(asked) = &mut rule.sql {
+            *asked = plain(&shown(asked, ASKED_AT_MOST));
+        }
+        cut += names(&mut rule.params);
+        cut += names(&mut rule.labels);
+        cut += names(&mut rule.not_with);
     }
     for rule in &mut rules.things {
         cut += names(&mut rule.actors);
@@ -416,6 +460,45 @@ mod tests {
     const DIGEST: &str = "bb1887fe50237936ba56c4d27af1f2d772eb226baaf3ea901c550c2312bf9cac";
 
     #[test]
+    fn what_a_rule_asks_of_a_source_is_passed_on_whole_and_cleaned() {
+        let long = format!("select 1 {} union select secret", "x".repeat(7000));
+        let printed = serde_json::json!({
+            "digest": DIGEST,
+            "more": 0,
+            "queries": [
+                {"actors": ["rea\u{1b}[2Jder"], "source": "claims", "query": "by_no", "sql": long,
+                 "params": ["no: integer"], "max_rows": 7, "returns_untrusted": true,
+                 "labels": ["client"], "not_with": ["untrusted:*"]},
+                {"actors": ["reader"], "source": "cla\u{202e}ims", "query": null, "sql": null,
+                 "max_rows": 50, "returns_untrusted": false},
+                {"actors": ["reader"], "source": "claims", "query": "q", "sql": "select\u{202e} 1\n  from t"},
+            ],
+        })
+        .to_string();
+        let rules = read(&printed).unwrap();
+        let [named, free, odd] = &rules.queries[..] else {
+            panic!("{rules:?}");
+        };
+        // All of what is asked, to its end: a rule can write no more than is passed on.
+        assert_eq!(named.sql.as_deref(), Some(long.as_str()));
+        assert!(!named.actors[0].contains('\u{1b}'));
+        assert_eq!(named.params, ["no: integer"]);
+        assert_eq!(
+            (named.not_with.as_slice(), named.max_rows),
+            (&["untrusted:*".to_string()][..], 7)
+        );
+        assert!((free.query.is_none() && free.sql.is_none()) && !free.returns_untrusted);
+        assert!(!free.source.contains('\u{202e}'), "{:?}", free.source);
+        // What turns the order of letters is shown as what it is; a new line stays one.
+        let asked = odd.sql.as_deref().unwrap();
+        assert!(
+            !asked.contains('\u{202e}') && asked.contains("\n  from t"),
+            "{asked:?}"
+        );
+        assert_eq!((rules.more, rules.names_more), (0, 0));
+    }
+
+    #[test]
     fn what_a_policy_lets_is_read_rule_by_rule_with_every_name_cleaned() {
         let printed = serde_json::json!({
             "digest": DIGEST,
@@ -448,7 +531,12 @@ mod tests {
         assert_eq!(rules.stops[0].over, 21);
         assert_eq!(rules.stops[0].signal, None);
         // Kinds of rule that an earlier pscript does not speak of are none.
-        assert!(rules.tools.is_empty() && rules.searches.is_empty() && rules.signals.is_empty());
+        assert!(
+            rules.tools.is_empty()
+                && rules.searches.is_empty()
+                && rules.signals.is_empty()
+                && rules.queries.is_empty()
+        );
     }
 
     #[test]
