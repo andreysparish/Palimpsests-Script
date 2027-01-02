@@ -46,6 +46,7 @@ COUNTERS = frozenset(
         "steps",
         "tool_calls",
         "searches",
+        "queries",
         "board_patches",
         "board_reads",
         "signals",
@@ -103,6 +104,34 @@ class ToolRule:
 MAX_PASSAGES = 64
 PASSAGES = 8
 MAX_COLLECTION = 64
+# The most rows a rule can let an answer from a source have, and how many one has that does not say.
+MAX_ROWS = 1000
+ROWS = 50
+# The longest a query's or a parameter's name is, and the most parameters a query takes.
+MAX_QUERY_NAME = 64
+MAX_PARAMS = 16
+# The most characters what is asked of a source has, written in a rule or by an actor.
+MAX_SQL = 8000
+KINDS = ("text", "integer", "boolean")
+_QUERY_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def is_query_name(name: object) -> bool:
+    """Whether a text names a query or a parameter: 1 to 64 of a-z, 0-9 and `_`, beginning with a letter."""
+    return isinstance(name, str) and _QUERY_NAME.fullmatch(name) is not None
+
+
+def is_sql(sql: object) -> bool:
+    """Whether a text can be what is asked of a source: something, and no longer than is taken."""
+    if not isinstance(sql, str) or not 1 <= len(sql) <= MAX_SQL:
+        return False
+    try:
+        sql.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 _COLLECTION = re.compile(r"[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?")
 
 
@@ -126,6 +155,26 @@ class SearchRule:
     labels: frozenset[str] = frozenset()  # what one who was answered comes to carry besides
     returns_untrusted: bool = True  # what is found counts as outside data
     max_passages: int = PASSAGES
+
+
+@dataclass(frozen=True)
+class QueryRule:
+    """Who may ask what of which source of records outside the run."""
+
+    actors: frozenset[str]
+    source: str
+    query: str | None = None  # the name of what the rule writes; None: the actor writes what it asks
+    sql: str | None = None
+    params: Mapping[str, str] = field(default_factory=dict)  # what the actor gives, each by its kind
+    labels: frozenset[str] = frozenset()  # what one who was answered comes to carry besides
+    returns_untrusted: bool = True  # what is read counts as outside data
+    max_rows: int = ROWS
+    # Labels, or the beginnings of labels, that one who asks must not carry: the rule passes over one who does.
+    not_with: frozenset[str] = frozenset()
+
+    def fits(self, actor: str, source: str, name: str | None) -> bool:
+        """Whether this rule is for this actor, source and query, whatever the actor carries."""
+        return actor in self.actors and source == self.source and self.query == name
 
 
 @dataclass(frozen=True)
@@ -245,6 +294,8 @@ class Policy:
     files_out: tuple[FileOutRule, ...] = ()
     # Who may search which collection of what the run keeps to be read.
     searches: tuple[SearchRule, ...] = ()
+    # Who may ask what of which source of records outside the run.
+    queries: tuple[QueryRule, ...] = ()
     signals: tuple[SignalRule, ...] = ()
     stop_requests: tuple[StopRequestRule, ...] = ()
     stops: tuple[StopRule, ...] = ()
@@ -282,6 +333,21 @@ class Policy:
             rules["searches"] = [
                 [sorted(r.actors), r.collection, sorted(r.labels), r.returns_untrusted, r.max_passages]
                 for r in self.searches
+            ]
+        if self.queries:
+            rules["queries"] = [
+                [
+                    sorted(r.actors),
+                    r.source,
+                    None
+                    if r.query is None
+                    else [r.query, r.sql, [[name, r.params[name]] for name in sorted(r.params)]],
+                    sorted(r.labels),
+                    r.returns_untrusted,
+                    r.max_rows,
+                    sorted(r.not_with),
+                ]
+                for r in self.queries
             ]
         # A policy that says nothing of labels is the policy it was before rules could: its digest does
         # not change. One that does names the rules that do, by their place.
@@ -342,6 +408,29 @@ class Policy:
             if actor in rule.actors and collection == rule.collection:
                 return index
         return None
+
+    def query_rule(self, actor: str, source: str, name: str | None, labels: Iterable[str] = ()) -> int | None:
+        """The first rule that lets this actor, carrying these labels, ask this source this query.
+
+        With no name, one that lets the actor write what it asks. A rule that names one of the labels as
+        not to be carried is passed over.
+        """
+        carried = list(labels)
+        for index, rule in enumerate(self.queries):
+            if rule.fits(actor, source, name) and not kept_back(rule.not_with, carried):
+                return index
+        return None
+
+    def query_kept_back(self, actor: str, source: str, name: str | None, labels: Iterable[str]) -> list[str] | None:
+        """What of these labels the rules for this actor, source and query name as not to be carried.
+
+        `None` if there is no such rule at all.
+        """
+        carried = list(labels)
+        rules = [rule for rule in self.queries if rule.fits(actor, source, name)]
+        if not rules:
+            return None
+        return sorted({label for rule in rules for label in kept_back(rule.not_with, carried)})
 
     def thing_rule(self, actor: str, kind: str) -> int | None:
         for index, rule in enumerate(self.things):
@@ -499,7 +588,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
         raise PolicyError("[allow]: expected a table")
     _only(
         allow,
-        {"message", "board", "tool", "thing", "file_in", "file_out", "search", "signal", "stop_request"},
+        {"message", "board", "tool", "thing", "file_in", "file_out", "search", "query", "signal", "stop_request"},
         "[allow]",
     )
 
@@ -687,6 +776,69 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
             )
         )
 
+    queries = []
+    for i, rule in enumerate(_tables(allow.get("query"), "allow.query")):
+        where = f"allow.query[{i}]"
+        keys = {"actor", "source", "query", "sql", "params", "free", "labels", "returns_untrusted", "max_rows"}
+        keys.add("not_with")
+        _only(rule, keys, where)
+        source = rule.get("source")
+        if not isinstance(source, str):
+            raise PolicyError(f"{where}: `source` is required")
+        if not is_collection(source):
+            raise PolicyError(
+                f"{where}: `source` is a name of 1 to {MAX_COLLECTION} of a-z, 0-9 and . _ -, "
+                "beginning and ending with a letter or a digit"
+            )
+        name = sql = None
+        params: dict[str, str] = {}
+        if _flag(rule, "free", False, where):
+            if {"query", "sql", "params"} & set(rule):
+                raise PolicyError(
+                    f"{where}: a rule that is `free` has no `query`, `sql` or `params`: the actor writes what it asks"
+                )
+        else:
+            name, sql = rule.get("query"), rule.get("sql")
+            if not isinstance(name, str):
+                raise PolicyError(f"{where}: `query` is required")
+            if not is_query_name(name):
+                raise PolicyError(
+                    f"{where}: `query` is a name of 1 to {MAX_QUERY_NAME} of a-z, 0-9 and _, beginning with a letter"
+                )
+            if not isinstance(sql, str):
+                raise PolicyError(f"{where}: `sql` is required")
+            if not is_sql(sql):
+                raise PolicyError(f"{where}: `sql` is a text of 1 to {MAX_SQL} characters")
+            given = rule.get("params", {})
+            if (
+                not isinstance(given, Mapping)
+                or len(given) > MAX_PARAMS
+                or not all(
+                    is_query_name(key) and isinstance(kind, str) and kind in KINDS for key, kind in given.items()
+                )
+            ):
+                raise PolicyError(
+                    f"{where}: `params` is a table of up to {MAX_PARAMS} names, each of 1 to {MAX_QUERY_NAME} of "
+                    'a-z, 0-9 and _, beginning with a letter, and each "text", "integer" or "boolean"'
+                )
+            params = dict(given)
+        most = rule.get("max_rows", ROWS)
+        if type(most) is not int or not 1 <= most <= MAX_ROWS:
+            raise PolicyError(f"{where}: `max_rows` is a whole number from 1 to {MAX_ROWS}")
+        queries.append(
+            QueryRule(
+                _names(rule.get("actor"), f"{where}.actor"),
+                source,
+                name,
+                sql,
+                params,
+                _labels(rule, "labels", False, where),
+                _flag(rule, "returns_untrusted", True, where),
+                most,
+                _labels(rule, "not_with", True, where),
+            )
+        )
+
     return Policy(
         version=version,
         schemas=schemas,
@@ -697,6 +849,7 @@ def parse_policy(data: Mapping[str, object]) -> Policy:
         files_in=tuple(files_in),
         files_out=tuple(files_out),
         searches=tuple(searches),
+        queries=tuple(queries),
         signals=tuple(signals),
         stop_requests=tuple(stop_requests),
         stops=tuple(stops),
@@ -890,6 +1043,44 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
         if before:
             text = f"{where}: never applies where allow.search[{before[0]}] matches first"
             found.append(Finding("shadowed-rule", text))
+    for i, rule in enumerate(policy.queries):
+        where = f"allow.query[{i}]"
+        known(rule.actors, where)
+        shaped = type(rule.max_rows) is int and 1 <= rule.max_rows <= MAX_ROWS
+        marked = len(rule.labels) <= MAX_RULE_LABELS and all(
+            isinstance(label, str)
+            and 1 <= len(label) <= MAX_LABEL
+            and is_label_text(label)
+            and "*" not in label
+            and not label.startswith(UNTRUSTED_PREFIX)
+            for label in rule.labels
+        )
+        asked = (
+            (rule.sql is None and not rule.params)
+            if rule.query is None
+            else (
+                is_query_name(rule.query)
+                and is_sql(rule.sql)
+                and len(rule.params) <= MAX_PARAMS
+                and all(is_query_name(key) and kind in KINDS for key, kind in rule.params.items())
+            )
+        )
+        if not is_collection(rule.source) or not rule.actors or not shaped or not marked or not asked:
+            text = f"{where}: its source, its query, its labels or its rows are not ones a rule can have"
+            found.append(Finding("bad-rule", text))
+        before = [
+            k
+            for k, first in enumerate(policy.queries[:i])
+            if first.source == rule.source
+            and first.query == rule.query
+            and rule.actors <= first.actors
+            # One that passes some over, for what they carry, leaves them to the rules after it: unless
+            # the one after passes the same over.
+            and first.not_with <= rule.not_with
+        ]
+        if before:
+            text = f"{where}: never applies where allow.query[{before[0]}] matches first"
+            found.append(Finding("shadowed-rule", text))
     # What is held for an operator unless its actor carries a mark is not written out unheld for one
     # that does: a mark is not a way out of being held. As for messages.
     for i, first in enumerate(policy.files_out):
@@ -904,7 +1095,7 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
             if first.actors & later.actors and meet and larger:
                 text = f"allow.file_out[{k}]: lets out unheld, when it is made larger, "
                 found.append(Finding("weaker-after", text + f"what allow.file_out[{i}] holds"))
-    given = [label for rule in (*policy.files_in, *policy.searches) for label in rule.labels]
+    given = [label for rule in (*policy.files_in, *policy.searches, *policy.queries) for label in rule.labels]
 
     def marks(pattern: str) -> bool:
         own = pattern.startswith(UNTRUSTED_PREFIX) or (
@@ -914,6 +1105,7 @@ def check(policy: Policy, manifests: Iterable[ActorManifest]) -> list[Finding]:
 
     named = [(f"allow.message[{i}]", rule.not_with) for i, rule in enumerate(policy.messages)]
     named += [(f"allow.file_out[{i}]", rule.not_with) for i, rule in enumerate(policy.files_out)]
+    named += [(f"allow.query[{i}]", rule.not_with) for i, rule in enumerate(policy.queries)]
     named += [(f"allow.message[{i}].vouch", rule.vouch) for i, rule in enumerate(policy.messages)]
     named += [(f"allow.file_out[{i}].vouch", rule.vouch) for i, rule in enumerate(policy.files_out)]
     for where, patterns in named:
