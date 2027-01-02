@@ -286,7 +286,9 @@ fn a_long_search_does_not_bring_a_full_stop() {
     fs::create_dir_all(dir.join("knowledge").join("notes")).unwrap();
     // Many passages that all have every word of the question: each of them is looked at for each
     // word. Twenty to a text, each as long as a passage is, so that there are many of them in
-    // few files.
+    // few files: nearly as much as a run may keep to be read. A search that ended within the
+    // silence, on a machine quick enough, would show nothing of whether the kernel said that it
+    // was alive.
     let words: Vec<String> = (0..32).map(|n| format!("word{n:03}")).collect();
     let passage = format!("{} {}", words.join(" "), "pad ".repeat(240));
     for n in 0..2_500 {
