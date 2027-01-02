@@ -536,5 +536,26 @@ after the fact.
 
 ## Not started on purpose
 
+- The test that a long search brings no full stop
+  (`kernel/tests/shelf.rs`) holds what it says only where one search
+  is longer than the silence it sets: on a machine quick enough it
+  would pass with the heartbeat taken out (seen once in CI, where the
+  fault that takes it out was not caught; caught three times of three
+  where this is written). It searches nearly all a run may keep, so
+  it cannot be made longer that way: a test that does not lean on the
+  machine's speed is wanted.
+- **After the rule for asking a source** (`docs/adr/0024`): the
+  program that asks a source, confined, with PostgreSQL first; any
+  source through ODBC, as another such program; an actor that asks; a
+  profile with a source, and the window's way to name one; writing to
+  a source, with a person between; a date, a time and a number that is
+  not whole as kinds of what an actor gives and of what stands in a
+  row (they are texts now); a rule that lets an actor ask only part of
+  what a source holds when it writes what it asks itself (that is the
+  account's rights now, and nothing of the policy's); the window's
+  page of a run showing what was asked of a source; a finding for a
+  query whose text names a place it is not said to take; the fuzzer
+  reaching answers to searches as it now does answers from a source
+  (it says how many of each it came to).
 - Funding links and any request for payment.
 - Signed release builds.
