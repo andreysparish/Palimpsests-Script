@@ -174,6 +174,7 @@ const RULES: Rules = {
   files_out: [{ actors: ["checker", "reader"], types: ["text/markdown"], max_bytes: 100_000, hold: true, not_with: [], vouch: [] }],
   tools: [],
   searches: [],
+  queries: [],
   things: [],
   signals: [],
   stop_requests: [{ from: ["checker"], targets: ["reader"], levels: ["pause"] }],
