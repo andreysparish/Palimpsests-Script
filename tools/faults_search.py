@@ -102,7 +102,7 @@ SEARCH = [
         "            .position(|r| r.actors.contains(actor) && r.collection == collection)",
         "            .rposition(|r| r.actors.contains(actor) && r.collection == collection)",
     ),
-    ("policy", '    "files_out",\n    "searches",\n];', '    "files_out",\n    "search",\n];'),
+    ("policy", '    "files_out",\n    "searches",\n', '    "files_out",\n    "search",\n'),
     # The question.
     ("kernel/search", '        self.spend(i, "searches")?;\n', ""),
     ("kernel/search", '        self.spend(i, "searches")?;', '        self.spend(i, "tool_calls")?;'),
