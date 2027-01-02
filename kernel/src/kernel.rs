@@ -43,6 +43,7 @@ pub mod files;
 mod labels;
 mod named;
 pub use named::{MODEL_CHECKS, MODEL_FROM_AT_MOST, MODEL_NAME_AT_MOST};
+pub mod query;
 pub mod search;
 mod things;
 
@@ -146,6 +147,8 @@ struct Run {
     calls: BTreeMap<i64, OpenCall>,
     /// Questions to the run's knowledge that were let through and not answered yet.
     asks: BTreeMap<i64, search::OpenAsk>,
+    /// Questions to a source outside the run that were let through and not answered yet.
+    queries: BTreeMap<i64, query::OpenQuery>,
     next_id: i64,
     board: BTreeMap<String, BTreeMap<String, (Value, i64)>>,
     area_labels: BTreeMap<String, BTreeSet<String>>,
