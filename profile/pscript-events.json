@@ -1,14 +1,15 @@
 {
   "profile": "pscript-events",
-  "version": 1,
-  "status": "Fixed at release 0.1.0: what this version says does not change. A change to what an event says is a new version, and a journal is held against the version its events name.",
-  "body": "The body of an EVENT record is one JSON table: \"kind\", one of the events below; \"fields\", what that event says; \"profile\", this profile's name and version as \"pscript-events/1\"; and \"clock_ns\" only when the kernel's clock read something other than the time in the record's header. A record's place in the run is its header's: its number and its time are not repeated in the body.",
+  "version": 2,
+  "fixed": false,
+  "status": "Not fixed yet: version 2 is what is being worked on after release 0.1.0 and may change with any change to this file. While it is not fixed, events written under it name it \"pscript-events/2-dev\", so that a journal of a build between releases is not taken for one of a release. It is fixed at the next release, and named \"pscript-events/2\" from then. Version 1, fixed, is in pscript-events-1.json.",
+  "body": "The body of an EVENT record is one JSON table: \"kind\", one of the events below; \"fields\", what that event says; \"profile\", this profile's name and version as \"pscript-events/2-dev\"; and \"clock_ns\" only when the kernel's clock read something other than the time in the record's header. A record's place in the run is its header's: its number and its time are not repeated in the body.",
   "types": {
     "text": "a JSON string",
     "int": "a JSON whole number",
     "count": "a JSON whole number that is not below zero",
     "bool": "true or false",
-    "digest": "64 lowercase hexadecimal digits: the SHA-256 of the canonical JSON of what is named",
+    "digest": "64 lowercase hexadecimal digits: the SHA-256 of the canonical JSON of what is named, or of the bytes of a thing",
     "texts": "a JSON list of strings",
     "set:NAME": "a string that is one of the set of that name below",
     "?": "after any of these: or null"
@@ -17,7 +18,8 @@
     "class": ["deliberative", "reactive", "perception", "tool", "fallback", "operator"],
     "on_stop": ["halt", "hold", "switch"],
     "level": ["pause", "stop", "switch", "emergency"],
-    "state": ["running", "paused", "holding", "switched", "stopped", "killed"]
+    "state": ["running", "paused", "holding", "switched", "stopped", "killed"],
+    "checked": ["size-and-date", "sha256"]
   },
   "events": {
     "policy_loaded": {
@@ -55,7 +57,7 @@
     "denied": {
       "says": "Something an actor or an operator asked for was refused: what it was, why, and what it was about.",
       "fields": {"actor": "text?", "reason": "text", "what": "text"},
-      "may": {"area": "text", "call": "count?", "hold": "count", "labels": "texts", "schema": "text", "signal": "text", "to": "text", "tool": "text"}
+      "may": {"area": "text", "call": "count?", "collection": "text", "digest": "text", "hold": "count", "labels": "texts", "name": "text", "query": "text", "schema": "text", "signal": "text", "source": "text", "to": "text", "tool": "text", "type": "text"}
     },
     "board_patch": {
       "says": "An actor wrote to an area of the board; \"digest\" names what it wrote.",
@@ -72,6 +74,30 @@
     "tool_result": {
       "says": "The result of an open call was recorded; \"digest\" names it.",
       "fields": {"actor": "text", "call": "count", "digest": "digest", "labels": "texts"}
+    },
+    "search_asked": {
+      "says": "An actor's question to a collection of the run's knowledge was let through by the rule of that number; \"digest\" names the question, and \"labels\" is what the actor carries from then on for it.",
+      "fields": {"actor": "text", "ask": "count", "collection": "text", "digest": "digest", "labels": "texts", "rule": "count"}
+    },
+    "search_answered": {
+      "says": "What was found for an open question was recorded; \"digest\" names the passages, \"docs\" the documents they are from, each by its digest.",
+      "fields": {"actor": "text", "ask": "count", "digest": "digest", "docs": "texts", "labels": "texts", "passages": "count"}
+    },
+    "search_failed": {
+      "says": "An open question was not answered, and why: the search could not be made, or the one who asked was no longer there to be answered.",
+      "fields": {"actor": "text", "ask": "count", "reason": "text"}
+    },
+    "query_asked": {
+      "says": "An actor's question to a source of records outside the run was let through by the rule of that number. \"query\" is the name of the query the rule writes, or the empty string when the actor wrote what it asked itself; \"digest\" names what was asked (the query's name and what was given for it, or the actor's own words), and \"labels\" is what the actor carries from then on for it.",
+      "fields": {"actor": "text", "ask": "count", "digest": "digest", "labels": "texts", "query": "text", "rule": "count", "source": "text"}
+    },
+    "query_answered": {
+      "says": "What came back for an open question to a source was recorded; \"digest\" names the answer (the columns' names and the rows), \"rows\" and \"columns\" say how many of each it has.",
+      "fields": {"actor": "text", "ask": "count", "columns": "count", "digest": "digest", "labels": "texts", "rows": "count"}
+    },
+    "query_failed": {
+      "says": "An open question to a source was not answered, and why: the source could not be asked, or the one who asked was no longer there to be answered.",
+      "fields": {"actor": "text", "ask": "count", "reason": "text"}
     },
     "signal": {
       "says": "An actor raised a signal the policy lets it raise.",
@@ -94,6 +120,10 @@
       "says": "An operator set an actor going again from the state it was in.",
       "fields": {"actor": "text", "operator": "text", "was": "set:state"}
     },
+    "model_named": {
+      "says": "A model's file that an actor works from: \"digest\" is the SHA-256 it is known by, \"name\" what the file is called, \"size\" its length in bytes. \"checked\" says how the file was held to that SHA-256 as the run began: \"sha256\" if it was read whole and its SHA-256 reckoned, \"size-and-date\" if it was only found to be as long and as old as the run's description says the file of that SHA-256 is, which does not show a file changed on purpose to keep both, nor a SHA-256 that whoever made the run said and did not reckon. \"from\" is the address it was fetched from, as whatever fetched it wrote it down: a word, not a proof.",
+      "fields": {"actor": "text", "checked": "set:checked", "digest": "digest", "from": "text?", "name": "text", "size": "count"}
+    },
     "full_stop": {
       "says": "The full stop: who or what caused it and by which way, who was brought to a safe state, who was killed, and who it spares.",
       "fields": {"killed": "texts", "left_running": "texts", "operator": "text", "safe": "texts", "stopped_at_ns": "int", "via": "text"}
@@ -113,6 +143,47 @@
     "run_ended": {
       "says": "The last record of a run: how it ended, and who was still there and was ended with it. A run without it was cut off.",
       "fields": {"ended_with_it": "texts", "how": "text", "run": "count"}
+    },
+    "thing_kept": {
+      "says": "An actor had a thing kept, and holds it: \"digest\" is the SHA-256 of its bytes, \"type\" what the actor says it is and holds it as, \"size\" its length in bytes, \"rule\" the rule that allowed it.",
+      "fields": {"actor": "text", "digest": "digest", "rule": "count", "size": "count", "type": "text"}
+    },
+    "thing_given": {
+      "says": "A thing named by a message that is being delivered was put where the actor the message is for can read it; \"message\" is the digest of that message's body, and \"type\" what its sender held the thing as. Once the message is recorded as delivered, that actor holds the thing as well. A delivery that failed and is tried again says this again.",
+      "fields": {"digest": "digest", "from": "text", "message": "digest", "size": "count", "to": "text", "type": "text"}
+    },
+    "thing_dropped": {
+      "says": "An actor holds a thing no longer.",
+      "fields": {"actor": "text", "digest": "digest"}
+    },
+    "thing_entered": {
+      "says": "A file came into the run from outside it and is for an actor: its name, the SHA-256 of its bytes, what it was taken for, its size, the rule that let it in, and \"message\", the digest of the body of the message from \"@in\" that hands it over. If the rule names a converter, what came in is what that made of the file: \"by\" is the converter's name, and \"from_digest\", \"from_type\" and \"from_size\" are the file as it was.",
+      "fields": {"digest": "digest", "message": "digest", "name": "text", "rule": "count", "size": "count", "to": "text", "type": "text"},
+      "may": {"by": "text", "from_digest": "digest", "from_size": "count", "from_type": "text"}
+    },
+    "thing_left": {
+      "says": "A thing an actor holds was written out of the run as a file: the name asked for, the name it was written under (\"as\"), what the actor was marked with at the time, and the rule that allowed it.",
+      "fields": {"actor": "text", "as": "text", "digest": "digest", "labels": "texts", "name": "text", "rule": "count", "size": "count", "type": "text"}
+    },
+    "file_out_held": {
+      "says": "A thing an actor asked to have written out as a file was allowed and is held for an operator under that hold's number: nothing is written until it is let go. What the actor was marked with when it asked, and the rule that allowed it.",
+      "fields": {"actor": "text", "digest": "digest", "hold": "count", "labels": "texts", "name": "text", "rule": "count", "size": "count", "type": "text"}
+    },
+    "file_out_released": {
+      "says": "An operator let a held thing be written out; the event after says that it left, and under which name, unless the journal failed between.",
+      "fields": {"hold": "count", "operator": "text"}
+    },
+    "file_out_rejected": {
+      "says": "A held thing was not let be written out: by an operator, or because it could not be written when one let it go.",
+      "fields": {"hold": "count", "operator": "text", "reason": "text"}
+    },
+    "message_vouched": {
+      "says": "An operator let a held message go on and vouched for it: these marks were taken off it, and the one that takes it is not marked with them by it.",
+      "fields": {"hold": "count", "labels": "texts", "operator": "text"}
+    },
+    "file_out_vouched": {
+      "says": "An operator let a held thing be written out and vouched for it: these marks were taken off what is recorded of it; the event after says that it left, unless the journal failed between.",
+      "fields": {"hold": "count", "labels": "texts", "operator": "text"}
     }
   }
 }

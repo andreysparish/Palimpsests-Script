@@ -10,16 +10,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod query;
+pub mod search;
+pub use query::QueryRule;
+pub use search::SearchRule;
+
 use serde_json::{json, Map, Value};
 
 use crate::canon;
 use crate::error::Error;
-use crate::model::{ActorClass, ActorManifest, OnStop, Schema, FIELD_TYPES};
+use crate::model::{
+    is_converter_name, is_field_type, is_media_type, is_type_pattern, thing_pattern, type_matches,
+    ActorClass, ActorManifest, OnStop, Schema, MAX_THING_BYTES,
+};
 
 pub const ALL: &str = "@all";
 
 /// What a budget can count. An unknown name would be a rule that never fires.
-pub const COUNTERS: [&str; 8] = [
+pub const COUNTERS: [&str; 12] = [
     "messages",
     "steps",
     "tool_calls",
@@ -28,6 +36,10 @@ pub const COUNTERS: [&str; 8] = [
     "signals",
     "stop_requests",
     "denials",
+    "things",
+    "files_out",
+    "searches",
+    "queries",
 ];
 
 // A budget that could never fire would bound nothing, so its numbers are kept sane.
@@ -76,6 +88,12 @@ pub struct MessageRule {
     pub schema: String,
     /// Deliver only after an operator approves.
     pub hold: bool,
+    /// What the sender must not carry for this rule to let its message
+    /// through: labels, or the beginnings of labels (`untrusted:*`).
+    pub not_with: Names,
+    /// What an operator may take off a message this rule holds, vouching for it: labels, or the
+    /// beginnings of labels. Only a rule that holds has any.
+    pub vouch: Names,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +111,100 @@ pub struct ToolRule {
     pub tool: String,
     /// What the tool hands back counts as outside data.
     pub returns_untrusted: bool,
+}
+
+/// Who may have the kernel keep a thing: of which kinds, and how large.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThingRule {
+    pub actors: Names,
+    /// Media types, or patterns of them: `image/png`, `image/*`, `*/*`.
+    pub types: Names,
+    pub max_bytes: i64,
+}
+
+/// Who may have a thing written out as a file: of which kinds, how large,
+/// and carrying what not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileOutRule {
+    pub actors: Names,
+    pub types: Names,
+    pub max_bytes: i64,
+    /// As a message rule's: an actor that carries one of these has nothing
+    /// written out by this rule.
+    pub not_with: Names,
+    /// What this rule lets out waits for an operator before it is written.
+    pub hold: bool,
+    /// As a message rule's: what an operator may take off what this rule holds.
+    pub vouch: Names,
+}
+
+/// The most labels a rule names, and the longest a label is.
+pub const MAX_RULE_LABELS: usize = 32;
+pub const MAX_LABEL: usize = 200;
+
+/// Whether a label is one a rule names as not to be carried: the label
+/// itself, or the beginning of it where the rule's ends in `*`.
+pub fn label_matches(pattern: &str, label: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(begins) => label.starts_with(begins),
+        None => pattern == label,
+    }
+}
+
+/// Blanks other than a space: a label has none, and no space at either end.
+const BLANKS: [char; 17] = [
+    '\u{a0}', '\u{1680}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}',
+    '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200a}', '\u{202f}', '\u{205f}', '\u{3000}',
+    '\u{85}',
+];
+
+/// Whether a text can be a label as it is written: nothing in it that is
+/// not seen, and no blank but a space within it. A label is compared as
+/// it is written, so one that looks as another and is not it is refused.
+pub fn is_label_text(label: &str) -> bool {
+    !label.starts_with(' ')
+        && !label.ends_with(' ')
+        && !label
+            .chars()
+            .any(|c| c.is_control() || crate::model::is_unseen(c) || BLANKS.contains(&c))
+}
+
+/// Which of these labels a rule does not let through.
+pub fn kept_back<'a>(not_with: &Names, labels: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut kept: Vec<String> = labels
+        .filter(|label| not_with.iter().any(|pattern| label_matches(pattern, label)))
+        .cloned()
+        .collect();
+    kept.sort();
+    kept.dedup();
+    kept
+}
+
+/// What may come in as a file from the run's directory for them, and to
+/// whom: as a message of this schema, which has a `name` and a `file`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileInRule {
+    pub to: String,
+    pub schema: String,
+    pub types: Names,
+    pub max_bytes: i64,
+    /// If the file does not come in as it is: by what it is made into
+    /// something else first, and what that is to be.
+    pub made: Option<Made>,
+    /// What a file that comes in by this rule is marked with, besides
+    /// being marked as from outside: whoever is handed it carries these.
+    pub labels: Names,
+}
+
+/// What a file is made into before it comes in, and by what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    /// The converter's name: a program the run is given under it.
+    pub by: String,
+    /// The kind of thing it makes.
+    pub makes: String,
+    /// The most it may make.
+    pub max_bytes: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +247,14 @@ pub struct Policy {
     pub messages: Vec<MessageRule>,
     pub boards: Vec<BoardRule>,
     pub tools: Vec<ToolRule>,
+    pub things: Vec<ThingRule>,
+    pub files_in: Vec<FileInRule>,
+    /// Who may have a thing it holds written out as a file: of which kinds, and how large.
+    pub files_out: Vec<FileOutRule>,
+    /// Who may search which collection of what the run keeps to be read.
+    pub searches: Vec<SearchRule>,
+    /// Who may ask what of which source of records outside the run.
+    pub queries: Vec<QueryRule>,
     pub signals: Vec<SignalRule>,
     pub stop_requests: Vec<StopRequestRule>,
     pub stops: Vec<StopRule>,
@@ -148,7 +268,7 @@ impl Policy {
             .iter()
             .map(|(name, schema)| (name, &schema.fields))
             .collect();
-        canon::digest(&json!({
+        let mut rules = json!({
             "version": self.version,
             "schemas": schemas,
             "messages": self.messages.iter().map(|r| json!([r.senders, r.receivers, r.schema, r.hold])).collect::<Vec<_>>(),
@@ -162,7 +282,73 @@ impl Policy {
             "stops": self.stops.iter().map(|r| {
                 json!([r.target, r.level.name(), r.budget, r.over, r.window_ms, r.signal])
             }).collect::<Vec<_>>(),
-        }))
+        });
+        // A policy with no rule for things is the policy it was before there
+        // were any: its digest does not change.
+        if !self.things.is_empty() {
+            let things: Vec<Value> = self
+                .things
+                .iter()
+                .map(|r| json!([r.actors, r.types, r.max_bytes]))
+                .collect();
+            rules["things"] = json!(things);
+        }
+        if !self.files_in.is_empty() {
+            // A rule with no converter is written as it was before there were any.
+            let rule = |r: &FileInRule| match &r.made {
+                None => json!([r.to, r.schema, r.types, r.max_bytes]),
+                Some(made) => json!([
+                    r.to,
+                    r.schema,
+                    r.types,
+                    r.max_bytes,
+                    made.by,
+                    made.makes,
+                    made.max_bytes
+                ]),
+            };
+            rules["files_in"] = json!(self.files_in.iter().map(rule).collect::<Vec<_>>());
+        }
+        if !self.files_out.is_empty() {
+            let rule = |r: &FileOutRule| json!([r.actors, r.types, r.max_bytes]);
+            rules["files_out"] = json!(self.files_out.iter().map(rule).collect::<Vec<_>>());
+            // A policy that holds nothing written out is the policy it was: its digest does not change.
+            let held: Vec<usize> = (0..self.files_out.len())
+                .filter(|&at| self.files_out[at].hold)
+                .collect();
+            if !held.is_empty() {
+                rules["files_out_held"] = json!(held);
+            }
+        }
+        if !self.searches.is_empty() {
+            rules["searches"] = search::digested(&self.searches);
+        }
+        if !self.queries.is_empty() {
+            rules["queries"] = query::digested(&self.queries);
+        }
+        // A policy that says nothing of labels is the policy it was before
+        // rules could: its digest does not change. One that does names the
+        // rules that do, by their place.
+        let said = |sets: Vec<&Names>| -> Vec<Value> {
+            sets.into_iter()
+                .enumerate()
+                .filter(|(_, set)| !set.is_empty())
+                .map(|(at, set)| json!([at, set]))
+                .collect()
+        };
+        let messages = said(self.messages.iter().map(|r| &r.not_with).collect());
+        let files_out = said(self.files_out.iter().map(|r| &r.not_with).collect());
+        let files_in = said(self.files_in.iter().map(|r| &r.labels).collect());
+        if !(messages.is_empty() && files_out.is_empty() && files_in.is_empty()) {
+            rules["labels"] = json!({"messages_not_with": messages, "files_out_not_with": files_out, "files_in": files_in});
+        }
+        // And one that lets nothing be vouched for is the policy it was.
+        let messages = said(self.messages.iter().map(|r| &r.vouch).collect());
+        let files_out = said(self.files_out.iter().map(|r| &r.vouch).collect());
+        if !(messages.is_empty() && files_out.is_empty()) {
+            rules["vouch"] = json!({"messages": messages, "files_out": files_out});
+        }
+        canon::digest(&rules)
     }
 
     // Each lookup returns the index of the matching rule, or None when
@@ -175,6 +361,25 @@ impl Policy {
         })
     }
 
+    /// The first rule that lets this message through from a sender that
+    /// carries these labels: a rule that names one of them as not to be
+    /// carried is passed over, and a later one may hold the message for an
+    /// operator instead.
+    pub fn message_rule_with<'a>(
+        &self,
+        sender: &str,
+        to: &str,
+        schema: &str,
+        labels: impl Iterator<Item = &'a String> + Clone,
+    ) -> Option<usize> {
+        self.messages.iter().position(|r| {
+            r.senders.contains(sender)
+                && r.receivers.contains(to)
+                && r.schema == schema
+                && kept_back(&r.not_with, labels.clone()).is_empty()
+        })
+    }
+
     pub fn board_rule(&self, area: &str) -> Option<&BoardRule> {
         self.boards.iter().find(|r| r.area == area)
     }
@@ -183,6 +388,54 @@ impl Policy {
         self.tools
             .iter()
             .position(|r| r.actors.contains(actor) && r.tool == tool)
+    }
+
+    pub fn thing_rule(&self, actor: &str, kind: &str) -> Option<usize> {
+        self.things.iter().position(|r| {
+            r.actors.contains(actor) && r.types.iter().any(|pattern| type_matches(pattern, kind))
+        })
+    }
+
+    /// The rule that lets a file of this kind and size in, with the field
+    /// of its schema that takes the file taking what comes in: this kind,
+    /// or what the rule's converter makes of it.
+    pub fn file_in_rule(&self, kind: &str, size: i64) -> Option<usize> {
+        self.files_in.iter().position(|r| {
+            let comes = r.made.as_ref().map_or(kind, |made| made.makes.as_str());
+            let takes = self
+                .schemas
+                .get(&r.schema)
+                .and_then(|schema| schema.fields.get("file"))
+                .and_then(|field| thing_pattern(field))
+                .is_some_and(|pattern| type_matches(pattern, comes));
+            takes && size <= r.max_bytes && r.types.iter().any(|p| type_matches(p, kind))
+        })
+    }
+
+    /// The first rule that lets this actor have a thing of this kind and size written out.
+    pub fn file_out_rule(&self, actor: &str, kind: &str, size: i64) -> Option<usize> {
+        self.files_out.iter().position(|r| {
+            r.actors.contains(actor)
+                && size <= r.max_bytes
+                && r.types.iter().any(|pattern| type_matches(pattern, kind))
+        })
+    }
+
+    /// As `file_out_rule`, for an actor that carries these labels: a rule
+    /// that names one of them as not to be carried is passed over.
+    pub fn file_out_rule_with<'a>(
+        &self,
+        actor: &str,
+        kind: &str,
+        size: i64,
+        labels: impl Iterator<Item = &'a String> + Clone,
+    ) -> Option<usize> {
+        self.files_out.iter().position(|r| {
+            r.actors.contains(actor)
+                && size <= r.max_bytes
+                && r.types.iter().any(|pattern| type_matches(pattern, kind))
+                && kept_back(&r.not_with, labels.clone()).is_empty()
+        })
     }
 
     pub fn signal_rule(&self, actor: &str, signal: &str) -> Option<usize> {
@@ -229,6 +482,77 @@ fn names(value: Option<&Value>, place: &str) -> Result<Names, Error> {
             "{place}: expected an actor id or a non-empty list of ids"
         ))),
     }
+}
+
+/// The labels a rule names under `key`, if it names any: each a text of
+/// no more than `MAX_LABEL` characters, and no more of them than
+/// `MAX_RULE_LABELS`. `patterns`: a label may end in `*`, for all that begin
+/// as it does; else it is a label a file is marked with, which is not one
+/// of the kernel's own (`untrusted:`) and has no `*` in it.
+/// What a rule lets an operator take off what it holds. Only what waits for an operator is
+/// vouched for: a rule that holds nothing names nothing here.
+fn vouched(rule: &Map<String, Value>, hold: bool, place: &str) -> Result<Names, Error> {
+    let vouch = labels(rule, "vouch", true, place)?;
+    if !vouch.is_empty() && !hold {
+        return Err(bad(format!(
+            "{place}: `vouch` goes with `hold`: only what waits for an operator is vouched for"
+        )));
+    }
+    // That a thing is from outside is the kernel's own mark, and what it closes is closed for the
+    // run: no rule lets it be taken off, by its name or by a beginning that takes it in.
+    let own = crate::model::UNTRUSTED_PREFIX;
+    let outside = |pattern: &&String| match pattern.strip_suffix('*') {
+        Some(begins) => own.starts_with(begins) || begins.starts_with(own),
+        None => pattern.starts_with(own),
+    };
+    if let Some(pattern) = vouch.iter().find(outside) {
+        return Err(bad(format!(
+            "{place}: `vouch` cannot name {pattern:?}: that a thing is from outside (`{own}`) is not vouched away"
+        )));
+    }
+    Ok(vouch)
+}
+
+fn labels(
+    table: &Map<String, Value>,
+    key: &str,
+    patterns: bool,
+    place: &str,
+) -> Result<Names, Error> {
+    let wrong = || {
+        bad(format!(
+            "{place}: `{key}` is a label or a list of up to {MAX_RULE_LABELS} labels, each a text of 1 to {MAX_LABEL} characters{}",
+            if patterns { ", with `*` only at its end" } else { " with no `*` in it, and not beginning with `untrusted:`" }
+        ))
+    };
+    let items: Vec<&Value> = match table.get(key) {
+        None | Some(Value::Null) => return Ok(Names::new()),
+        Some(Value::Array(items)) if !items.is_empty() && items.len() <= MAX_RULE_LABELS => {
+            items.iter().collect()
+        }
+        Some(one @ Value::String(_)) => vec![one],
+        _ => return Err(wrong()),
+    };
+    let label = |item: &Value| {
+        let label = item.as_str()?;
+        let body = if patterns {
+            label.strip_suffix('*').unwrap_or(label)
+        } else {
+            label
+        };
+        let sound = !label.is_empty()
+            && label.chars().count() <= MAX_LABEL
+            && canon::is_text(label)
+            && is_label_text(label)
+            && !body.contains('*')
+            && (patterns || !label.starts_with(crate::model::UNTRUSTED_PREFIX));
+        sound.then(|| label.to_string())
+    };
+    items
+        .into_iter()
+        .map(label)
+        .collect::<Option<Names>>()
+        .ok_or_else(wrong)
 }
 
 fn flag(table: &Map<String, Value>, key: &str, default: bool, place: &str) -> Result<bool, Error> {
@@ -302,7 +626,7 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
                 let mut out = BTreeMap::new();
                 for (field, kind) in fields {
                     match kind.as_str() {
-                        Some(kind) if FIELD_TYPES.contains(&kind) => {
+                        Some(kind) if is_field_type(kind) => {
                             out.insert(field.clone(), kind.to_string())
                         }
                         _ => {
@@ -332,7 +656,18 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
     };
     only(
         allow,
-        &["message", "board", "tool", "signal", "stop_request"],
+        &[
+            "message",
+            "board",
+            "tool",
+            "thing",
+            "file_in",
+            "file_out",
+            "search",
+            "query",
+            "signal",
+            "stop_request",
+        ],
         "[allow]",
     )?;
 
@@ -342,13 +677,20 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         .enumerate()
     {
         let place = format!("allow.message[{i}]");
-        only(rule, &["from", "to", "schema", "hold"], &place)?;
+        only(
+            rule,
+            &["from", "to", "schema", "hold", "not_with", "vouch"],
+            &place,
+        )?;
         let schema = text(rule, "schema", &place)?.to_string();
+        let hold = flag(rule, "hold", false, &place)?;
         messages.push(MessageRule {
             senders: names(rule.get("from"), &place)?,
             receivers: names(rule.get("to"), &place)?,
             schema,
-            hold: flag(rule, "hold", false, &place)?,
+            hold,
+            not_with: labels(rule, "not_with", true, &place)?,
+            vouch: vouched(rule, hold, &place)?,
         });
     }
 
@@ -386,6 +728,118 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
             actors: names(rule.get("actor"), &place)?,
             tool,
             returns_untrusted: flag(rule, "returns_untrusted", true, &place)?,
+        });
+    }
+
+    // What a rule about things or about files says of kinds and sizes.
+    let kinds = |rule: &Map<String, Value>, place: &str| -> Result<(Names, i64), Error> {
+        let types = names(rule.get("types"), place)
+            .ok()
+            .filter(|types| types.iter().all(|kind| is_type_pattern(kind)))
+            .ok_or_else(|| {
+                bad(format!(
+                    "{place}: `types` is a media type or a list of them, as \"image/png\", \"image/*\" or \"*/*\""
+                ))
+            })?;
+        let max_bytes = rule
+            .get("max_bytes")
+            .and_then(integer)
+            .filter(|bytes| (1..=MAX_THING_BYTES).contains(bytes))
+            .ok_or_else(|| {
+                bad(format!(
+                    "{place}: `max_bytes` is a whole number between 1 and {MAX_THING_BYTES}"
+                ))
+            })?;
+        Ok((types, max_bytes))
+    };
+    let mut things = Vec::new();
+    for (i, rule) in tables(allow.get("thing"), "allow.thing")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.thing[{i}]");
+        only(rule, &["actor", "types", "max_bytes"], &place)?;
+        let (types, max_bytes) = kinds(rule, &place)?;
+        things.push(ThingRule {
+            actors: names(rule.get("actor"), &place)?,
+            types,
+            max_bytes,
+        });
+    }
+
+    let mut files_in = Vec::new();
+    for (i, rule) in tables(allow.get("file_in"), "allow.file_in")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.file_in[{i}]");
+        only(
+            rule,
+            &[
+                "to",
+                "schema",
+                "types",
+                "max_bytes",
+                "by",
+                "makes",
+                "max_made_bytes",
+                "labels",
+            ],
+            &place,
+        )?;
+        let (types, max_bytes) = kinds(rule, &place)?;
+        // A converter is named with what it makes and how much: all three, or none.
+        let given = |key: &str| rule.get(key).is_some_and(|value| !value.is_null());
+        let made = if given("by") || given("makes") || given("max_made_bytes") {
+            let by = text(rule, "by", &place)?;
+            let makes = text(rule, "makes", &place)?;
+            let most = rule
+                .get("max_made_bytes")
+                .and_then(integer)
+                .filter(|most| (1..=MAX_THING_BYTES).contains(most));
+            let (true, true, Some(max_bytes)) = (is_converter_name(by), is_media_type(makes), most)
+            else {
+                return Err(bad(format!(
+                    "{place}: `by` is a converter's name, `makes` a media type and `max_made_bytes` a whole number between 1 and {MAX_THING_BYTES}"
+                )));
+            };
+            Some(Made {
+                by: by.to_string(),
+                makes: makes.to_string(),
+                max_bytes,
+            })
+        } else {
+            None
+        };
+        files_in.push(FileInRule {
+            to: text(rule, "to", &place)?.to_string(),
+            schema: text(rule, "schema", &place)?.to_string(),
+            types,
+            max_bytes,
+            made,
+            labels: labels(rule, "labels", false, &place)?,
+        });
+    }
+    let mut files_out = Vec::new();
+    for (i, rule) in tables(allow.get("file_out"), "allow.file_out")?
+        .into_iter()
+        .enumerate()
+    {
+        let place = format!("allow.file_out[{i}]");
+        only(
+            rule,
+            &["actor", "types", "max_bytes", "not_with", "hold", "vouch"],
+            &place,
+        )?;
+        let (types, max_bytes) = kinds(rule, &place)?;
+        let hold = flag(rule, "hold", false, &place)?;
+        files_out.push(FileOutRule {
+            actors: names(rule.get("actor"), &place)?,
+            types,
+            max_bytes,
+            not_with: labels(rule, "not_with", true, &place)?,
+            hold,
+            vouch: vouched(rule, hold, &place)?,
         });
     }
 
@@ -501,6 +955,11 @@ pub fn parse_policy(data: &Value) -> Result<Policy, Error> {
         messages,
         boards,
         tools,
+        things,
+        files_in,
+        files_out,
+        searches: search::parse(allow)?,
+        queries: query::parse(allow)?,
         signals,
         stop_requests,
         stops,
@@ -573,11 +1032,23 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
             let same = first.schema == later.schema
                 && !first.senders.is_disjoint(&later.senders)
                 && !first.receivers.is_disjoint(&later.receivers);
-            if same && first.hold != later.hold {
+            // One that passes some senders over, for what they carry, leaves them to the rules
+            // after it: unless the one after passes the same over.
+            if same && first.hold != later.hold && first.not_with.is_subset(&later.not_with) {
                 found.push(Finding {
                     code: "shadowed-rule",
                     text: format!(
                         "allow.message[{k}]: never applies where allow.message[{i}] matches first"
+                    ),
+                });
+            }
+            // What is held for an operator unless its sender carries a mark is not let
+            // through unheld to one that does: a mark is not a way out of being held.
+            if same && !first.not_with.is_empty() && first.hold && !later.hold {
+                found.push(Finding {
+                    code: "weaker-after",
+                    text: format!(
+                        "allow.message[{k}]: lets through unheld what allow.message[{i}] holds, for a sender that carries what that rule names"
                     ),
                 });
             }
@@ -656,6 +1127,175 @@ pub fn check(policy: &Policy, manifests: &[ActorManifest]) -> Vec<Finding> {
             found.push(Finding {
                 code: "quarantine",
                 text: format!("{place}: {id:?} reads untrusted data and may not call tools"),
+            });
+        }
+    }
+
+    for (i, rule) in policy.things.iter().enumerate() {
+        let place = format!("allow.thing[{i}]");
+        known(&mut found, &actors, &rule.actors, &place, false);
+        // A policy made without the parser is held to what the parser holds one to.
+        if rule.types.is_empty()
+            || !rule.types.iter().all(|kind| is_type_pattern(kind))
+            || !(1..=MAX_THING_BYTES).contains(&rule.max_bytes)
+        {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its types or its size are not ones a rule can have"),
+            });
+        }
+    }
+
+    let sound = |types: &Names, max_bytes: i64| {
+        !types.is_empty()
+            && types.iter().all(|kind| is_type_pattern(kind))
+            && (1..=MAX_THING_BYTES).contains(&max_bytes)
+    };
+    for (i, rule) in policy.files_in.iter().enumerate() {
+        let place = format!("allow.file_in[{i}]");
+        let to = Names::from([rule.to.clone()]);
+        known(&mut found, &actors, &to, &place, false);
+        if !sound(&rule.types, rule.max_bytes) {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its types or its size are not ones a rule can have"),
+            });
+        }
+        // A file comes as a message with its name and the file, and nothing else.
+        let shaped = policy.schemas.get(&rule.schema).is_some_and(|schema| {
+            schema.fields.len() == 2
+                && schema.fields.get("name").is_some_and(|kind| kind == "str")
+                && schema
+                    .fields
+                    .get("file")
+                    .is_some_and(|kind| thing_pattern(kind).is_some())
+        });
+        // A rule none of whose kinds its schema's `file` takes lets nothing in.
+        let meets = policy
+            .schemas
+            .get(&rule.schema)
+            .and_then(|schema| schema.fields.get("file"))
+            .and_then(|kind| thing_pattern(kind))
+            .is_none_or(|takes| match &rule.made {
+                // What comes in is what the converter makes.
+                Some(made) => type_matches(takes, &made.makes),
+                None => rule
+                    .types
+                    .iter()
+                    .any(|kind| type_matches(takes, kind) || type_matches(kind, takes)),
+            });
+        // A kind of file that one rule has made into something else, no
+        // other rule takes as it is: which of the two a file met would go
+        // by its size and by the order of the rules.
+        for (k, other) in policy.files_in.iter().enumerate().skip(i + 1) {
+            let shared = rule.types.iter().any(|a| {
+                other
+                    .types
+                    .iter()
+                    .any(|b| type_matches(a, b) || type_matches(b, a))
+            });
+            if shared && rule.made.is_some() != other.made.is_some() {
+                found.push(Finding {
+                    code: "unconverted",
+                    text: format!("{place} and allow.file_in[{k}]: one has a kind of file made into something else, and the other takes it as it is"),
+                });
+            }
+        }
+        let made_sound = rule.made.as_ref().is_none_or(|made| {
+            is_converter_name(&made.by)
+                && is_media_type(&made.makes)
+                && (1..=MAX_THING_BYTES).contains(&made.max_bytes)
+        });
+        if !made_sound {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its converter, what it makes or how much are not ones a rule can have"),
+            });
+        }
+        if shaped && !meets {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!(
+                    "{place}: schema {:?} takes no file of a kind the rule names",
+                    rule.schema
+                ),
+            });
+        }
+        if !shaped {
+            found.push(Finding {
+                code: "unknown-schema",
+                text: format!(
+                    "{place}: schema {:?} is not one of a `name` that is `str` and a `file` that is a thing",
+                    rule.schema
+                ),
+            });
+        }
+        if actors
+            .get(rule.to.as_str())
+            .is_some_and(|m| !m.accepts(&rule.schema))
+        {
+            found.push(Finding {
+                code: "no-port",
+                text: format!(
+                    "{place}: {:?} has no input port for {:?}",
+                    rule.to, rule.schema
+                ),
+            });
+        }
+    }
+    for (i, rule) in policy.files_out.iter().enumerate() {
+        let place = format!("allow.file_out[{i}]");
+        known(&mut found, &actors, &rule.actors, &place, false);
+        if !sound(&rule.types, rule.max_bytes) {
+            found.push(Finding {
+                code: "bad-rule",
+                text: format!("{place}: its types or its size are not ones a rule can have"),
+            });
+        }
+    }
+    // A mark a rule names that nothing is ever marked with keeps no one back: a
+    // word written wrongly would let through what it was meant to keep. The
+    // kernel's own marks begin `untrusted:`; all others are a file's coming in.
+    search::check(policy, &actors, &mut found);
+    query::check(policy, &actors, &mut found);
+    search::held_out(policy, &mut found);
+    let given: Vec<&String> = policy
+        .files_in
+        .iter()
+        .flat_map(|r| r.labels.iter())
+        .chain(policy.searches.iter().flat_map(|r| r.labels.iter()))
+        .chain(policy.queries.iter().flat_map(|r| r.labels.iter()))
+        .collect();
+    let marks = |pattern: &String| {
+        let begins = pattern.strip_suffix('*');
+        let own = crate::model::UNTRUSTED_PREFIX;
+        pattern.starts_with(own)
+            || begins.is_some_and(|begins| own.starts_with(begins))
+            || given.iter().any(|label| label_matches(pattern, label))
+    };
+    let named = (policy.messages.iter().map(|r| &r.not_with).enumerate())
+        .map(|(i, set)| (format!("allow.message[{i}]"), set))
+        .chain(
+            (policy.files_out.iter().map(|r| &r.not_with).enumerate())
+                .map(|(i, set)| (format!("allow.file_out[{i}]"), set)),
+        )
+        .chain(
+            (policy.queries.iter().map(|r| &r.not_with).enumerate())
+                .map(|(i, set)| (format!("allow.query[{i}]"), set)),
+        )
+        .chain(
+            (policy.messages.iter().map(|r| &r.vouch).enumerate())
+                .map(|(i, set)| (format!("allow.message[{i}].vouch"), set)),
+        )
+        .chain(
+            (policy.files_out.iter().map(|r| &r.vouch).enumerate())
+                .map(|(i, set)| (format!("allow.file_out[{i}].vouch"), set)),
+        );
+    for (place, set) in named {
+        for pattern in set.iter().filter(|pattern| !marks(pattern)) {
+            found.push(Finding {
+                code: "unmatched-label",
+                text: format!("{place}: nothing is ever marked {pattern:?}"),
             });
         }
     }
@@ -894,6 +1534,42 @@ mod tests {
             spoil(&mut policy);
             let codes: Vec<_> = check(&policy, &[]).iter().map(|f| f.code).collect();
             assert_eq!(codes, ["bad-rule"], "case {n}");
+        }
+    }
+
+    #[test]
+    fn a_converter_named_without_the_parser_is_held_to_the_same_limits() {
+        let policy = || {
+            parse_policy(&json!({
+                "version": 1,
+                "schema": {"file/1": {"name": "str", "file": "thing:text/*"}},
+                "allow": {"file_in": [{
+                    "to": "a", "schema": "file/1", "types": "application/pdf", "max_bytes": 10,
+                    "by": "c", "makes": "text/plain", "max_made_bytes": 10,
+                }]},
+            }))
+            .unwrap()
+        };
+        let actor = json!({"actor": {"id": "a", "class": "deliberative"}, "ports": {"in": {"f": "file/1"}}});
+        let manifests = [crate::model::parse_manifest(&actor).unwrap()];
+        assert!(check(&policy(), &manifests).is_empty());
+        let spoil: [fn(&mut Made); 6] = [
+            |made| made.by = "C".into(),
+            |made| made.by = String::new(),
+            |made| made.makes = "text".into(),
+            |made| made.max_bytes = 0,
+            |made| made.max_bytes = MAX_THING_BYTES + 1,
+            // What is made is what the receiver's port must take.
+            |made| made.makes = "image/png".into(),
+        ];
+        for (n, spoil) in spoil.iter().enumerate() {
+            let mut policy = policy();
+            spoil(policy.files_in[0].made.as_mut().unwrap());
+            let codes: Vec<_> = check(&policy, &manifests).iter().map(|f| f.code).collect();
+            assert!(
+                !codes.is_empty() && codes.iter().all(|code| *code == "bad-rule"),
+                "case {n}: {codes:?}"
+            );
         }
     }
 

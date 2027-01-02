@@ -31,7 +31,8 @@ def read_profile(path: Path = PROFILE) -> dict:
 
 def name(profile: dict) -> str:
     """What an event written under this profile says its profile is."""
-    return f"{profile['profile']}/{profile['version']}"
+    # One that is not fixed yet says so in its name: a journal of a build between releases is not one of a release.
+    return f"{profile['profile']}/{profile['version']}" + ("" if profile.get("fixed", True) else "-dev")
 
 
 def is_a(value: object, kind: str, sets: dict) -> bool:

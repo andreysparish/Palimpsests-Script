@@ -24,6 +24,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+from faults_again import AGAIN
+from faults_embed import EMBED
+from faults_files import FILES
+from faults_held import HELD
+from faults_labels import LABELS
+from faults_library import LIBRARY
+from faults_limits import LIMITS
+from faults_made import MADE
+from faults_out import OUT
+from faults_query import QUERY
+from faults_search import SEARCH
+from faults_shelf import SHELF
+from faults_things import THINGS
+from faults_vouch import VOUCH
+from faults_weights import WEIGHTS
+
 KERNEL = Path(__file__).resolve().parent.parent / "kernel"
 
 ROOT = KERNEL.parent
@@ -75,8 +91,8 @@ FAULTS = [
     ),
     (
         "kernel",
-        "        self.serving()?;\n        Self::operator(&[operator])?;\n        if !self.run.held.contains_key",
-        "        self.serving()?;\n        if !self.run.held.contains_key",
+        "        self.serving()?;\n        Self::operator(&[operator])?;\n        if self.run.leaving.contains_key",
+        "        self.serving()?;\n        if self.run.leaving.contains_key",
     ),
     ("kernel", "        Self::operator(&[operator, target, why])?;", ""),
     ("kernel", "        Self::operator(&[operator, target])?;", ""),
@@ -526,17 +542,17 @@ FAULTS = [
         "    if !head::is_there(head) {\n        return Err(format!(",
         "    if false {\n        return Err(format!(",
     ),
-    ("run", "        With::Alone => return Ok(None),", "        With::Alone | With::Beside => return Ok(None),"),
-    ("run", "    if head::is_there(&head) {\n        Ok(Some(head))", "    if true {\n        Ok(None)"),
+    ("run/kept", "        With::Alone => return Ok(None),", "        With::Alone | With::Beside => return Ok(None),"),
+    ("run/kept", "    if head::is_there(&head) {\n        Ok(Some(head))", "    if true {\n        Ok(None)"),
     ("run", "    if head == journal {", "    if false {"),
-    ("run", "    if sound && !matches!(agreed, Some(Err(_))) && !refused {", "    if sound && !refused {"),
+    ("run/kept", "    if sound && !matches!(agreed, Some(Err(_))) && !refused {", "    if sound && !refused {"),
     (
-        "run",
+        "run/kept",
         "            set_aside_torn_tail_with_keyed_head(path, head, key.as_ref())",
         "            set_aside_torn_tail(path)",
     ),
     (
-        "run",
+        "run/kept",
         "    let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);",
         "    let head = head_beside(path);",
     ),
@@ -605,7 +621,7 @@ FAULTS = [
     ),
     ("kernel", "            Err(error) if self.system == SystemState::Ready => Some(error),\n", ""),
     ("head", "        let _ = std::fs::remove_file(&being_made);\n        let written", "        let written"),
-    ("run", "if alone && head::is_there(&beside) {", "if !alone && head::is_there(&beside) {"),
+    ("run/kept", "if alone && head::is_there(&beside) {", "if !alone && head::is_there(&beside) {"),
     ("confine:linux/sys", "pub const REFUSE: u32 = 0x0005_0000 | 1;", "pub const REFUSE: u32 = 0x7fff_0000;"),
     ("confine:linux/sys", "step(RETURN, 0, 0, NOT_THERE)", "step(RETURN, 0, 0, ALLOW)"),
     ("confine:linux/sys", "step(JUMP_IF_EQUAL, 1, 0, 0)", "step(JUMP_IF_EQUAL, 1, 1, 0)"),
@@ -647,8 +663,8 @@ FAULTS = [
     ),
     (
         "broker",
-        "        if launcher.is_none() && spawn.confine.is_some() {",
-        "        if launcher.is_none() && spawn.confine.is_none() {",
+        "        if launcher.is_none() && (spawn.confine.is_some() || !spawn.limits.is_none()) {",
+        "        if launcher.is_none() && (spawn.confine.is_none() || !spawn.limits.is_none()) {",
     ),
     ("run", '        None => cfg!(any(target_os = "linux", target_os = "macos", windows)),', "        None => false,"),
     ("run", '        Some(Some("none")) => false,', '        Some(Some("none")) => true,'),
@@ -813,9 +829,9 @@ FAULTS = [
     ),
     ("run", '        Ended::FullStop => Some("full-stop"),', "        Ended::FullStop => None,"),
     ("run", '        Ended::Done => Some("done"),', "        Ended::Done => None,"),
-    ("run", "    if changed == 0 {\n        Ended::Done", "    if true {\n        Ended::Done"),
+    ("run/kept", "    if changed == 0 {\n        Ended::Done", "    if true {\n        Ended::Done"),
     (
-        "run",
+        "run/kept",
         "            crate::bodies::Kept::Missing => {\n                missing += 1;",
         "            crate::bodies::Kept::Missing => {\n                changed += 1;",
     ),
@@ -825,13 +841,13 @@ FAULTS = [
     ("run", '            kept.push((bodies, "what the journal names is kept", true));', ""),
     ("run", "        if dir.starts_with(&watched) || watched.starts_with(&dir) {", "        if false {"),
     (
-        "run",
+        "run/kept",
         "    if !(report.chain_ok() && report.whole() && report.bad_bodies.is_empty()) || report.count == 0 {",
         "    if report.count == 0 {",
     ),
-    ("run", '    ("tool_call", &["digest"]),', '    ("tool_call", &[]),'),
-    ("run", '    ("tool_result", &["digest"]),', '    ("tool_result", &[]),'),
-    ("run", '    ("board_patch", &["digest"]),', '    ("board_patch", &[]),'),
+    ("run/kept", '    ("tool_call", &["digest"]),', '    ("tool_call", &[]),'),
+    ("run/kept", '    ("tool_result", &["digest"]),', '    ("tool_result", &[]),'),
+    ("run/kept", '    ("board_patch", &["digest"]),', '    ("board_patch", &[]),'),
     (
         "kernel",
         "            && self.system != SystemState::Ready\n        {\n            self.system = SystemState::FullStop;\n        }\n        // Who was still there",
@@ -910,22 +926,22 @@ FAULTS = [
         "        } else if false {",
     ),
     (
-        "run",
+        "run/kept",
         "    let refused = unmarked || (unchecked && !matches!(check, Check::Without));",
         "    let refused = unmarked;",
     ),
     (
-        "run",
+        "run/kept",
         "    let sound = sound && events.off == 0 && events.unnamed == 0;",
         "    let sound = sound && events.unnamed == 0;",
     ),
     (
-        "run",
+        "run/kept",
         "    let sound = sound && events.off == 0 && events.unnamed == 0;",
         "    let sound = sound && events.off == 0;",
     ),
     (
-        "run",
+        "run/kept",
         "    let unmarked = keyed != Some(Keyed::No) && agreed == Some(Ok(Agreement::OneAhead));",
         "    let unmarked = false;",
     ),
@@ -942,7 +958,11 @@ FAULTS = [
         "        .is_some_and(|_| false)",
     ),
     ("run", "        Ok(journal) => journal.under_profile(),", "        Ok(journal) => journal,"),
-    ("run", "            Check::With(file) => Key::read(file).map(Some),", "            Check::With(_) => Ok(None),"),
+    (
+        "run/kept",
+        "            Check::With(file) => Key::read(file).map(Some),",
+        "            Check::With(_) => Ok(None),",
+    ),
     (
         "run",
         "    PalaJournal::open_with_keyed_head(path, head, key, boot_id()).map_err(|why| {",
@@ -975,8 +995,24 @@ FAULTS = [
         "let Some(kind_of) = must.get(field).or_else(|| may.get(field)) else {",
         "let Some(kind_of) = must.get(field) else {",
     ),
-    ("profile", "        Some(Value::String(named)) if named == name() => {}", "        Some(Value::String(_)) => {}"),
-    ("profile", "        if !is(value, kind_of) {", "        if false {"),
+    (
+        "profile",
+        '    if !as_written {\n        return Look::Not("the body is not written as a run writes one".into());\n    }\n    // By the whole name',
+        "    // By the whole name",
+    ),
+    ("profile", "        if !is(profile, value, kind_of) {", "        if false {"),
+    (
+        "profile",
+        "            match follows_in(profile, kind, fields) {",
+        "            match follows(kind, fields) {",
+    ),
+    ("profile", ".find(|(name, _)| name == named)", ".find(|(name, _)| named.starts_with(name.as_str()))"),
+    (
+        "profile",
+        '\n    let may = event["may"].as_object().unwrap_or(&empty);',
+        '\n    let may = self::profile()["events"][kind]["may"].as_object().unwrap_or(&empty);',
+    ),
+    ("profile", '                    if profile["fixed"] == Value::Bool(false) {', "                    if false {"),
     (
         "profile",
         '        "texts" => value.as_array().is_some_and(|list| list.iter().all(text)),',
@@ -1000,14 +1036,30 @@ FAULTS = [
     ("head", "    if keyed != Keyed::No && mark.count == 0 {", "    if false {"),
     ("head", "        if key.is_some() && mark.count == 0 {", "        if false {"),
     ("head", "        other_spoilt: !before && !emptied,", "        other_spoilt: !before || !emptied,"),
-    ("run", "    if fs::metadata(journal).is_ok_and(|found| !found.is_file()) {", "    if false {"),
+    ("run/kept", "    if fs::metadata(journal).is_ok_and(|found| !found.is_file()) {", "    if false {"),
     (
         "broker",
         "        self.by_itself = self.by_itself || self.exited();",
         "        self.by_itself = self.by_itself || false;",
     ),
     ("run", "            .any(|part| matches!(part, std::path::Component::ParentDir))", "            .any(|_| false)"),
-    ("run", " || report.count == 0 {", " {"),
+    ("run/kept", " || report.count == 0 {", " {"),
+    # Things: who may have one kept, who holds one, and where the bytes are.
+    *THINGS,
+    *FILES,
+    *MADE,
+    *LIBRARY,
+    *LIMITS,
+    *LABELS,
+    *HELD,
+    *SEARCH,
+    *SHELF,
+    *OUT,
+    *VOUCH,
+    *EMBED,
+    *AGAIN,
+    *WEIGHTS,
+    *QUERY,
 ]
 
 
@@ -1017,12 +1069,69 @@ NEAREST = {
     "head": ["--lib", "--test", "head", "--test", "keyed"],
     "key": ["--lib", "--test", "keyed"],
     "profile": ["--lib", "--test", "profiled", "--test", "vectors"],
-    "wire": ["--lib", "--test", "wire"],
-    "broker": ["--test", "broker", "--test", "fallback"],
+    "wire": ["--lib", "--test", "wire", "--test", "things", "--test", "files", "--test", "shelf", "--test", "held"],
+    "broker": [
+        "--test",
+        "broker",
+        "--test",
+        "fallback",
+        "--test",
+        "files",
+        "--test",
+        "shelf",
+        "--test",
+        "held",
+        "--test",
+        "embed",
+    ],
     "watch": ["--test", "watch"],
-    "run": ["--test", "run", "--test", "kept", "--test", "keyed", "--test", "profiled"],
+    "again": ["--lib", "--test", "resume"],
+    "weights": ["--lib", "--test", "weights"],
+    "run": [
+        "--test",
+        "weights",
+        "--test",
+        "resume",
+        "--test",
+        "held",
+        "--test",
+        "shelf",
+        "--test",
+        "run",
+        "--test",
+        "kept",
+        "--test",
+        "keyed",
+        "--test",
+        "profiled",
+        "--test",
+        "things",
+        "--test",
+        "files",
+        "--test",
+        "embed",
+    ],
+    "run/kept": ["--lib", "--test", "kept", "--test", "keyed", "--test", "profiled", "--test", "run"],
+    "embed": ["--lib", "--test", "embed"],
     "bodies": ["--lib", "--test", "kept"],
-    "bin/pscript-launch": ["--test", "run"],
+    "store": ["--lib", "--test", "things", "--test", "files"],
+    "intake": ["--lib", "--test", "files"],
+    "telling": ["--test", "telling"],
+    "library": ["--lib", "--test", "telling"],
+    "bin/pscript-journal-text": ["--test", "telling", "--test", "files"],
+    "model": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
+    "kernel/files": ["--lib", "--test", "api", "--test", "vectors", "--test", "files"],
+    "held": ["--lib", "--test", "held"],
+    "place": ["--lib", "--test", "held", "--test", "run"],
+    "kernel/search": ["--test", "vectors", "--test", "shelf"],
+    "shelf": ["--lib", "--test", "shelf", "--test", "embed"],
+    "policy/search": ["--lib", "--test", "vectors"],
+    "kernel/query": ["--test", "vectors"],
+    "policy/query": ["--lib", "--test", "vectors"],
+    "kernel/labels": ["--test", "vectors", "--test", "api"],
+    "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
+    "bin/pscript-launch": ["--test", "run", "--test", "limits"],
+    "limits": ["--lib", "--test", "limits"],
 }
 # Everything else is the kernel's own rules.
 RULES = ["--lib", "--test", "api", "--test", "vectors"]
@@ -1036,7 +1145,8 @@ def noticed(name: str) -> tuple[bool, str]:
         done = subprocess.run(["cargo", "test"], cwd=CONFINE, capture_output=True, text=True, check=False)
         if done.returncode != 0:
             return True, done.stdout + done.stderr
-    for tests in (["--test", "run"] if name.startswith("confine:") else NEAREST.get(name, RULES), []):
+    held = ["--test", "limits"] if name.startswith("confine:limits") else ["--test", "run"]
+    for tests in (held if name.startswith("confine:") else NEAREST.get(name, RULES), []):
         done = subprocess.run(["cargo", "test", *tests], cwd=KERNEL, capture_output=True, text=True, check=False)
         output = done.stdout + done.stderr
         if done.returncode != 0:

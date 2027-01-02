@@ -105,6 +105,10 @@ class Writer:
         first = self._held == 0 and not self._waiting
         self._waiting.extend(self._backend.tokenize(text, add_special=first))
 
+    def room(self) -> int:
+        """How many more tokens the model can hold, after what it holds and what waits to be read."""
+        return self._limit - self._held - len(self._waiting)
+
     def _pass(self, tokens: list[int], wanted: bool) -> Any:
         """One pass over some tokens, asked for first. One step."""
         self._step()

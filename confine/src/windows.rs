@@ -41,7 +41,14 @@
 //! the access lists stay when the run is over. The name is worked out from the paths, so the same run uses the
 //! same name again and adds nothing new, and a name is allowed nothing that
 //! was not given to a run with exactly these paths. Nothing here takes the
-//! entries off again.
+//! entries off again. A file `pscript-confine.lock` is left among the
+//! user's local application data: it is what the launchers of this user
+//! take turns by (see `turn`).
+//!
+//! The turns are among launchers that have the same `LOCALAPPDATA`: those
+//! of one user, started as the kernel starts them. A process of that user
+//! that holds the file keeps every confined process from starting; one is
+//! then refused, after a minute, and not waited for without end.
 //!
 //! What it is not: tried anywhere but on the machines CI runs on; a limit
 //! on memory, processor time or the number of processes; proof against a
@@ -188,6 +195,45 @@ pub fn available() -> bool {
     sys::derive(&name).is_ok()
 }
 
+/// The turn to change what processes are allowed: held by one at a time
+/// among all that keep it in `dir`, until what this gives is let go of.
+///
+/// What a path allows is read, added to and written back. Two doing that
+/// at once to the same place, as the processes of one run do to where
+/// they all start, would leave the entry of one of them out, and its
+/// process without what it was given.
+pub fn turn(dir: &Path) -> Result<std::fs::File, String> {
+    turn_within(dir, std::time::Duration::from_secs(60))
+}
+
+/// The same, waited for no longer than this.
+pub fn turn_within(dir: &Path, waited: std::time::Duration) -> Result<std::fs::File, String> {
+    let file = dir.join("pscript-confine.lock");
+    let failed = |error: std::io::Error| format!("{}: {error}", file.display());
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&file)
+        .map_err(failed)?;
+    let until = std::time::Instant::now() + waited;
+    loop {
+        match held.try_lock() {
+            Ok(()) => return Ok(held),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(format!(
+                    "{}: held by another for too long: nothing is opened to the confined process",
+                    file.display()
+                ));
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(failed(error)),
+        }
+    }
+}
+
 /// Start the program in an AppContainer that is allowed what `spec` gives,
 /// wait for it, and give the code it ended with.
 #[cfg(windows)]
@@ -200,13 +246,15 @@ pub fn run(spec: &Spec, program: &Path, args: &[std::ffi::OsString]) -> Result<i
             program.display()
         ));
     }
-    if std::env::var_os("LOCALAPPDATA").is_none() {
+    let Some(kept) = std::env::var_os("LOCALAPPDATA") else {
         return Err(
             "LOCALAPPDATA is not set: the system makes no confined process without it".into(),
         );
-    }
+    };
     let starts_in = std::env::current_dir().map_err(|error| format!("where this is: {error}"))?;
     let name: Vec<u16> = container_name(spec, &starts_in).encode_utf16().collect();
+    // One at a time from here until all is opened: see `turn`.
+    let turn = turn(Path::new(&kept))?;
     let sid = sys::container(&name).map_err(|error| error.to_string())?;
     let opened = |path: &Path, wanted: u32, under: u32| {
         match sys::grant(&wide(path.as_os_str()), &sid, wanted, under) {
@@ -247,6 +295,8 @@ pub fn run(spec: &Spec, program: &Path, args: &[std::ffi::OsString]) -> Result<i
         }
     }
     opened(&starts_in, rights::STANDING, 0)?;
+    // Before the program is started: it is waited for, and others are not to wait for it.
+    drop(turn);
     let program = plain(program);
     let mut parts = vec![wide(program.as_os_str())];
     parts.extend(args.iter().map(|arg| wide(arg)));
@@ -308,6 +358,46 @@ mod tests {
             parts.push(part);
         }
         parts
+    }
+
+    #[test]
+    fn the_turn_is_one_at_a_time_and_passed_on_when_let_go_of() {
+        let dir = std::env::temp_dir().join(format!("pscript-turn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = turn(&dir).unwrap();
+        // Another that would take it has to wait: asked without waiting, it is told so.
+        let other = std::fs::File::open(dir.join("pscript-confine.lock")).unwrap();
+        assert!(matches!(
+            other.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(other);
+        // And one that waits only so long is refused when that is over.
+        let refused = turn_within(&dir, std::time::Duration::from_millis(50)).unwrap_err();
+        assert!(
+            refused.contains("held by another for too long"),
+            "{refused}"
+        );
+        let (said, heard) = std::sync::mpsc::channel();
+        let waiting = {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let second = turn(&dir).unwrap();
+                said.send(()).unwrap();
+                drop(second);
+            })
+        };
+        assert!(heard
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .is_err());
+        drop(first);
+        heard
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        waiting.join().unwrap();
+        // Where it cannot be kept there is no turn, and nothing is opened to anyone.
+        assert!(turn(&dir.join("not-there")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "active": true,
+    "category": "Utility",
+    "shortDescription": "Several local models under one kernel, logged and stoppable",
+    "longDescription": "A window over Palimpsests Scriptor: local models run together under a kernel that holds them to a policy, records what they do in a journal that can be checked, and can be stopped. The programs the window runs come with it.",
+    "licenseFile": "../../LICENSE",
+    "resources": {
+      "../../bundle/": "runtime/"
+    }
+  }
+}

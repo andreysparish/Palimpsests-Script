@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the page may ask of the shell. Tauri's own defaults for a window's page (being told of events, and what a page may ask about its window and the application), and the shell's own commands in src/lib.rs. No plugin's commands are given to it: not the dialogs', not the file system's. Everything of that kind is done on the shell's side.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

@@ -18,3 +18,14 @@ vectors/kernel-*.json
 examples/*/journal.pala*
 examples/*/watch/
 examples/*/run.json
+gui/node_modules/
+gui/core/target/
+gui/src-tauri/target/
+gui/src-tauri/gen/
+gui/src-tauri/icons/
+gui/src-tauri/Cargo.lock
+gui/package-lock.json
+
+# A bundle of the programs, and the Python it is made with (tools/bundle.py).
+/bundle/
+/pyhome/

@@ -52,6 +52,13 @@
 //! when a run begins. An actor that is not confined can make the file, as
 //! it can make the `stop` file.
 //!
+//! An actor may be said to work from models' files (`models`): each is held
+//! to what the description says of it before the run begins, and named on
+//! the record once it has: see `weights`.
+//!
+//! An actor that a rule paused is set going again by the `resume` file in
+//! the same directory, which holds who asks: see `again`.
+//!
 //! While a run goes on, the file `running` is in that directory. It is made
 //! before any actor is started and removed when the run has come to an end
 //! it can tell of: every process ended, a full stop with the `stop` file
@@ -69,8 +76,9 @@
 //! Not here yet:
 //!
 //! - no limit on how long a run may take;
-//! - no way for an operator to approve, reject or replace a held message, to
-//!   stop or resume one actor, or to repair the journal, while the run goes on.
+//! - no way for an operator to stop or resume one actor, or to repair the
+//!   journal, while the run goes on. (What is held is answered with a
+//!   file: `held`.)
 //!
 //! Where the system has a way to confine a process (Linux, macOS and
 //! Windows, see the `pscript-confine` crate), every actor's process is confined before its
@@ -125,7 +133,11 @@ use crate::pala::{
 };
 use crate::policy::{check, parse_policy, Policy, StopLevel, ALL};
 use crate::profile;
+use crate::store::Things;
 use crate::watch::{Watch, MAX_SILENCE, MIN_SILENCE, STOP_FILE};
+
+mod kept;
+pub use kept::{give, kept, set_aside, verify, Check, With};
 
 /// How a run ended, as the number the program ends with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +222,8 @@ struct Told {
     journal: PalaJournal,
     /// Where what the records name by its digest is kept, if it is kept.
     bodies: Option<Bodies>,
+    /// Where things are kept, in a run that keeps them.
+    things: Option<std::sync::Arc<Things>>,
     out: Option<Lines>,
     /// Where it is said that something could not be kept, shown or not.
     told: Lines,
@@ -241,6 +255,43 @@ impl Journal for Told {
         }
         kept
     }
+
+    fn give(&mut self, actor: &str, digest: &str) -> Result<(), String> {
+        let given = match &self.things {
+            // It was put there before the kernel was asked: here it is only looked for.
+            Some(things) => things.given(actor, digest),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &given {
+            self.told
+                .say(format!("a thing could not be handed over: {why}"));
+        }
+        given
+    }
+
+    fn leave(&mut self, _actor: &str, digest: &str, name: &str) -> Result<String, String> {
+        let made = match &self.things {
+            Some(things) => things.leave(digest, name),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &made {
+            self.told
+                .say(format!("a thing could not be written out: {why}"));
+        }
+        made
+    }
+
+    fn left(&mut self, written: &str) -> Result<(), String> {
+        let seen = match &self.things {
+            Some(things) => things.left(written),
+            None => Err("the run keeps no things".into()),
+        };
+        if let Err(why) = &seen {
+            self.told
+                .say(format!("a thing could not be written out: {why}"));
+        }
+        seen
+    }
 }
 
 /// What a description asks for, read and checked.
@@ -255,11 +306,24 @@ struct Plan {
     key: Option<PathBuf>,
     /// Whether the actors' processes are confined by the operating system.
     confined: bool,
+    /// The models' files the actors are said to work from, and how they are checked.
+    models: Vec<crate::weights::ModelFile>,
+    check_models: crate::weights::Check,
     /// Where what the journal names by its digest is kept; `None` if it is not kept.
     bodies: Option<PathBuf>,
+    /// Where things are kept, and the actors' directories for them; `None` if the run keeps none.
+    things: Option<PathBuf>,
     watch: Watch,
     /// What is said of how the actors' processes are confined.
     confinement: String,
+    /// The programs that make of a file something else before it comes in.
+    converters: crate::intake::Converters,
+    /// Where what is held for an operator is shown and answered; `None` if nowhere.
+    held: Option<PathBuf>,
+    /// The program that says where what is kept to be read lies, if the run has one.
+    embedder: Option<crate::embed::Embedder>,
+    /// Where the collections of texts to be read are; `None` if the run keeps none.
+    knowledge: Option<PathBuf>,
 }
 
 fn table<'a>(
@@ -318,16 +382,7 @@ fn program(base: &Path, name: &str) -> Result<PathBuf, String> {
     found.ok_or_else(|| format!("the program {name:?} is not found"))
 }
 
-/// Where a path really is: through links, as far as it is there.
-fn really(path: &Path) -> PathBuf {
-    if let Ok(real) = path.canonicalize() {
-        return real;
-    }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => really(parent).join(name),
-        _ => path.to_path_buf(),
-    }
-}
+use crate::place::really;
 
 /// Whether two paths are names of one file: a file given under another of
 /// its names is that file all the same.
@@ -363,8 +418,14 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             "journal_head",
             "journal_key",
             "bodies",
+            "things",
             "watchdog",
             "confine",
+            "converters",
+            "held",
+            "knowledge",
+            "embedder",
+            "check_models",
         ],
     )?;
     // Whether the operating system is to confine every actor's process.
@@ -389,11 +450,17 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         .and_then(Value::as_array)
         .ok_or("the run needs \"actors\", a list")?;
     let (mut manifests, mut spawns, mut given) = (Vec::new(), Vec::new(), Vec::new());
+    let mut models = Vec::new();
+    let check_models = crate::weights::Check::read(run.get("check_models")).ok_or(
+        "\"check_models\" is \"size-and-date\" or \"sha256\": how the models' files are held to what is said of them",
+    )?;
     for actor in actors {
         let actor = table(
             actor,
             "an actor",
-            &["manifest", "program", "args", "env", "reads", "writes"],
+            &[
+                "manifest", "program", "args", "env", "reads", "writes", "limits", "models",
+            ],
         )?;
         let manifest = actor
             .get("manifest")
@@ -460,6 +527,12 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             writes: paths("writes")?,
             apart: manifest.id.clone(),
         };
+        models.extend(crate::weights::read(
+            &what,
+            &manifest.id,
+            base,
+            actor.get("models"),
+        )?);
         given.extend(spec.reads.iter().map(|path| (path.clone(), false)));
         given.extend(spec.writes.iter().map(|path| (path.clone(), true)));
         spawns.push(Spawn {
@@ -470,6 +543,7 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             env,
             dir: Some(base.to_path_buf()),
             confine: confined.then_some(spec),
+            limits: crate::limits::read(&what, actor.get("limits"), Default::default())?,
         });
         manifests.push(manifest);
     }
@@ -522,6 +596,20 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
             );
         }
     }
+    // Things are kept only where the run says: a directory of its own, in
+    // which the run makes the store and a pair of directories for each actor.
+    let things = match run.get("things") {
+        Some(_) => Some(placed(base, text(run, "the run", "things")?)),
+        None if policy.things.is_empty() && policy.files_in.is_empty() && policy.files_out.is_empty() => {
+            None
+        }
+        None => {
+            return Err(
+                "the policy lets actors have things kept: the run needs \"things\", a directory for them"
+                    .into(),
+            )
+        }
+    };
     let watchdog = run.get("watchdog").ok_or("the run needs a \"watchdog\"")?;
     let watchdog = table(watchdog, "the watchdog", &["dir", "silence_ms", "program"])?;
     let silence = watchdog
@@ -584,16 +672,74 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
     ];
     named.extend(bodies.as_ref().map(|dir| (dir, "\"bodies\"")));
     named.extend(key.as_ref().map(|key| (key, "the journal's key")));
+    named.extend(things.as_ref().map(|dir| (dir, "\"things\"")));
+    let held = match run.get("held") {
+        Some(_) => Some(placed(base, text(run, "the run", "held")?)),
+        None => None,
+    };
+    named.extend(held.as_ref().map(|dir| (dir, "\"held\"")));
+    let knowledge = match run.get("knowledge") {
+        Some(_) => Some(placed(base, text(run, "the run", "knowledge")?)),
+        None => None,
+    };
+    named.extend(knowledge.as_ref().map(|dir| (dir, "\"knowledge\"")));
+    // The program that says where what is kept lies, and where its answers are kept.
+    let embedder = match run.get("embedder") {
+        Some(given) if knowledge.is_some() => Some(crate::embed::Embedder::read(
+            given,
+            confined,
+            &|name| program(base, name),
+            &|path| placed(base, path),
+        )?),
+        Some(_) => return Err(
+            "\"embedder\" goes with \"knowledge\": it says where what a run keeps to be read lies"
+                .into(),
+        ),
+        None => None,
+    };
+    named.extend(
+        embedder
+            .as_ref()
+            .map(|e| (&e.index, "the embedder's \"index\"")),
+    );
+    // The directories for things and for the operator are each one of its own; and what is kept
+    // from the actors is not where every confined process reads.
+    let real: Vec<(PathBuf, &str)> = named.iter().map(|(p, w)| (really(p), *w)).collect();
+    crate::place::own("\"things\"", &real)?;
+    crate::place::own("\"held\"", &real)?;
+    crate::place::own("\"knowledge\"", &real)?;
+    crate::place::own("the embedder's \"index\"", &real)?;
+    if confined {
+        crate::place::apart(&real)?;
+    }
     if let Some((path, what)) = named.into_iter().find(|(path, _)| up(path)) {
         return Err(format!(
             "{what} is named with \"..\" in it ({}): a place is named as it is",
             path.display()
         ));
     }
+    // What a converter is let read is held to what an actor is; and its
+    // program is one of the run's, which no actor is given to write.
+    let converters = crate::intake::Converters::read(
+        run.get("converters"),
+        &policy,
+        confined,
+        &|name| program(base, name),
+        &|path| placed(base, path),
+    )?;
+    given.extend(converters.reads().map(|path| (path.clone(), false)));
+    given.extend(
+        embedder
+            .iter()
+            .flat_map(|e| e.reads())
+            .map(|path| (path.clone(), false)),
+    );
     // What the run itself is kept in is given to no actor, whole or in part.
     let mut programs = vec![watch.program.clone(), watch.launcher.clone()];
     programs.extend(std::env::current_exe());
     programs.extend(spawns.iter().map(|spawn: &Spawn| spawn.program.clone()));
+    programs.extend(converters.programs().cloned());
+    programs.extend(embedder.as_ref().map(|e| e.program().clone()));
     for (path, to_write) in given {
         if let Some(program) = programs
             .iter()
@@ -618,6 +764,18 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         if let Some(key) = &key {
             kept.push((key, "the journal's key", false));
         }
+        if let Some(things) = &things {
+            kept.push((things, "things are kept", true));
+        }
+        if let Some(held) = &held {
+            kept.push((held, "what is held for an operator is shown", true));
+        }
+        if let Some(knowledge) = &knowledge {
+            kept.push((knowledge, "the texts to be read are kept", true));
+        }
+        if let Some(embedder) = &embedder {
+            kept.push((&embedder.index, "where those texts lie is kept", true));
+        }
         for (own, what, within) in kept {
             let own = really(own);
             if own.starts_with(&path)
@@ -625,8 +783,19 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
                 || same_file(&own, &path)
             {
                 return Err(format!(
-                    "{} is given to an actor, and {what} lies there: {}",
+                    "{} is given to {}, and {what} lies there: {}",
                     path.display(),
+                    if converters.reads().any(|read| *read == path) {
+                        "a converter"
+                    } else if embedder
+                        .iter()
+                        .flat_map(|e| e.reads())
+                        .any(|read| *read == path)
+                    {
+                        "the embedder"
+                    } else {
+                        "an actor"
+                    },
                     own.display()
                 ));
             }
@@ -640,8 +809,15 @@ fn plan(description: &Value, base: &Path) -> Result<Plan, String> {
         head,
         key,
         bodies,
+        things,
         watch,
         confined,
+        models,
+        check_models,
+        converters,
+        held,
+        knowledge,
+        embedder,
         confinement: if confined {
             able.told()
         } else {
@@ -789,6 +965,18 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         ));
         return Ended::Refused;
     }
+    // What is kept to be read is read before the journal is touched: a run does not begin without it.
+    let names = plan.policy.searches.iter().map(|r| r.collection.clone());
+    let shelf = match &plan.knowledge {
+        Some(dir) => match crate::shelf::Shelf::open(dir, &names.collect(), &say) {
+            Ok(shelf) => Some(shelf),
+            Err(why) => {
+                say(format!("refused: {why}"));
+                return Ended::Refused;
+            }
+        },
+        None => None,
+    };
     // A start that fails because everything was stopped meanwhile is a full stop.
     let not_started = |why: String| {
         if stopped() {
@@ -802,6 +990,20 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             Ended::Refused
         }
     };
+    // The models' files are the ones the description says, or the run does not begin: found
+    // out before the journal is touched, so that a run that is refused leaves no mark in it.
+    for model in &plan.models {
+        if plan.check_models == crate::weights::Check::Sha256 {
+            say(format!(
+                "reading the model's file {} whole, to reckon its SHA-256",
+                model.file.display()
+            ));
+        }
+        if let Err(why) = crate::weights::check(model, plan.check_models, || {}) {
+            say(format!("refused: {why}"));
+            return Ended::Refused;
+        }
+    }
     let digest = plan.policy.digest();
     let key = match plan.key.as_ref().map(Key::read).transpose() {
         Ok(key) => key,
@@ -833,6 +1035,18 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         }
     ));
     say(format!("confinement: {}", plan.confinement));
+    let held = plan
+        .spawns
+        .iter()
+        .map(|spawn| (spawn.actor.clone(), spawn.limits));
+    let helpers = (plan.converters.limits()).chain(plan.embedder.as_ref().map(|e| e.limits()));
+    say(crate::limits::told(held.chain(helpers)));
+    if let Some(told) = plan.converters.told() {
+        say(told);
+    }
+    if let Some(embedder) = &plan.embedder {
+        say(embedder.told());
+    }
     let bodies = match plan.bodies.as_ref().map(Bodies::open) {
         Some(Ok(bodies)) => Some(bodies),
         Some(Err(why)) => {
@@ -850,17 +1064,56 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         ),
         None => "what the journal names by its digest is not kept".to_string(),
     });
+    // The store, and each actor's two directories: what it is handed to
+    // read, and where it writes what it has for the kernel to keep. They are
+    // made here, and are all of the directory for things an actor is given.
+    let mut spawns = plan.spawns;
+    let things = match &plan.things {
+        None => None,
+        Some(dir) => {
+            let ids: Vec<&str> = spawns.iter().map(|spawn| spawn.actor.as_str()).collect();
+            let things = match Things::open(dir, &ids) {
+                Ok(things) => things,
+                Err(why) => {
+                    say(format!("refused: things cannot be kept: {why}"));
+                    return Ended::Refused;
+                }
+            };
+            for spawn in &mut spawns {
+                let boxes = (things.inbox(&spawn.actor), things.outbox(&spawn.actor));
+                let (Some(Ok(inbox)), Some(Ok(outbox))) = (
+                    boxes.0.map(Path::canonicalize),
+                    boxes.1.map(Path::canonicalize),
+                ) else {
+                    say(format!(
+                        "refused: {:?} has no directories for things",
+                        spawn.actor
+                    ));
+                    return Ended::Refused;
+                };
+                spawn
+                    .env
+                    .push(("PSCRIPT_INBOX".into(), inbox.clone().into()));
+                spawn
+                    .env
+                    .push(("PSCRIPT_OUTBOX".into(), outbox.clone().into()));
+                if let Some(spec) = spawn.confine.as_mut() {
+                    spec.reads.push(inbox);
+                    spec.writes.push(outbox);
+                }
+            }
+            say(format!("things are kept in {}", dir.display()));
+            Some(std::sync::Arc::new(things))
+        }
+    };
     let told = Told {
         journal,
         bodies,
+        things: things.clone(),
         out: echo.then(|| lines.clone()),
         told: lines.clone(),
     };
-    let actors: Vec<String> = plan
-        .spawns
-        .iter()
-        .map(|spawn| spawn.actor.clone())
-        .collect();
+    let actors: Vec<String> = spawns.iter().map(|spawn| spawn.actor.clone()).collect();
     let kernel = match Kernel::new(plan.policy, plan.manifests, told, Box::new(wall_clock_ns)) {
         Ok(kernel) => kernel,
         Err(why) => {
@@ -878,6 +1131,14 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         return Ended::Refused;
     }
     let _ = fs::remove_file(&end_file).or_else(|_| fs::remove_dir(&end_file));
+    let mut resume = crate::again::Resume::new(&plan.watch.dir);
+    resume.clear();
+    if !plan.confined {
+        say(format!(
+            "the actors' processes are not confined: one that writes {} sets itself and the others going again, under any name",
+            resume.file().display()
+        ));
+    }
     // Nothing was started: the mark is taken back, unless the journal is
     // what failed, which is for someone to look at.
     let unmark = |journal_failed: bool| {
@@ -893,21 +1154,98 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             ));
         }
     };
-    let mut broker = match Broker::watched(kernel, plan.spawns, &plan.watch) {
-        Ok(broker) => broker,
+    let mut broker = match Broker::watched(kernel, spawns, &plan.watch) {
+        Ok(mut broker) => {
+            if let Some(things) = &things {
+                broker.keep_things(things.clone());
+            }
+            if let Some(shelf) = shelf {
+                broker.keep_shelf(shelf);
+            }
+            broker
+        }
         Err(why) => {
             unmark(false);
             return not_started(why);
         }
     };
+    // Where what is kept lies is asked before the run begins: a run does not begin without it.
+    if let Some(embedder) = plan.embedder {
+        let asked = || crate::watch::present(&end_file);
+        if let Err(why) = broker.keep_embedder(embedder, &asked, &say) {
+            broker.close();
+            unmark(false);
+            // Asked to end before it began: that is how it ended, unless a full stop came too.
+            if why.starts_with("the run was asked to end") && !stopped() {
+                say(format!("{why}: nothing was asked of any actor"));
+                let _ = fs::remove_file(&end_file);
+                return Ended::Asked;
+            }
+            return not_started(why);
+        }
+    }
     if let Err(why) = broker.start() {
         broker.close();
         unmark(broker.kernel().system() == SystemState::JournalDown);
         return not_started(why.to_string());
     }
+    // What each actor works from is on the record before anything is asked of it; a run
+    // whose record cannot say so does not go on.
+    for model in &plan.models {
+        let named = broker.name_model(
+            &model.actor,
+            &model.name,
+            &model.sha256,
+            model.bytes as i64,
+            plan.check_models.name(),
+            model.from.as_deref(),
+        );
+        if let Err(why) = named {
+            let why = format!(
+                "the model's file {} could not be named on the record: {why}",
+                model.file.display()
+            );
+            // The run is on the record by now. Stopped in full, or with its journal out, it
+            // ends as such a run does, below; nothing is asked of an actor before then.
+            if matches!(
+                broker.kernel().system(),
+                SystemState::FullStop | SystemState::JournalDown
+            ) {
+                say(why);
+                break;
+            }
+            broker.close();
+            unmark(false);
+            return not_started(why);
+        }
+    }
     let mut ended = Ended::Done;
+    // Where what is held for an operator is shown: made ready once the run has begun.
+    let mut held = match plan
+        .held
+        .as_deref()
+        .map(|dir| crate::held::Held::open(dir, plan.confined, &say))
+    {
+        Some(Err(why)) => {
+            say(format!(
+                "held: nothing can be shown ({why}): what is held stays held"
+            ));
+            None
+        }
+        other => other.and_then(Result::ok),
+    };
+    let mut intake = crate::intake::Intake::with(plan.converters);
     while actors.iter().any(|actor| broker.is_open(actor)) {
         broker.step(Duration::from_millis(100));
+        for said in broker.take_said() {
+            say(said);
+        }
+        if let Some(things) = &things {
+            intake.look(&mut broker, things, &say);
+        }
+        if let Some(held) = held.as_mut() {
+            held.look(&mut broker, &say);
+        }
         match broker.kernel().system() {
             SystemState::FullStop => {
                 // Nothing is left running: the fallback and operator actors
@@ -925,6 +1263,43 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
                 break;
             }
             _ => {}
+        }
+        // Asked to let go on what is paused: by whoever the file names, and on the record.
+        // A run that is being stopped or asked to end sets nothing going.
+        if !stopped() && !crate::watch::present(&end_file) {
+            for said in resume.take_said() {
+                say(said);
+            }
+            if let Some(operator) = resume.asked() {
+                let standing = |broker: &Broker<_>| -> Vec<(String, &'static str)> {
+                    let states = broker.kernel().states();
+                    states
+                        .map(|(id, state)| (id.to_string(), state.name()))
+                        .collect()
+                };
+                let before = standing(&broker);
+                let done = broker.operator_resume(&operator, ALL);
+                let now = standing(&broker);
+                let going: Vec<String> = before
+                    .iter()
+                    .zip(&now)
+                    .filter(|(was, is)| was.1 != is.1)
+                    .map(|(was, _)| format!("{} (was {})", was.0, was.1))
+                    .collect();
+                let by = format!(
+                    "asked to go on by {}, as {operator}",
+                    resume.file().display()
+                );
+                say(match (done, going.is_empty()) {
+                    (Ok(()), true) => format!("{by}: no actor was paused, and nothing is changed"),
+                    (Ok(()), false) => format!("{by}: running again: {}", going.join(", ")),
+                    (Err(error), true) => format!("{by}: {error}; nothing is changed"),
+                    (Err(error), false) => {
+                        format!("{by}: {error}; running again: {}", going.join(", "))
+                    }
+                });
+                resume.heeded();
+            }
         }
         if !crate::watch::present(&end_file) {
             continue;
@@ -958,6 +1333,12 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
         });
         break;
     }
+    if let Some(held) = held.take() {
+        held.close(&say);
+    }
+    for said in broker.take_said() {
+        say(said);
+    }
     broker.close();
     // A full stop made while a run asked to end was being closed is the
     // stop all the same: the run did not end as it was asked to.
@@ -977,6 +1358,11 @@ fn carry_out(description: &Value, base: &Path, echo: bool, lines: &Lines) -> End
             "the journal could not be written: {}. The run is ended",
             plan.journal.display()
         ));
+    }
+    // Nor is a wish to go on that this run did not come to heed.
+    resume.clear();
+    for said in resume.take_said() {
+        say(said);
     }
     // A wish to end that was heeded is not one for the next run.
     if crate::watch::present(&end_file) {
@@ -1074,374 +1460,4 @@ fn mark(dir: &Path, path: &Path) -> io::Result<()> {
         let _ = dir.sync_all();
     }
     Ok(())
-}
-
-/// Where each kind of record names something that is kept: under which of its fields.
-const NAMED: [(&str, &[&str]); 7] = [
-    ("message", &["digest"]),
-    ("message_held", &["digest"]),
-    ("message_replaced", &["was", "now"]),
-    ("delivered", &["digest"]),
-    ("board_patch", &["digest"]),
-    ("tool_call", &["digest"]),
-    ("tool_result", &["digest"]),
-];
-
-/// Read a journal and say, of everything its records name by a digest,
-/// whether it is kept in `dir` (beside the journal if none is named) and is
-/// what it was. Something that is not there may have been removed, which a
-/// journal allows; something that is there and is not what its name says
-/// has been changed, and that is what this does not pass.
-pub fn kept(journal: &Path, dir: Option<&Path>, mut out: impl Write) -> Ended {
-    let dir = dir.map_or_else(|| bodies_beside(journal), Path::to_path_buf);
-    // Looked at before it is opened: a pipe that nothing writes to is waited on for ever.
-    if fs::metadata(journal).is_ok_and(|found| !found.is_file()) {
-        let _ = writeln!(out, "{}: not a file", journal.display());
-        return Ended::Refused;
-    }
-    let bytes = match fs::read(journal) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let _ = writeln!(out, "{}: {error}", journal.display());
-            return Ended::Refused;
-        }
-    };
-    if !fs::metadata(&dir).is_ok_and(|found| found.is_dir()) {
-        let _ = writeln!(
-            out,
-            "{}: not a directory: nothing is kept there",
-            dir.display()
-        );
-        return Ended::Refused;
-    }
-    let bodies = match Bodies::open(&dir) {
-        Ok(bodies) => bodies,
-        Err(why) => {
-            let _ = writeln!(out, "{why}");
-            return Ended::Refused;
-        }
-    };
-    // What a journal that does not hold names is not gone by; nor is one with nothing in it.
-    let (report, records) = verify_chain(&bytes);
-    if !(report.chain_ok() && report.whole() && report.bad_bodies.is_empty()) || report.count == 0 {
-        let _ = writeln!(
-            out,
-            "{}: the journal does not hold, and what it names is not looked for: see --verify",
-            journal.display()
-        );
-        return Ended::Refused;
-    }
-    let mut named = std::collections::BTreeSet::new();
-    for (kind, event) in records.iter().filter_map(event_of) {
-        let fields = NAMED
-            .iter()
-            .find(|(name, _)| *name == kind)
-            .map(|found| found.1);
-        for field in fields.into_iter().flatten() {
-            if let Some(Value::String(digest)) = event.get(*field) {
-                named.insert(digest.clone());
-            }
-        }
-    }
-    let (mut whole, mut missing, mut changed) = (0, 0, 0);
-    for digest in &named {
-        match bodies.look(digest) {
-            crate::bodies::Kept::Whole => whole += 1,
-            crate::bodies::Kept::Missing => {
-                missing += 1;
-                let _ = writeln!(out, "not kept: {digest}");
-            }
-            crate::bodies::Kept::Changed => {
-                changed += 1;
-                let _ = writeln!(out, "CHANGED: {digest}");
-            }
-        }
-    }
-    // What is there and is named by nothing: kept for a record that was never written.
-    let unnamed = fs::read_dir(&dir).map_or(0, |entries| {
-        entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| {
-                name.strip_suffix(".json")
-                    .is_none_or(|digest| !named.contains(digest))
-            })
-            .count()
-    });
-    let _ = writeln!(
-        out,
-        "{}: {} thing(s) named by the journal; {whole} kept and what they were, {missing} not kept, {changed} changed; {unnamed} file(s) there that it does not name",
-        dir.display(),
-        named.len()
-    );
-    if changed == 0 {
-        Ended::Done
-    } else {
-        Ended::Refused
-    }
-}
-
-/// Which head file to read a journal with, as asked on the command line.
-#[derive(Debug, Clone, Copy)]
-pub enum With<'a> {
-    /// The one beside the journal, under its name with `.head` added.
-    Beside,
-    /// This one.
-    Named(&'a Path),
-    /// None: the journal alone, which was asked for in so many words.
-    Alone,
-}
-
-/// Which key to check a head file's marks with, as asked on the command line.
-#[derive(Debug, Clone, Copy)]
-pub enum Check<'a> {
-    /// Nothing was said: marks that say a key made them are then refused.
-    Unasked,
-    /// The key in this file.
-    With(&'a Path),
-    /// None, which was asked for in so many words.
-    Without,
-}
-
-impl Check<'_> {
-    fn key(self) -> Result<Option<Key>, String> {
-        match self {
-            Check::With(file) => Key::read(file).map(Some),
-            _ => Ok(None),
-        }
-    }
-}
-
-/// The head file asked for, which must be there; `None` for the journal alone.
-fn head_for(journal: &Path, with: With) -> Result<Option<PathBuf>, String> {
-    let head = match with {
-        With::Alone => return Ok(None),
-        With::Named(named) => named.to_path_buf(),
-        With::Beside => head_beside(journal),
-    };
-    if head::is_there(&head) {
-        Ok(Some(head))
-    } else {
-        Err(format!(
-            "{}: the journal's head file {} is not there. Name the head file after the journal, or say --no-head to go by the journal alone: then a tail cut off between records, or another journal in its place, does not show",
-            journal.display(),
-            head.display()
-        ))
-    }
-}
-
-/// Read a journal file and say whether it holds: 0 if its chain is sound,
-/// it ends in a whole record and it is what its head file says, 1 if not.
-/// Read alone, the last of these cannot be told, and that is said.
-///
-/// A head file whose marks say a key made them is checked with that key.
-/// Without it the marks are what anyone could have written: that is refused
-/// unless it was asked for, and then it is said.
-pub fn verify(path: &Path, with: With, check: Check, mut out: impl Write) -> Ended {
-    let read = head_for(path, with).and_then(|head| {
-        let key = check.key()?;
-        match &head {
-            Some(file) => verify_file_with_keyed_head(path, file, key.as_ref())
-                .map(|(report, agreed, keyed)| (report, Some(agreed), Some(keyed), head)),
-            None => verify_file(path).map(|report| (report, None, None, head)),
-        }
-    });
-    let (report, agreed, keyed, head) = match read {
-        Ok(read) => read,
-        Err(why) => {
-            let _ = writeln!(out, "{why}");
-            return Ended::Refused;
-        }
-    };
-    let sound = report.chain_ok() && report.whole() && report.bad_bodies.is_empty();
-    let _ = writeln!(
-        out,
-        "{}: {} record(s), {} opening(s), head {}; {}",
-        path.display(),
-        report.count,
-        report.boot_ids.len(),
-        report
-            .head
-            .map_or("none".into(), |head| hex(&head)[..16].to_string()),
-        if sound {
-            "the chain is sound".to_string()
-        } else {
-            format!(
-                "NOT sound: {} break(s), {} gap(s), {} violation(s), {} wrong bodies, torn at {:?}, damaged at {:?}",
-                report.breaks.len(),
-                report.gaps.len(),
-                report.violations.len(),
-                report.bad_bodies.len(),
-                report.torn_at,
-                report.damaged_at
-            )
-        }
-    );
-    // What the events say, held against the profile they name.
-    let events = &report.events;
-    if events.follow + events.other + events.unnamed + events.off > 0 {
-        let mut told = format!(
-            "events: {} follow the profile {}",
-            events.follow,
-            profile::name()
-        );
-        if events.other > 0 {
-            let _ = write!(
-                told,
-                "; {} name another profile or version, and were not read against it",
-                events.other
-            );
-        }
-        if events.unnamed > 0 {
-            let _ = write!(
-                told,
-                "; {} name NO profile: a run did not write them",
-                events.unnamed
-            );
-        }
-        let _ = writeln!(out, "{told}");
-    }
-    if let Some((seq, why)) = &events.first_off {
-        let _ = writeln!(
-            out,
-            "events: {} do NOT follow the profile they name; the first is record {seq}: {why}",
-            events.off
-        );
-    }
-    let sound = sound && events.off == 0 && events.unnamed == 0;
-    let head = head.as_deref().map(Path::display);
-    let _ = match (&head, &agreed) {
-        (Some(head), Some(Ok(Agreement::Same))) => {
-            writeln!(out, "{head}: the journal is what it says")
-        }
-        (Some(head), Some(Ok(Agreement::OneAhead))) if keyed != Some(Keyed::No) => writeln!(
-            out,
-            "{head}: NOT what its key marked: the journal {UNMARKED}. It is set aside as a torn tail is, with the key"
-        ),
-        (Some(head), Some(Ok(Agreement::OneAhead))) => writeln!(
-            out,
-            "{head}: the journal holds one record more than it knows: what a loss of power between the two writes leaves. The next opening brings it up"
-        ),
-        (Some(head), Some(Err(why))) => {
-            writeln!(out, "{head}: NOT what it says: the journal {why}")
-        }
-        _ => writeln!(
-            out,
-            "read alone: a tail cut off between records, or another journal in its place, would not show"
-        ),
-    };
-    let unchecked = keyed == Some(Keyed::Unchecked);
-    let _ = match (&head, keyed) {
-        (Some(head), Some(Keyed::Checked)) => writeln!(out, "{head}: its marks are the key's"),
-        (Some(head), Some(Keyed::Unchecked)) => writeln!(
-            out,
-            "{head}: its marks say a key made them, and they were not checked with it: whoever can write the file could have written them.{}",
-            if matches!(check, Check::Without) { "" } else { " Name the key with --key, or say --no-key to go by them unchecked" }
-        ),
-        (Some(head), Some(Keyed::No)) => writeln!(
-            out,
-            "{head}: its marks were made without a key: whoever can write the journal and it can make them agree"
-        ),
-        _ => Ok(()),
-    };
-    // With a key, a record after the newest mark is nobody's.
-    let unmarked = keyed != Some(Keyed::No) && agreed == Some(Ok(Agreement::OneAhead));
-    let refused = unmarked || (unchecked && !matches!(check, Check::Without));
-    if sound && !matches!(agreed, Some(Err(_))) && !refused {
-        Ended::Done
-    } else {
-        Ended::Refused
-    }
-}
-
-/// Set a torn tail of a journal file aside, and say what was done.
-pub fn set_aside(path: &Path, with: With, check: Check, mut out: impl Write) -> Ended {
-    let alone = matches!(with, With::Alone);
-    let beside = head_beside(path);
-    if alone && head::is_there(&beside) {
-        // Cut without it, the journal would no longer be what its head file says.
-        let _ = writeln!(
-            out,
-            "{}: its head file {} is there, and a tail set aside without it would leave the two apart. Set the tail aside with the head file; or, if the head file is not to be gone by any more, remove it first",
-            path.display(),
-            beside.display()
-        );
-        return Ended::Refused;
-    }
-    if alone {
-        let _ = writeln!(
-            out,
-            "read alone: a tail cut off between records, or another journal in its place, would not show"
-        );
-    }
-    // A whole record that the key never marked is not a torn tail, and is not set aside as if it were.
-    let mut whole = None;
-    let done = head_for(path, with).and_then(|head| match head {
-        Some(head) => {
-            let key = check.key()?;
-            if let Ok((_, Ok(Agreement::OneAhead), keyed)) =
-                verify_file_with_keyed_head(path, &head, key.as_ref())
-            {
-                let spoilt = head::read(&head, key.as_ref()).is_ok_and(|held| held.other_spoilt);
-                whole = (keyed != Keyed::No).then_some(spoilt);
-            }
-            set_aside_torn_tail_with_keyed_head(path, head, key.as_ref())
-        }
-        None => set_aside_torn_tail(path),
-    });
-    match done {
-        Ok(None) => {
-            let _ = writeln!(
-                out,
-                "{}: ends in a whole record; nothing to do",
-                path.display()
-            );
-            Ended::Done
-        }
-        Ok(Some(aside)) if whole.is_some() => {
-            let _ = writeln!(
-                out,
-                "a WHOLE record that the key never marked is now in {}, with anything that lay after it. It was the journal's last, written and not yet marked when power was lost, or it was put there without the key{}. Look at it before removing it",
-                aside.display(),
-                if whole == Some(true) {
-                    ". The place where its mark would be held something that was no mark: a mark cut short as it was written, or one that was spoilt afterwards; if no power was lost, the record may have been the journal's own, marked and acted on"
-                } else {
-                    ""
-                }
-            );
-            Ended::Done
-        }
-        Ok(Some(aside)) => {
-            let _ = writeln!(out, "the torn tail is now in {}", aside.display());
-            Ended::Done
-        }
-        Err(why) => {
-            let _ = writeln!(out, "{why}");
-            Ended::Refused
-        }
-    }
-}
-
-/// Give a journal that was begun without a head file one, and say so.
-pub fn give(path: &Path, head: Option<&Path>, check: Check, mut out: impl Write) -> Ended {
-    let head = head.map_or_else(|| head_beside(path), Path::to_path_buf);
-    match check
-        .key()
-        .and_then(|key| give_keyed_head(path, &head, key.as_ref()))
-    {
-        Ok(mark) => {
-            let _ = writeln!(
-                out,
-                "{}: holds the head of {} as it stands: {} record(s). Whether anything was cut off before now, it cannot say",
-                head.display(),
-                path.display(),
-                mark.count
-            );
-            Ended::Done
-        }
-        Err(why) => {
-            let _ = writeln!(out, "{why}");
-            Ended::Refused
-        }
-    }
 }

@@ -1,9 +1,9 @@
 [package]
 name = "pscript-kernel"
-version = "0.1.0"
+version = "0.2.0-dev"
 edition = "2021"
 rust-version = "1.89"
-description = "The Palimpsests Script kernel: the single point every actor interaction passes through"
+description = "The Palimpsests Scriptor kernel: the single point every actor interaction passes through"
 license = "Apache-2.0"
 publish = false
 
@@ -31,6 +31,10 @@ required-features = ["harness"]
 
 [[bin]]
 name = "pscript-stub-actor"
+required-features = ["harness"]
+
+[[bin]]
+name = "pscript-stub-embedder"
 required-features = ["harness"]
 
 [lints.rust]

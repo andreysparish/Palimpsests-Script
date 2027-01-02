@@ -27,7 +27,8 @@ fn vectors() -> Value {
         "the vector files are made, not kept: run `python tools/gen_vectors.py --files` first"
     );
     let mut all = serde_json::Map::new();
-    let mut scripts = Vec::new();
+    // What is spread over several files, in order.
+    let (mut scripts, mut checks, mut malformed) = (Vec::new(), Vec::new(), Vec::new());
     for path in names {
         let text = fs::read_to_string(&path).expect("a vector file can be read");
         let Value::Object(part) = serde_json::from_str(&text).expect("a vector file is JSON")
@@ -37,12 +38,24 @@ fn vectors() -> Value {
         for (key, value) in part {
             if key == "scripts" {
                 scripts.extend(value.as_array().cloned().unwrap_or_default());
+            } else if key == "checks" {
+                checks.extend(value.as_array().cloned().unwrap_or_default());
+            } else if key == "malformed" {
+                malformed.extend(value.as_array().cloned().unwrap_or_default());
             } else {
                 all.insert(key, value);
             }
         }
     }
+    // Each of the lists that are spread has something in every file of it that was read: a
+    // list with nothing in it would hold nothing, and pass.
+    assert!(
+        checks.len() >= 20 && malformed.len() >= 100,
+        "the vectors look truncated"
+    );
     all.insert("scripts".into(), Value::Array(scripts));
+    all.insert("checks".into(), Value::Array(checks));
+    all.insert("malformed".into(), Value::Array(malformed));
     Value::Object(all)
 }
 

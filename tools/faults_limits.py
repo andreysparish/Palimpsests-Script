@@ -1,0 +1,108 @@
+"""Deliberate faults for `tools/faults.py`: the limits a process is held to."""
+
+# (file in kernel/src, or in confine/src if it begins "confine:"; the right text; the wrong text)
+LIMITS = [
+    (
+        "confine:limits/sys",
+        'Which::Memory if cfg!(target_os = "linux") => 9,',
+        'Which::Memory if cfg!(target_os = "linux") => 4,',
+    ),
+    ("confine:limits/sys", "            Which::Cpu => 0,", "            Which::Cpu => 4,"),
+    ("confine:limits/sys", "            Which::File => 1,", "            Which::File => 4,"),
+    ("confine:limits/sys", "let hard = limit.saturating_add(room).min(now.hard);", "let hard = now.hard;"),
+    ("confine:limits/sys", "soft: limit.min(now.soft).min(hard),", "soft: now.soft,"),
+    ("confine:limits/sys", "if unsafe { setrlimit(which.number(), &wanted) } != 0 {", "if false {"),
+    ("confine:limits", "if let Some(file) = self.file {", "if let Some(file) = None::<u64> {"),
+    ("confine:limits", "if let Some(cpu) = self.cpu {", "if let Some(cpu) = None::<u64> {"),
+    ("confine:limits", "if let Some(memory) = self.memory {", "if let Some(memory) = None::<u64> {"),
+    (
+        "confine:limits",
+        "            .filter(|number| digits && (1..=MOST).contains(number))",
+        "            .filter(|number| digits || (1..=MOST).contains(number))",
+    ),
+    ("confine:limits", '            "memory" if number < LEAST_MEMORY => {', '            "memory" if false => {'),
+    ("confine:limits", "        if into.is_some() {\n", "        if false {\n"),
+    ("confine:limits", '            "cpu" => &mut self.cpu,', '            "cpu" => &mut self.file,'),
+    (
+        "confine:limits",
+        '.filter_map(|(name, limit)| limit.map(|limit| format!("{name}={limit}")))',
+        '.filter_map(|(name, limit)| limit.map(|limit| format!("{name}={}", limit + 1)))',
+    ),
+    ("limits", "memory: Some(CONVERTER_MEMORY_MB << 20),", "memory: None,"),
+    ("limits", "cpu: Some(seconds.max(1).saturating_mul(CONVERTER_THREADS).min(most)),", "cpu: None,"),
+    ("limits", "                .max(makes.saturating_add(1 << 20))\n", ""),
+    (
+        "limits",
+        "if let Some(key) = table.keys().find(|key| !keys.contains(&key.as_str())) {",
+        "if let Some(key) = None::<&String> {",
+    ),
+    ("limits", ".filter(|number| (least..=most).contains(number))", ".filter(|_| true)"),
+    (
+        "limits",
+        'memory: number("memory_mb", MB_AT_LEAST, MB_AT_MOST)?.map(|mb| mb << 20),',
+        'memory: number("memory_mb", MB_AT_LEAST, MB_AT_MOST)?,',
+    ),
+    (
+        "limits",
+        "memory: said.memory.or(unsaid.memory.filter(|_| here.memory)),",
+        "memory: unsaid.memory.filter(|_| here.memory),",
+    ),
+    (
+        "limits",
+        "cpu: said.cpu.or(unsaid.cpu.filter(|_| here.cpu)),",
+        "cpu: unsaid.cpu.filter(|_| here.cpu).or(said.cpu),",
+    ),
+    ("limits", "if held.iter().all(|(_, limits)| limits.is_none()) {", "if false {"),
+    (
+        "run",
+        'limits: crate::limits::read(&what, actor.get("limits"), Default::default())?,',
+        "limits: Default::default(),",
+    ),
+    ("intake", "            limits: converter.limits,\n", "            limits: Default::default(),\n"),
+    ("intake", "crate::limits::of_a_converter(wait, makes(name)),", "Default::default(),"),
+    ("broker", 'command.arg("--limit").arg(limit);', 'command.arg("--limit").arg(&limit).arg("--limit").arg(limit);'),
+    (
+        "bin/pscript-launch",
+        "    if let Err(why) = limits.apply() {\n",
+        "    if let Err(why) = Limits::default().apply() {\n",
+    ),
+    ("bin/pscript-launch", "        limits.take(&word).map_err(|_| ())?;\n", "        let _ = limits.take(&word);\n"),
+    ("confine:limits", 'set("core files", sys::Which::Core, 0, 0)?;', "let _ = &set;"),
+    (
+        "confine:limits",
+        'set("processor time", sys::Which::Cpu, cpu, 1)?;',
+        'set("processor time", sys::Which::Cpu, cpu, 100)?;',
+    ),
+    (
+        "confine:limits",
+        "            .filter(|number| digits && (1..=MOST).contains(number))",
+        "            .filter(|number| digits && *number > 0)",
+    ),
+    (
+        "limits",
+        "cpu: Some(seconds.max(1).saturating_mul(CONVERTER_THREADS).min(most)),",
+        "cpu: Some(seconds.max(1).min(most)),",
+    ),
+    ("limits", "    if let Some(name) = said.not_held_on(here) {", "    if let Some(name) = None::<&str> {"),
+    (
+        "limits",
+        "memory: said.memory.or(unsaid.memory.filter(|_| here.memory)),",
+        "memory: said.memory.or(unsaid.memory),",
+    ),
+    (
+        "limits",
+        "file: said.file.or(unsaid.file.filter(|_| here.file)),",
+        "file: said.file.or(unsaid.file.filter(|_| here.cpu)),",
+    ),
+    ("limits", "        0 => String::new(),\n        3 =>", "        0 | 1 => String::new(),\n        3 =>"),
+    ("intake", "crate::limits::of_a_converter(wait, makes(name)),", "crate::limits::of_a_converter(wait, 0),"),
+    ("limits", "        .saturating_add(u64::from(wait.subsec_nanos() > 0));", "        .saturating_add(0);"),
+    (
+        "intake",
+        "u64::try_from(most.max().unwrap_or(0)).unwrap_or(0)",
+        "u64::try_from(most.min().unwrap_or(0)).unwrap_or(0)",
+    ),
+    ("intake", "                .filter(|made| made.by == name)\n", ""),
+    ("limits", "    let on = if whole {", "    let on = if !whole {"),
+    ("limits", "    told_as(held, here, pscript_confine::limits::whole())", "    told_as(held, here, true)"),
+]

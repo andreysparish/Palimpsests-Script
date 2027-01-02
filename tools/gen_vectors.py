@@ -22,7 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # runs 
 from palimpsests_script.script import load_scripts, run_script
 from vectors_exit import exit_scripts
 from vectors_keep import keep_scripts
+from vectors_labels import label_checks, label_malformed, label_scripts
 from vectors_loops import loop_checks
+from vectors_model import model_scripts
+from vectors_out import out_checks, out_malformed, out_scripts
+from vectors_query import query_checks, query_malformed, query_scripts
+from vectors_search import search_checks, search_malformed, search_scripts
+from vectors_things import file_checks, file_malformed, file_scripts, thing_checks, thing_malformed, thing_scripts
+from vectors_vouch import vouch_checks, vouch_malformed, vouch_scripts
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
 
@@ -1207,6 +1214,12 @@ SCRIPTS += [
 
 SCRIPTS += exit_scripts(START, TASK, REPORT, POLICY, changed)
 SCRIPTS += keep_scripts(START, TASK, REPORT, POLICY, changed)
+SCRIPTS += model_scripts(START, TASK)
+SCRIPTS += thing_scripts(START, POLICY, actor) + file_scripts(START, POLICY, actor)
+SCRIPTS += label_scripts(START, POLICY, actor)
+SCRIPTS += search_scripts(START, POLICY)
+SCRIPTS += query_scripts(START, POLICY)
+SCRIPTS += out_scripts(START, POLICY, actor) + vouch_scripts(START, POLICY, actor)
 
 # Files of scripts, as text: what a reader must refuse, and what it must not.
 UNREADABLE = [
@@ -1257,6 +1270,9 @@ READABLE = [
 ]
 
 CHECKS += loop_checks(POLICY, changed)
+CHECKS += thing_checks(actor) + file_checks(actor) + label_checks(POLICY, actor)
+CHECKS += search_checks(POLICY, ACTORS) + out_checks(POLICY, actor) + vouch_checks(POLICY, actor)
+CHECKS += query_checks(POLICY, ACTORS)
 
 CHECKS += [
     {
@@ -1372,6 +1388,16 @@ MALFORMED += [
 ]
 
 # Scripts that are not scripts.
+MALFORMED += (
+    thing_malformed()
+    + file_malformed()
+    + label_malformed(POLICY, actor)
+    + search_malformed()
+    + query_malformed()
+    + out_malformed()
+    + vouch_malformed()
+)
+
 MALFORMED_SCRIPTS: list = [
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start"}]},
     {"policy": {"version": 1}, "actors": [], "ops": [{"op": "start", "t": 1.5}]},
@@ -1474,27 +1500,34 @@ def a_file(parts: dict[str, list]) -> str:
     return '{"format":1,\n' + ",\n".join(lists) + "}\n"
 
 
+# What is spread over several files, in order.
+SPREAD = ("scripts", "checks", "malformed")
+
+
 def files() -> dict[str, str]:
-    """The vector files by name. Scripts are spread over several, in order, to keep each one small."""
+    """The vector files by name. Scripts and checks are spread over several, in order, to keep each one small."""
     data = build()
     out: dict[str, str] = {}
-    batch: list = []
-    for script in data["scripts"]:
-        if batch and len(a_file({"scripts": [*batch, script]}).encode("utf-8")) > MAX_FILE_BYTES:
-            out[f"kernel-scripts-{len(out) + 1:02}.json"] = a_file({"scripts": batch})
-            batch = []
-        batch.append(script)
-    out[f"kernel-scripts-{len(out) + 1:02}.json"] = a_file({"scripts": batch})
-    out["kernel-checks.json"] = a_file({key: data[key] for key in data if key not in ("format", "scripts")})
+    for key in SPREAD:
+        batch: list = []
+        count = 0
+        for item in [*data[key], None]:
+            if batch and (item is None or len(a_file({key: [*batch, item]}).encode("utf-8")) > MAX_FILE_BYTES):
+                count += 1
+                out[f"kernel-{key}-{count:02}.json"] = a_file({key: batch})
+                batch = []
+            batch.append(item)
+    out["kernel-refused.json"] = a_file({key: data[key] for key in data if key not in ("format", *SPREAD)})
     return out
 
 
 def read_vectors(folder: Path = OUT) -> dict:
     """Everything in the vector files, as one table."""
-    data: dict = {"format": 1, "scripts": []}
+    data: dict = {"format": 1, **{key: [] for key in SPREAD}}
     for path in sorted(folder.glob("kernel-*.json")):
         part = json.loads(path.read_text(encoding="utf-8"))
-        data["scripts"] += part.pop("scripts", [])
+        for key in SPREAD:
+            data[key] += part.pop(key, [])
         data.update(part)
     return data
 

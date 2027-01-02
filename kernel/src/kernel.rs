@@ -39,6 +39,14 @@ use crate::model::{ActorClass, ActorManifest, Message, OnStop, UNTRUSTED_PREFIX}
 use crate::policy::{check, Policy, StopLevel, ALL};
 use crate::watchdog::{StopTarget, Watchdog};
 
+pub mod files;
+mod labels;
+mod named;
+pub use named::{MODEL_CHECKS, MODEL_FROM_AT_MOST, MODEL_NAME_AT_MOST};
+pub mod query;
+pub mod search;
+mod things;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 const NOT_TEXT: &str = "(not text)";
@@ -109,6 +117,8 @@ impl SystemState {
 
 struct Held {
     message: Message,
+    /// The rule that holds it.
+    rule: usize,
 }
 
 struct OpenCall {
@@ -132,7 +142,13 @@ struct Run {
     queues: Vec<VecDeque<Message>>,
     taint: Vec<BTreeSet<String>>,
     held: BTreeMap<i64, Held>,
+    /// The things that wait for an operator before they are written out, each by its hold's number.
+    leaving: BTreeMap<i64, files::Leaving>,
     calls: BTreeMap<i64, OpenCall>,
+    /// Questions to the run's knowledge that were let through and not answered yet.
+    asks: BTreeMap<i64, search::OpenAsk>,
+    /// Questions to a source outside the run that were let through and not answered yet.
+    queries: BTreeMap<i64, query::OpenQuery>,
     next_id: i64,
     board: BTreeMap<String, BTreeMap<String, (Value, i64)>>,
     area_labels: BTreeMap<String, BTreeSet<String>>,
@@ -146,6 +162,8 @@ struct Run {
     gone: BTreeSet<usize>,
     /// Actors whose call was refused, and recorded, since they were last stopped.
     refused: BTreeSet<usize>,
+    /// The things each actor holds or held: as what kind, how large, and whether it still does.
+    holds: BTreeMap<usize, BTreeMap<String, (String, i64, bool)>>,
 }
 
 impl Run {
@@ -842,14 +860,11 @@ impl<J: Journal> Kernel<J> {
             let reason = format!("receiver is {}", self.state(to).name());
             return Err(self.deny(sender, "message", &reason, to_field));
         }
-        let Some(rule) = self
-            .policy
-            .message_rule(sender, &message.to, &message.schema)
-        else {
-            let extra = json!({"to": message.to, "schema": message.schema});
-            return Err(self.deny(sender, "message", "no rule allows it", extra));
-        };
-        if let Some(fault) = self.body_fault(&message.schema, &message.body) {
+        let rule = self.message_rule(from, &message)?;
+        let fault = self
+            .body_fault(&message.schema, &message.body)
+            .or_else(|| self.things_fault(sender, &message.schema, &message.body));
+        if let Some(fault) = fault {
             return Err(self.deny(
                 sender,
                 "message",
@@ -875,7 +890,11 @@ impl<J: Journal> Kernel<J> {
             event.insert("hold".into(), json!(hold));
             self.record(j::MESSAGE_HELD, Value::Object(event))?;
             self.run.next_id += 1;
-            self.run.held.insert(hold, Held { message: stamped });
+            let held = Held {
+                message: stamped,
+                rule,
+            };
+            self.run.held.insert(hold, held);
             return Ok(Some(hold));
         }
         self.record(j::MESSAGE, Value::Object(event))?;
@@ -890,7 +909,11 @@ impl<J: Journal> Kernel<J> {
             return Ok(None);
         };
         let delivered = json!({"to": actor, "from": message.sender, "digest": message.digest(), "labels": message.labels});
+        let (things, labels) = (self.things_of(message), message.labels.clone());
+        // The things first, the message last: it is delivered once, with all it names.
+        self.give_all(i, &labels, &things)?;
         self.record(j::DELIVERED, delivered)?;
+        self.hold_given(i, things);
         let Some(message) = self.run.queues[i].pop_front() else {
             return Ok(None);
         };
@@ -924,6 +947,9 @@ impl<J: Journal> Kernel<J> {
     }
 
     pub fn approve(&mut self, hold: i64, operator: &str) -> Result<()> {
+        if self.run.leaving.contains_key(&hold) {
+            return self.let_leave(hold, operator);
+        }
         let to = self.held_for(hold, operator)?;
         self.record(
             j::MESSAGE_RELEASED,
@@ -938,6 +964,9 @@ impl<J: Journal> Kernel<J> {
     pub fn reject(&mut self, hold: i64, operator: &str) -> Result<()> {
         self.serving()?;
         Self::operator(&[operator])?;
+        if self.run.leaving.contains_key(&hold) {
+            return self.keep_back(hold, operator);
+        }
         if !self.run.held.contains_key(&hold) {
             return Err(Error::Script(format!("no held message {hold}")));
         }
@@ -952,11 +981,19 @@ impl<J: Journal> Kernel<J> {
     /// Deliver the operator's version instead. Both digests are recorded; labels are kept.
     pub fn replace(&mut self, hold: i64, operator: &str, body: Map<String, Value>) -> Result<()> {
         let to = self.held_for(hold, operator)?;
-        let (schema, was) = match self.run.held.get(&hold) {
-            Some(held) => (held.message.schema.clone(), held.message.digest()),
+        let (schema, was, from) = match self.run.held.get(&hold) {
+            Some(held) => (
+                held.message.schema.clone(),
+                held.message.digest(),
+                held.message.sender.clone(),
+            ),
             None => return Err(Error::Script(format!("no held message {hold}"))),
         };
-        if let Some(fault) = self.body_fault(&schema, &body) {
+        // An operator's version names no thing the sender could not have named.
+        let fault = self
+            .body_fault(&schema, &body)
+            .or_else(|| self.things_fault(&from, &schema, &body));
+        if let Some(fault) = fault {
             let by = format!("operator:{operator}");
             return Err(self.deny(
                 &by,

@@ -187,6 +187,205 @@ jobs:
           grep -q 'follow the profile pscript-events/' verified.txt
           if grep -q 'do NOT follow' verified.txt; then exit 1; fi
           if kernel/target/release/pscript-run --verify /tmp/from-profile/journal.pala; then exit 1; fi
+      # A run that is given a file: the journal of the run above is put in, made into
+      # text by a converter, read by a model, and what the model wrote leaves as files.
+      - run: |
+          set -o pipefail
+          # The converter is found beside the program that begins the run.
+          /tmp/clean/bin/pscript init /tmp/investigation --profile investigation \
+            --program kernel/target/release/pscript-run
+          cp /tmp/from-profile/journal.pala /tmp/investigation/things/in/earlier.pala
+          # Its actors would wait an hour and more for what does not come: here, not so long.
+          timeout 300 kernel/target/release/pscript-run /tmp/investigation/run.json | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          grep -q '^converters: journal; confined to the file they are given and the one they write' shown.txt
+          grep -q '^taken in: earlier.pala, for "analyst"' shown.txt
+          grep -q '^thing_entered .*"by":"journal"' shown.txt
+          # The exchange took place: a finding, and what was said of it. The toy model writes
+          # what it will of a journal that differs each time, and a reply with nothing in it is
+          # not written out: so only that each file that left the run is on the record is held here.
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '^delivered ' shown.txt)" = 3
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          left="$(grep -c '^thing_left ' shown.txt)"
+          test "$(ls /tmp/investigation/things/out | wc -l)" = "$left"
+          test -z "$(find /tmp/investigation/things/out -type f -empty)"
+          test -z "$(ls /tmp/investigation/things/convert)"
+          kernel/target/release/pscript-run --key /tmp/investigation/keys/journal.key \
+            --verify /tmp/investigation/journal.pala
+      - run: |
+          set -o pipefail
+          # A run that reads a document: the converters are the package's own, run by the
+          # Python of the clean environment, confined to read where that is installed.
+          /tmp/clean/bin/pscript init /tmp/desk --profile documents
+          /tmp/clean/bin/python - <<'PY'
+          import zipfile
+          w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+          body = "<w:p><w:r><w:t>The quarterly report.</w:t></w:r></w:p>"
+          kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+          package = "http://schemas.openxmlformats.org/package/2006/relationships"
+          one = f'<Relationship Id="r1" Type="{kind}" Target="word/document.xml"/>'
+          names = f'<Relationships xmlns="{package}">{one}</Relationships>'
+          with zipfile.ZipFile("/tmp/desk/things/in/report.docx", "w") as archive:
+              archive.writestr("_rels/.rels", names)
+              archive.writestr("word/document.xml", f"<w:document {w}><w:body>{body}</w:body></w:document>")
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/desk/run.json | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          grep -q '^converters: docx, pdf, plain, xlsx; confined' shown.txt
+          grep -q '^taken in: report.docx, for "reader"' shown.txt
+          grep -q '^thing_entered .*"by":"docx"' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          test -z "$(ls /tmp/desk/things/convert)"
+          # By hand, as a person would to see what a model is given: a text file, and a PDF
+          # refused with the reason, the library for it not being here.
+          printf 'a line\n' > /tmp/note.txt
+          /tmp/clean/bin/pscript-plain-text /tmp/note.txt /tmp/note.md
+          grep -q '^a line$' /tmp/note.md
+          if /tmp/clean/bin/pscript-xlsx-text /tmp/note.txt /tmp/none.md 2> said.txt; then exit 1; fi
+          grep -q 'not a spreadsheet: its archive cannot be read' said.txt
+          if /tmp/clean/bin/pscript-pdf-text /tmp/note.txt /tmp/none.md 2> said.txt; then exit 1; fi
+          grep -q 'pypdf library is not installed' said.txt
+      # A run made to take many files, all of them there as it begins, and long ones: its
+      # budgets are made to fit as many, so that it goes to its end and no actor is paused
+      # for having done for each file what it may do for one.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript init /tmp/many --profile documents --files 30
+          grep -q 'budget = "messages", over = 49,' /tmp/many/policy.toml
+          grep -q 'budget = "steps", over = 180000,' /tmp/many/policy.toml
+          /tmp/clean/bin/python - <<'PY'
+          for one in range(30):
+              words = " ".join(f"word{one}-{n}" for n in range(900))
+              with open(f"/tmp/many/things/in/doc-{one}.txt", "w", encoding="utf-8") as file:
+                  file.write(words + "\n")
+          PY
+          # Not shown line by line: it is long. Its end is, whatever becomes of it.
+          timeout 600 kernel/target/release/pscript-run /tmp/many/run.json > shown.txt || { tail -n 30 shown.txt; exit 1; }
+          tail -n 5 shown.txt
+          grep -q '^run_ended .*"how":"done"' shown.txt
+          if grep -q '^stop_effect \|^denied ' shown.txt; then exit 1; fi
+          test "$(grep -c '^taken ' shown.txt)" = 30
+          test "$(grep -c '^message ' shown.txt)" = 60
+          # The toy model's reply can have nothing in it, and is then not written out: so
+          # only that each file that left the run is on the record is held here.
+          left="$(grep -c '^thing_left ' shown.txt)"
+          test "$left" -ge 30
+          test "$(ls /tmp/many/things/out | wc -l)" = "$left"
+          kernel/target/release/pscript-run --key /tmp/many/keys/journal.key --verify /tmp/many/journal.pala
+      # A run made to remember: before each answer but the first the reader is given what
+      # was said before, which the kernel keeps on its board and records each time.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript init /tmp/talk --profile documents --files 4 --remember
+          for n in 1 2 3 4; do echo "Note $n: the meeting of day $n was about item $n." > /tmp/talk/things/in/note-$n.txt; done
+          timeout 300 kernel/target/release/pscript-run /tmp/talk/run.json | tee shown.txt
+          grep -q '^run_ended .*"how":"done"' shown.txt
+          if grep -q '^stop_effect \|^denied ' shown.txt; then exit 1; fi
+          test "$(grep -c '^board_read .*"actor":"reader".*"area":"said-before"' shown.txt)" = 4
+          test "$(grep -c '^board_read .*"present":true' shown.txt)" = 3
+          test "$(grep -c '^board_patch .*"actor":"reader".*"area":"said-before"' shown.txt)" = 4
+          # What was kept last is beside the journal under its digest: four exchanges, each
+          # with what was given and what was written, and the first of them the first note.
+          last="$(grep '^board_patch ' shown.txt | tail -n 1 | sed 's/.*"digest":"\([0-9a-f]*\)".*/\1/')"
+          /tmp/clean/bin/python - "/tmp/talk/journal.pala.bodies/$last.json" <<'PY'
+          import json, sys
+          kept = json.load(open(sys.argv[1], encoding="utf-8"))["value"]
+          assert len(kept) == 4 and all(set(one) == {"heard", "said"} for one in kept), kept
+          assert "note-1.txt" in kept[0]["heard"] and "Note 1:" in kept[0]["heard"], kept[0]
+          assert "note-4.txt" in kept[3]["heard"] and kept[3]["said"].startswith('{"text":'), kept[3]
+          PY
+          # The model was given it: one exchange before the second answer, two before the
+          # third, three before the fourth, and never fewer than were kept.
+          /tmp/clean/bin/python - <<'PY'
+          import json
+          told = json.load(open("/tmp/talk/out/reader.json", encoding="utf-8"))
+          counts = {key: told[key] for key in ("recalled", "given_before", "given_less", "kept", "not_recalled", "not_kept")}
+          assert counts == {"recalled": 3, "given_before": 6, "given_less": 0, "kept": 4, "not_recalled": 0, "not_kept": 0}, counts
+          PY
+          kernel/target/release/pscript-run --key /tmp/talk/keys/journal.key --verify /tmp/talk/journal.pala
+          # With documents longer than the model holds, each read in part: what was said
+          # before is still given, as far as there is room, and the run goes to its end.
+          /tmp/clean/bin/pscript init /tmp/long --profile documents --files 6 --remember
+          /tmp/clean/bin/python - <<'PY'
+          for one in range(6):
+              with open(f"/tmp/long/things/in/doc-{one}.txt", "w", encoding="utf-8") as file:
+                  file.write(" ".join(f"word{one}-{n}" for n in range(900)) + "\n")
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/long/run.json > shown.txt || { tail -n 30 shown.txt; exit 1; }
+          grep -q '^run_ended .*"how":"done"' shown.txt
+          if grep -q '^stop_effect \|^denied ' shown.txt; then exit 1; fi
+          /tmp/clean/bin/python - <<'PY'
+          import json
+          told = json.load(open("/tmp/long/out/reader.json", encoding="utf-8"))
+          assert told["kept"] == 6 and told["recalled"] >= 4 and told["given_before"] >= told["recalled"], told
+          PY
+      # A run made to ask before it writes out: each file waits, is listed whole for a program
+      # to show, and is written out or never written as a person answers. The whole way, with
+      # the kernel: held, listed, answered, recorded.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pscript init /tmp/asks --profile documents --files 2 --ask-before-out
+          echo "A note: the bridge is closed on Monday." > /tmp/asks/things/in/note.txt
+          (timeout 300 kernel/target/release/pscript-run /tmp/asks/run.json > shown.txt 2>&1 || true) &
+          for n in $(seq 120); do sleep 1; [ "$(ls /tmp/asks/held 2>/dev/null | grep -c '\.json$')" = 2 ] && break; done
+          test "$(ls /tmp/asks/held | grep -c '\.json$')" = 2
+          test -z "$(ls /tmp/asks/things/out)"
+          /tmp/clean/bin/pscript held /tmp/asks/held --json > held.json
+          /tmp/clean/bin/python - <<'PY'
+          import json
+          told = json.load(open("held.json", encoding="utf-8"))
+          one, two = told["held"]
+          assert [t["kind"] for t in told["held"]] == ["file", "file"] and told["more"] == 0, told
+          names = (one["file_out"], one["from"], two["file_out"], two["from"])
+          assert names == ("summary-1.md", "reader", "check-1.md", "checker"), told
+          # Each is given whole, as it would be written out.
+          assert all(t["more"] is False and len(t["shown"].encode()) == t["size"] for t in told["held"]), told
+          open("names.txt", "w", encoding="utf-8").write(f'{one["name"]} {two["name"]}\n')
+          PY
+          read -r one two < names.txt
+          /tmp/clean/bin/pscript held /tmp/asks/held --approve "$one" --as someone
+          /tmp/clean/bin/pscript held /tmp/asks/held --reject "$two" --as someone
+          for n in $(seq 60); do sleep 1; grep -q '^file_out_rejected ' shown.txt && grep -q '^thing_left ' shown.txt && break; done
+          touch /tmp/asks/watch/end
+          wait
+          test "$(grep -c '^file_out_held ' shown.txt)" = 2
+          grep -q '^file_out_released .*"hold":0.*"operator":"someone"' shown.txt
+          grep -q '^thing_left .*"actor":"reader".*"as":"summary-1.md"' shown.txt
+          grep -q '^file_out_rejected .*"hold":1.*"operator":"someone"' shown.txt
+          grep -q '^run_ended .*"how":"asked"' shown.txt
+          test "$(ls /tmp/asks/things/out)" = "summary-1.md"
+          kernel/target/release/pscript-run --key /tmp/asks/keys/journal.key --verify /tmp/asks/journal.pala
+      # A run that looks at a picture: the converter is the package's own and needs Pillow,
+      # which is put beside the package here; the eye is the one that has no model.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pip install "$(ls dist/*.whl)[image]"
+          /tmp/clean/bin/pscript init /tmp/album --profile pictures
+          /tmp/clean/bin/python - <<'PY'
+          from PIL import Image
+          Image.new("RGB", (1600, 900), (20, 40, 230)).save("/tmp/album/things/in/sea.jpg")
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/album/run.json | tee shown.txt
+          grep -q '^confinement: files and sockets' shown.txt
+          grep -q '^converters: image; confined' shown.txt
+          grep -q '^taken in: sea.jpg, for "eye"' shown.txt
+          grep -q '^thing_entered .*"by":"image".*"type":"image/x-portable-pixmap"' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          grep -q '^A picture 1024 pixels wide and 576 high. On the whole it is blue' /tmp/album/things/out/seen-1.md
+          test -z "$(ls /tmp/album/things/convert)"
+          kernel/target/release/pscript-run --key /tmp/album/keys/journal.key \
+            --verify /tmp/album/journal.pala
+          # By hand: what is not a picture is refused with the reason, and nothing is written.
+          printf 'not a picture\n' > /tmp/not.png
+          if /tmp/clean/bin/pscript-image-pixels /tmp/not.png /tmp/none.ppm 2> said.txt; then exit 1; fi
+          grep -q 'the file is not a picture that can be read' said.txt
+          test ! -e /tmp/none.ppm
       - working-directory: examples/hello
         run: |
           set -o pipefail
@@ -207,6 +406,36 @@ jobs:
           test "$(grep -c '^delivered ' shown.txt)" = 2
           grep -q '^denied ' shown.txt
           test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+      # A run that listens to a recording: the converter is the package's own and needs
+      # miniaudio, which is put beside the package here; the ear is the one that has no model.
+      - run: |
+          set -o pipefail
+          /tmp/clean/bin/pip install "$(ls dist/*.whl)[sound]"
+          /tmp/clean/bin/pscript init /tmp/listen --profile sound
+          /tmp/clean/bin/python - <<'PY'
+          import struct, wave
+          with wave.open("/tmp/listen/things/in/talk.wav", "wb") as file:
+              file.setnchannels(2)
+              file.setsampwidth(2)
+              file.setframerate(44100)
+              file.writeframes(b"".join(struct.pack("<hh", 9000, 9000) if (n // 50) % 2 else struct.pack("<hh", -9000, -9000) for n in range(44100 * 40)))
+          PY
+          timeout 300 kernel/target/release/pscript-run /tmp/listen/run.json | tee shown.txt
+          grep -q '^converters: sound; confined' shown.txt
+          grep -q '^taken in: talk.wav, for "ear"' shown.txt
+          grep -q '^thing_entered .*"by":"sound".*"type":"audio/vnd.wave"' shown.txt
+          test "$(grep -c '^message ' shown.txt)" = 2
+          test "$(grep -c '"reason":"closed: exit 0"' shown.txt)" = 2
+          if grep -q '^denied ' shown.txt; then exit 1; fi
+          grep -Eq '^From 0:00 to 0:30: loud \(level [0-9]+\)\. From 0:30 to 0:40: loud \(level [0-9]+\)\. This was said by the toy model' /tmp/listen/things/out/heard-1.md
+          test -z "$(ls /tmp/listen/things/convert)"
+          kernel/target/release/pscript-run --key /tmp/listen/keys/journal.key \
+            --verify /tmp/listen/journal.pala
+          # By hand: what is not sound is refused with the reason, and nothing is written.
+          printf 'not sound\n' > /tmp/not.mp3
+          if /tmp/clean/bin/pscript-sound-samples /tmp/not.mp3 /tmp/none.wav 2> said.txt; then exit 1; fi
+          grep -q 'the file is not sound that can be read' said.txt
+          test ! -e /tmp/none.wav
 
   ci-complete:
     if: always()

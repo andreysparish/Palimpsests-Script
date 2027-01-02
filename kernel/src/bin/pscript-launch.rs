@@ -1,7 +1,7 @@
 //! Start a program, but only once told to, and confined if asked.
 //!
 //! ```text
-//! pscript-launch [--confine [--as <name>] [--read <path>]… [--write <path>]… --] <program> [<argument> …]
+//! pscript-launch [--limit <name>=<number>]… [--confine [--as <name>] [--read <path>]… [--write <path>]… --] <program> [<argument> …]
 //! ```
 //!
 //! It waits for one byte on its input. If that byte is the agreed one, the
@@ -26,7 +26,16 @@
 //! Where the system makes a process confined (Windows), a program that
 //! could not be started so counts as not confined.
 //!
-//! It ends with 124 when it could not be confined, 125 when it was not told
+//! With `--limit` the process is held to that much of the machine before
+//! the program begins, and so is every process the program starts: each
+//! by itself on Linux and macOS, all of them together, this one among
+//! them, on Windows. `memory=<bytes>` of memory, `cpu=<seconds>` on a
+//! processor, `file=<bytes>` a file it writes can be long (see
+//! `pscript_confine::limits`). Where the system cannot hold a process to
+//! one of them, the program is not started. On Windows a program that
+//! comes to its seconds is ended by the system together with this one.
+//!
+//! It ends with 124 when it could not be confined or limited, 125 when it was not told
 //! to start, 126 when the program could not be started, and 2 when it was
 //! started wrongly itself.
 
@@ -34,14 +43,22 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Command, ExitCode};
 
-use pscript_confine::{Spec, Start};
+use pscript_confine::{Limits, Spec, Start};
 use pscript_kernel::broker::GO;
 
-/// What stands before the program: how to confine, if at all.
-fn confinement(args: &mut impl Iterator<Item = OsString>) -> Result<(Option<Spec>, OsString), ()> {
-    let first = args.next().ok_or(())?;
+/// What stands before the program: what to hold it to, and how to confine, if at all.
+fn confinement(
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<(Limits, Option<Spec>, OsString), ()> {
+    let mut limits = Limits::default();
+    let mut first = args.next().ok_or(())?;
+    while first == "--limit" {
+        let word = args.next().ok_or(())?.into_string().map_err(|_| ())?;
+        limits.take(&word).map_err(|_| ())?;
+        first = args.next().ok_or(())?;
+    }
     if first != "--confine" {
-        return Ok((None, first));
+        return Ok((limits, None, first));
     }
     let mut spec = Spec::default();
     loop {
@@ -60,14 +77,14 @@ fn confinement(args: &mut impl Iterator<Item = OsString>) -> Result<(Option<Spec
         into.push(args.next().ok_or(())?.into());
     }
     let program = args.next().ok_or(())?;
-    Ok((Some(spec), program))
+    Ok((limits, Some(spec), program))
 }
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let Ok((confine, program)) = confinement(&mut args) else {
+    let Ok((limits, confine, program)) = confinement(&mut args) else {
         eprintln!(
-            "usage: pscript-launch [--confine [--as <name>] [--read <path>]... [--write <path>]... --] <program> [<argument> ...]"
+            "usage: pscript-launch [--limit <name>=<number>]... [--confine [--as <name>] [--read <path>]... [--write <path>]... --] <program> [<argument> ...]"
         );
         return ExitCode::from(2);
     };
@@ -76,6 +93,12 @@ fn main() -> ExitCode {
     let mut byte = [0_u8; 1];
     if !matches!(std::io::stdin().lock().read(&mut byte), Ok(1)) || byte[0] != GO {
         return ExitCode::from(125);
+    }
+    // Held to its limits first: from here on this process is, and so is
+    // whatever takes its place or is started by it.
+    if let Err(why) = limits.apply() {
+        eprintln!("pscript-launch: cannot limit: {why}");
+        return ExitCode::from(124);
     }
     // Last, so that what this program itself needed is not in the way; and
     // before the program, which begins confined or not at all.

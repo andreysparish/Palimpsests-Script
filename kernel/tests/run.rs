@@ -56,12 +56,14 @@ fn policy() -> Value {
 }
 
 /// Write a run's description into its directory and give the file.
+/// The watchdog of these runs waits long before it takes the kernel for silent: a machine that
+/// stalls for some seconds, as one that runs many tests at once does, is not a kernel that hangs.
 fn described(dir: &Path, actors: Vec<Value>) -> PathBuf {
     let run = json!({
         "policy": policy(),
         "actors": actors,
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
         // These tests are of the run. The stand-in actors keep their files
         // beside the journal, which a confined actor could not; confinement
         // has tests of its own.
@@ -134,7 +136,12 @@ fn a_run_goes_from_its_description_to_a_journal_that_holds() {
     // The same run again continues the same journal, as a second opening, and says less when asked to.
     let (code, said) = pscript_run(&["--quiet", file.to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
-    assert_eq!(said.lines().count(), 4, "{said}");
+    assert_eq!(said.lines().count(), 6, "{said}");
+    // An unconfined run says what its `resume` file is worth.
+    assert!(
+        said.contains("sets itself and the others going again"),
+        "{said}"
+    );
     let again = verify_file(&journal).unwrap();
     assert!(again.chain_ok() && again.whole());
     assert_eq!(again.boot_ids.len(), 2);
@@ -778,7 +785,10 @@ fn a_run_whose_program_is_ended_is_stopped_by_the_watchdog() {
     run.kill().unwrap();
     run.wait().unwrap();
     let stop = dir.join("watch").join("stop");
-    wait_for("the watchdog's stop", || stop.exists());
+    // The file is there a moment before what it says is: waited for until it has an ending.
+    wait_for("the watchdog's stop", || {
+        fs::read_to_string(&stop).is_ok_and(|said| said.ends_with('\n'))
+    });
     assert_eq!(
         fs::read_to_string(&stop).unwrap(),
         "(watchdog)\nkernel-gone\n"
@@ -872,7 +882,7 @@ fn programs_and_paths_are_taken_from_where_the_description_is() {
             "env": {"GIVEN": "this"},
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
         "confine": "none",
     });
     let file = dir.join("run.json");
@@ -1018,7 +1028,7 @@ fn a_confined_actor_reaches_what_it_was_given_and_nothing_else() {
             "writes": ["own"],
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
     });
     let file = dir.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
@@ -1305,7 +1315,7 @@ fn a_confined_actor_on_macos_reaches_what_it_was_given_and_nothing_else() {
             "writes": ["own"],
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
     });
     let file = dir.join("run.json");
     fs::write(&file, run.to_string()).unwrap();
@@ -1455,7 +1465,7 @@ fn a_confined_actor_on_windows_reaches_what_it_was_given_and_nothing_else() {
             "writes": ["own"],
         }],
         "journal": "journal.pala",
-        "watchdog": {"dir": "watch", "silence_ms": 5000},
+        "watchdog": {"dir": "watch", "silence_ms": 20000},
     });
     let file = plain.join("run.json");
     fs::write(&file, run.to_string()).unwrap();

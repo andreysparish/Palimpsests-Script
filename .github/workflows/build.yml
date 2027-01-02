@@ -25,13 +25,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A tag is a release: a tree that is still being worked on is not built under one.
+      - name: Refuse a tag on a tree between releases
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if grep -E '^version = ".*dev' kernel/Cargo.toml pyproject.toml || grep -q '"fixed": false' profile/pscript-events.json; then
+            echo "this tree is between releases: its version or its profile of events says so"; exit 1
+          fi
       - run: cargo build --release --locked --manifest-path kernel/Cargo.toml
       - name: Gather the programs
         run: |
           host="$(rustc -vV | sed -n 's/^host: //p')"
           name="palimpsests-script-${GITHUB_REF_NAME//\//-}-$host"
           mkdir -p "dist/$name"
-          for program in pscript-run pscript-launch pscript-watchdog; do
+          for program in pscript-run pscript-launch pscript-watchdog pscript-journal-text; do
             cp "kernel/target/release/$program${{ runner.os == 'Windows' && '.exe' || '' }}" "dist/$name/"
           done
           cp README.md CHANGELOG.md docs/INSTALL.md "dist/$name/"

@@ -54,7 +54,8 @@
 //!   refused, and a list of what is forbidden is never whole: a newer
 //!   kernel can bring a call that is not on it;
 //! - a limit: a process can use as much memory and processor time, and
-//!   start as many processes, as the system lets it;
+//!   start as many processes, as the system lets it. What there is of
+//!   limits is apart from confinement, in `limits`;
 //! - blind: without opening a file a process can still learn that it is
 //!   there, how big it is and when it changed, and be told when it changes;
 //!   and everything under the system's program directories can be read,
@@ -74,16 +75,19 @@
 //! when it is opened is refused.
 //!
 //! This is the only crate of the project with `unsafe` in it: the system
-//! calls have no other door. It is kept to the module that makes them:
-//! `linux::sys`, and `windows::sys`.
+//! calls have no other door. It is kept to the modules that make them:
+//! `linux::sys`, `windows::sys`, `limits::sys` and `limits::job`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+pub mod limits;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod macos;
 pub mod windows;
+
+pub use limits::Limits;
 
 /// What a process is to be left with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -147,6 +151,44 @@ impl Probe {
                 "; signals to other processes are NOT stopped by this kernel"
             }
         )
+    }
+}
+
+/// What every confined process can read here whatever it is given: where
+/// the system keeps its programs. What a run keeps from its actors is not
+/// kept from them in one of these.
+///
+/// On Windows these are the places every program there is let read as a
+/// rule; what an administrator has opened besides is not known here.
+pub fn read_by_all() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::SYSTEM
+            .iter()
+            .chain(linux::TO_READ.iter())
+            .map(PathBuf::from)
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::SYSTEM.iter().map(PathBuf::from).collect()
+    }
+    #[cfg(windows)]
+    {
+        [
+            "SystemRoot",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+        ]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Vec::new()
     }
 }
 

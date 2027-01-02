@@ -73,11 +73,11 @@ const OF_A_FILE: u64 = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV;
 
 /// Where the system keeps its programs and what they are made of. A path
 /// that is not there is passed over.
-const SYSTEM: [&str; 9] = [
+pub(crate) const SYSTEM: [&str; 9] = [
     "/usr", "/lib", "/lib32", "/lib64", "/bin", "/sbin", "/opt", "/nix", "/snap",
 ];
 /// What a program needs of `/etc` to start at all, and of `/dev` to run.
-const TO_READ: [&str; 7] = [
+pub(crate) const TO_READ: [&str; 7] = [
     "/etc/ld.so.cache",
     "/etc/ld.so.conf",
     "/etc/ld.so.conf.d",

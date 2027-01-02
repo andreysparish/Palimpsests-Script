@@ -106,7 +106,7 @@ fn a_runs_events_name_the_profile_and_follow_it() {
     let (code, said) = pscript_run(&["--verify", journal.to_str().unwrap()]);
     assert_eq!(code, 0, "{said}");
     let told = format!(
-        "events: {} follow the profile pscript-events/1\n",
+        "events: {} follow the profile pscript-events/1 or pscript-events/2-dev\n",
         events.len()
     );
     assert!(said.contains(&told), "{said}");
@@ -134,7 +134,7 @@ fn an_event_that_does_not_follow_the_profile_it_names_is_told() {
     let (code, said) = verify();
     assert_eq!(code, 0, "{said}");
     assert!(
-        said.contains("events: 2 follow the profile pscript-events/1\n"),
+        said.contains("events: 2 follow the profile pscript-events/1 or pscript-events/2-dev\n"),
         "{said}"
     );
     let mut journal = PalaJournal::open(&path, [2; 16]).unwrap().under_profile();
@@ -171,7 +171,7 @@ fn an_event_that_does_not_follow_the_profile_it_names_is_told() {
     let (code, said) = pscript_run(&["--verify", plain.to_str().unwrap(), "--no-head"]);
     assert_eq!(code, 1, "{said}");
     assert!(
-        said.contains("events: 0 follow the profile pscript-events/1; 1 name NO profile: a run did not write them\n"),
+        said.contains("events: 0 follow the profile pscript-events/1 or pscript-events/2-dev; 1 name NO profile: a run did not write them\n"),
         "{said}"
     );
 }

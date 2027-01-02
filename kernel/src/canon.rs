@@ -26,9 +26,13 @@ pub fn digest<T: Serialize + ?Sized>(value: &T) -> String {
 
 /// SHA-256 over these bytes, in lower-case hex.
 pub fn digest_of(bytes: &[u8]) -> String {
-    let hash = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for byte in hash {
+    hex(&Sha256::digest(bytes))
+}
+
+/// These bytes in lower-case hex.
+pub fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(2 * bytes.len());
+    for byte in bytes {
         out.push(char::from_digit(u32::from(byte >> 4), 16).expect("a nibble is a hex digit"));
         out.push(char::from_digit(u32::from(byte & 15), 16).expect("a nibble is a hex digit"));
     }

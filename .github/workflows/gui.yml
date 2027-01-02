@@ -1,0 +1,227 @@
+name: gui
+
+# The window (`gui/`): its page, its core, and its shell. Apart from `ci`:
+# the window is a program beside the kernel, and what it needs to be built
+# (a browser engine's libraries) the kernel does not.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "gui/**"
+      - "kernel/**"
+      - ".github/workflows/gui.yml"
+      - "tools/bundle.py"
+      - "tools/try_bundle.py"
+      - "pyproject.toml"
+      - "src/palimpsests_script/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  page:
+    # The page: its types, its tests (the run's state, the catalogs, the colours), and that it builds.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node --version && npm --version
+      # The page's lock file is not kept in the repository (it cannot be put there by the way
+      # the repository is written to), so what the page names is named to the version, and
+      # what those depend on in turn is taken as it is on the day.
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      # The built page asks the network for nothing: no address is written in it but the
+      # two a browser's own parts name.
+      - run: |
+          if grep -rhoE "https?://[a-zA-Z0-9./_-]+" dist | grep -vE "^http://(www\.w3\.org|localhost|ipc\.localhost)|^https://(reactjs\.org|react\.dev|github\.com/facebook)" ; then exit 1; fi
+
+  core:
+    # What the window does outside its window, on the systems it is for.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: gui/core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  walk:
+    # Everything the window does, done once without a window, with the real programs: a run
+    # is made from a profile, a file is put in, the run is begun and read, its journal checked;
+    # and a model's file is read whole as the catalog has it read, and a run made of it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m venv /tmp/walk && /tmp/walk/bin/pip install ".[sound]"
+      - run: cargo build --locked --release --bins --manifest-path kernel/Cargo.toml
+      - run: |
+          set -o pipefail
+          /tmp/walk/bin/python - <<'PY'
+          import struct, wave
+          with wave.open("/tmp/talk.wav", "wb") as file:
+              file.setnchannels(1)
+              file.setsampwidth(2)
+              file.setframerate(16000)
+              file.writeframes(b"".join(struct.pack("<h", 9000 if (n // 20) % 2 else -9000) for n in range(16000)))
+          # A file that begins as a model's does: enough to be taken into a catalog and read whole.
+          with open("/tmp/toy.gguf", "wb") as file:
+              file.write(b"GGUF" + struct.pack("<IQQ", 3, 0, 0) + bytes(range(256)) * 64)
+          PY
+          timeout 600 cargo run --locked --manifest-path gui/core/Cargo.toml --example walk -- \
+            /tmp/walk/bin/pscript "$PWD/kernel/target/release/pscript-run" /tmp/walked sound /tmp/talk.wav /tmp/toy.gguf | tee walked.txt
+          # What the catalog does with a model's file: read whole once, and a run made of it
+          # that names it by what was found, without reading it again.
+          grep -Eq '^reckoned: [0-9a-f]{64} as Language' walked.txt
+          grep -q '^made of a known model without reading it whole: true' walked.txt
+          grep -q '^names: 2 actor(s), as reckoned: true' walked.txt
+          grep -q '^held, a file of text in the run.s store shown: Some("# Report\\n"), whole: Some(true)' walked.txt
+          grep -q '^held, a file shown whole let through as: window$' walked.txt
+          grep -q '^rules: policy of 64 hex, [1-9]' walked.txt
+          grep -q '^rules said before the run was made are those it carries: true' walked.txt
+          grep -q '^rules of a run asked to ask before it writes out: remembers: true, files held: true' walked.txt
+          grep -q '^held: 4 listed in a place: true, message 3-ab12cd34 from Some("writer") to Some("reader"), says Some(true)' walked.txt
+          grep -q '^held, what is not shown whole let through: \[false, false\], an answer written: false' walked.txt
+          grep -q '^held, a file refused as: window$' walked.txt
+          grep -q '^held answered as: window$' walked.txt
+          grep -q '^held, one that is not there answered: false' walked.txt
+          grep -q '^profile: sound takes files: true' walked.txt
+          grep -q '^put in: talk.wav' walked.txt
+          grep -q '^  event run_ended' walked.txt
+          grep -q '^ended with Some(0)' walked.txt
+          grep -q '^out: heard-1.md' walked.txt
+          grep -q '^out: gist-1.md' walked.txt
+          grep -q '^journal: ' walked.txt
+
+  shell:
+    # The window's shell is compiled and linted, on the systems it is for, as a developer's
+    # build of it. It is not opened: there is no screen here to open it on. And it is not the
+    # program a person is given: that one, with the page inside it, is made by `cargo tauri build`.
+    # The crates it names are named to the version, since its lock file is not kept; what they
+    # depend on in turn is taken as it is on the day.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: node --version && npm --version
+      - run: python gui/scripts/icons.py
+      - run: npm install --no-audit --no-fund && npm run build
+        working-directory: gui
+      - run: cargo fmt --check
+        working-directory: gui/src-tauri
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: gui/src-tauri
+
+  installers:
+    # What a person is given: the window with the programs it runs inside it, as an installer
+    # of each system. The programs are put together as a bundle (`tools/bundle.py`): a Python
+    # of their own, this package with all it can use, and the kernel's programs. The bundle
+    # is tried moved, with nothing of this machine's (`tools/try_bundle.py`), before it is put
+    # into the window; on Linux the installer is then installed and what it laid down is tried
+    # again. The window itself is not opened: there is no screen here. The installers are kept
+    # with the run for some days, to be fetched and tried by a person. They are not signed.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            bundles: deb
+          - os: windows-latest
+            bundles: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: cargo build --release --locked --bins
+        working-directory: kernel
+      - run: python -m pip wheel --no-deps -w dist .
+      # A Python that can be put anywhere: its own files only. The tool that fetches it holds
+      # what it fetches to the digests it was published with.
+      - shell: bash
+        run: |
+          python -m pip install uv==0.14.0
+          uv python install 3.13 --install-dir pyhome
+          echo "PYHOME=$(python -c "import pathlib; print(next(p for p in pathlib.Path('pyhome').iterdir() if p.is_dir() and p.name.startswith('cpython-3.13')).resolve().as_posix())")" >> "$GITHUB_ENV"
+      # The model's library is built here from its source. Not for this machine's processor,
+      # which it would otherwise be: it is to run on whichever the person has.
+      - shell: bash
+        env:
+          CMAKE_ARGS: "-DGGML_NATIVE=OFF"
+        run: |
+          python tools/bundle.py --python "$PYHOME" --wheel dist/*.whl --programs kernel/target/release \
+            --with pdf,image,sound,native,vision,speech --out bundle
+          du -sh bundle || true
+      - run: python tools/try_bundle.py bundle
+      - run: python gui/scripts/icons.py
+      - run: npm install --no-audit --no-fund
+        working-directory: gui
+      - run: npx tauri build --config src-tauri/tauri.bundle.conf.json --bundles ${{ matrix.bundles }}
+        working-directory: gui
+      # What the installer lays down is the bundle still: every file where the window looks
+      # for it, and a program still a program.
+      - if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          deb="$(ls gui/src-tauri/target/release/bundle/deb/*.deb)"
+          ls -l "$deb"
+          sudo apt-get install -y --no-install-recommends "./$deb"
+          laid="$(dpkg -L palimpsests-scriptor | grep '/runtime/bin/pscript$')"
+          test -x "$laid"
+          "$laid" --version
+          python tools/try_bundle.py "$(dirname "$(dirname "$laid")")"
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: ls -l gui/src-tauri/target/release/bundle/nsis/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ matrix.bundles }}
+          path: |
+            gui/src-tauri/target/release/bundle/deb/*.deb
+            gui/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

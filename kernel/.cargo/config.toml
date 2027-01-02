@@ -1,0 +1,4 @@
+# On Windows the programs carry the C runtime in themselves: they begin on a
+# machine that has no runtime of that kind installed.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

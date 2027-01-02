@@ -105,7 +105,7 @@ def unit(
         "# begins it again by itself: not after it ended, and not after it failed.",
         "",
         "[Unit]",
-        f"Description=Palimpsests Script run {run_file.stem} ({here})",
+        f"Description=Palimpsests Scriptor run {run_file.stem} ({here})",
         "# What the run is in has to be there before it is looked at.",
         f"RequiresMountsFor={here} {_plain(watch, 'the watchdog directory')} {_plain(program, 'the program')}",
         "# While either file is there the run is not begun, and that is no failure.",
@@ -272,7 +272,7 @@ def task(run_file: Path, program: Path | None = None, user: str | None = None, o
         logon = "S4U"
     principal = f"      <UserId>{user}</UserId>\n      <LogonType>{logon}</LogonType>"
     return _task(
-        f"Palimpsests Script run {_in_task(run_file.stem, 'the name of the run')} ({here}). "
+        f"Palimpsests Scriptor run {_in_task(run_file.stem, 'the name of the run')} ({here}). "
         "Begun as the machine starts and by hand; nothing begins it again by itself.",
         trigger,
         principal,
@@ -302,7 +302,7 @@ def ending_task(run_file: Path, user: str | None = None) -> str:
     principal = f"      <UserId>{user}</UserId>\n      <LogonType>S4U</LogonType>"
     here = _in_task(str(run_file.parent), "the run's directory")
     return _task(
-        f"Asks the Palimpsests Script run {_in_task(run_file.stem, 'the name of the run')} ({here}) "
+        f"Asks the Palimpsests Scriptor run {_in_task(run_file.stem, 'the name of the run')} ({here}) "
         "to end in order when the machine is shut down.",
         trigger,
         principal,

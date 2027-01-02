@@ -299,3 +299,109 @@ fn only_what_a_rule_can_act_on_is_kept_and_only_as_long_as_it_looks_back() {
     assert_eq!(k.counted("safe", "tool_calls"), 0);
     assert_eq!(k.state_of("safe"), Some(ActorState::Running));
 }
+
+#[test]
+fn a_thing_that_waits_to_be_written_out_is_kept_though_its_actor_lets_go_of_it() {
+    use pscript_kernel::kernel::files::Left;
+    let policy = parse_policy(&json!({
+        "version": 1,
+        "allow": {
+            "thing": [{"actor": "a", "types": "text/plain", "max_bytes": 100}],
+            "file_out": [{"actor": "a", "types": "text/plain", "max_bytes": 100, "hold": true}],
+        },
+    }))
+    .unwrap();
+    let actors = [parse_manifest(&json!({"actor": {"id": "a", "class": "deliberative"}})).unwrap()];
+    let journal = MemoryJournal::default();
+    let mut k = Kernel::new(policy, actors.into(), journal, Box::new(|| 0)).unwrap();
+    k.start().unwrap();
+    let digest = "ab".repeat(32);
+    k.put("a", &digest, "text/plain", 10).unwrap();
+    assert!(k.leaving().is_empty());
+    assert_eq!(k.emit("a", "report.txt", &digest).unwrap(), Left::Held(0));
+    k.drop_thing("a", &digest).unwrap();
+    // Whoever keeps the run's things asks this before it forgets one.
+    assert!(!k.holds("a", &digest) && k.held(&digest));
+    let waits = k.leaving();
+    assert_eq!(waits.len(), 1);
+    assert_eq!((waits[0].0, waits[0].1.name.as_str()), (0, "report.txt"));
+    // An operator is named in text of a text's length, for a thing as for a message.
+    let long = "o".repeat(1025);
+    assert!(matches!(k.approve(0, &long), Err(Error::Script(_))));
+    assert!(matches!(k.reject(0, &long), Err(Error::Script(_))));
+    k.approve(0, "op-1").unwrap();
+    assert!(!k.held(&digest) && k.leaving().is_empty());
+    // Asked for again by one that holds it no longer: refused, and nothing waits.
+    assert!(matches!(
+        k.emit("a", "report.txt", &digest),
+        Err(Error::Denied { .. })
+    ));
+    assert!(matches!(k.approve(0, "op-1"), Err(Error::Script(_))));
+}
+
+#[test]
+fn what_is_held_says_which_of_its_marks_an_operator_may_take_off() {
+    let policy = parse_policy(&json!({
+        "version": 1,
+        "schema": {"task/1": {"text": "str"}, "file/1": {"name": "str", "file": "thing:text/*"}},
+        "allow": {
+            "message": [{"from": "a", "to": "b", "schema": "task/1", "hold": true, "vouch": ["secret"]}],
+            "thing": [{"actor": "a", "types": "text/plain", "max_bytes": 100}],
+            "file_in": [{"to": "a", "schema": "file/1", "types": "text/*", "max_bytes": 9, "labels": "secret"}],
+            "file_out": [
+                {"actor": "a", "types": "text/plain", "max_bytes": 100, "hold": true, "vouch": "sec*"},
+            ],
+        },
+    }))
+    .unwrap();
+    let actors = [
+        json!({"actor": {"id": "a", "class": "deliberative"}, "io": {"reads_untrusted": true}, "ports": {"in": {"f": "file/1"}, "out": {"t": "task/1"}}}),
+        json!({"actor": {"id": "b", "class": "deliberative"}, "ports": {"in": {"t": "task/1"}}}),
+    ];
+    let manifests = actors.iter().map(|a| parse_manifest(a).unwrap()).collect();
+    let journal = MemoryJournal::default();
+    let mut k = Kernel::new(policy, manifests, journal, Box::new(|| 0)).unwrap();
+    k.start().unwrap();
+    let mut marked = task("one");
+    marked.labels = ["secret".to_string()].into();
+    k.send(marked).unwrap();
+    let digest = "ab".repeat(32);
+    k.put("a", &digest, "text/plain", 10).unwrap();
+    k.emit("a", "report.txt", &digest).unwrap();
+    // Only those it carries that its rule names; and none where nothing is held.
+    assert_eq!(k.may_vouch(0), ["secret"]);
+    assert!(k.may_vouch(1).is_empty() && k.may_vouch(2).is_empty());
+    // An operator is named in text of a text's length, for a thing as for a message.
+    let (long, off) = ("o".repeat(1025), ["secret".to_string()]);
+    assert!(matches!(k.vouch(1, &long, &off), Err(Error::Script(_))));
+    assert!(matches!(k.vouch(0, &long, &off), Err(Error::Script(_))));
+    // What marks its actor as reading from outside is on the thing, and is not taken off it.
+    for wrong in [&off, &["untrusted:a".to_string()]] {
+        let refused = k.vouch(1, "op-1", wrong);
+        assert!(matches!(refused, Err(Error::Denied { .. })));
+    }
+    assert_eq!(k.leaving().len(), 1);
+    k.vouch(0, "op-1", &off).unwrap();
+    let got = k.recv("b").unwrap().unwrap();
+    assert_eq!(got.labels, ["untrusted:a".to_string()].into());
+}
+
+#[test]
+fn a_model_is_named_with_a_length_from_zero_up_and_text_that_is_text() {
+    let now = Rc::new(Cell::new(1));
+    let mut kernel = kernel(&now);
+    kernel.start().unwrap();
+    let records = kernel.journal().events.len();
+    let sha = "5f".repeat(32);
+    // A script of calls cannot ask with a length below zero: the kernel refuses it all the same.
+    for size in [-1, i64::MIN] {
+        let refused = kernel.name_model("a", "toy.gguf", &sha, size, "sha256", None);
+        assert!(matches!(refused, Err(Error::Script(_))), "{refused:?}");
+    }
+    assert_eq!(kernel.journal().events.len(), records);
+    kernel
+        .name_model("a", "toy.gguf", &sha, i64::MAX, "sha256", None)
+        .unwrap();
+    assert_eq!(kernel.journal().kinds().last(), Some(&"model_named"));
+    assert_eq!(kernel.journal().events.len(), records + 1);
+}

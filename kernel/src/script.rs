@@ -55,12 +55,75 @@ fn shape(name: &str) -> Option<Shape> {
             &[("labels", Texts)],
         ),
         "recv" | "bad_request" | "step" => (&[("actor", Text)], &[]),
+        "put" => (
+            &[
+                ("actor", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+            ],
+            &[],
+        ),
+        "ask_put" => (&[("actor", Text), ("type", Text)], &[]),
+        "kept" => (
+            &[
+                ("actor", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+            ],
+            &[],
+        ),
+        "drop" => (&[("actor", Text), ("digest", Text)], &[]),
+        "arrive" => (
+            &[
+                ("name", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+            ],
+            &[],
+        ),
+        "arrive_made" => (
+            &[
+                ("name", Text),
+                ("digest", Text),
+                ("type", Text),
+                ("size", Id),
+                ("from", Text),
+                ("from_type", Text),
+                ("from_size", Id),
+            ],
+            &[],
+        ),
+        "refuse_file" => (&[("name", Text), ("type", Text), ("reason", Text)], &[]),
+        "emit" => (&[("actor", Text), ("name", Text), ("digest", Text)], &[]),
+        "refuse_thing" => (&[("actor", Text), ("reason", Text)], &[]),
         "approve" | "reject" => (&[("hold", Id), ("operator", Text)], &[]),
+        "vouch" => (&[("hold", Id), ("operator", Text), ("labels", Texts)], &[]),
         "replace" => (&[("hold", Id), ("operator", Text), ("body", Table)], &[]),
         "board_patch" => (&[("actor", Text), ("area", Text), ("patch", Table)], &[]),
         "board_read" => (&[("actor", Text), ("area", Text)], &[("key", Text)]),
         "tool_call" => (&[("actor", Text), ("tool", Text), ("args", Table)], &[]),
         "tool_result" => (&[("actor", Text), ("call", Id), ("result", Any)], &[]),
+        "search" => (
+            &[("actor", Text), ("collection", Text), ("query", Text)],
+            &[],
+        ),
+        "search_answer" => (&[("ask", Id), ("passages", Any)], &[]),
+        "search_fail" => (&[("ask", Id), ("reason", Text)], &[]),
+        "query" => (
+            &[
+                ("actor", Text),
+                ("source", Text),
+                ("query", Text),
+                ("params", Table),
+            ],
+            &[],
+        ),
+        "query_free" => (&[("actor", Text), ("source", Text), ("sql", Text)], &[]),
+        "query_answer" => (&[("ask", Id), ("answer", Any)], &[]),
+        "query_fail" => (&[("ask", Id), ("reason", Text)], &[]),
         "request_stop" => (
             &[("by", Text), ("target", Text), ("level", Text)],
             &[("why", Text)],
@@ -70,6 +133,16 @@ fn shape(name: &str) -> Option<Shape> {
             &[("why", Text)],
         ),
         "operator_resume" => (&[("operator", Text), ("target", Text)], &[]),
+        "name_model" => (
+            &[
+                ("actor", Text),
+                ("name", Text),
+                ("digest", Text),
+                ("size", Id),
+                ("checked", Text),
+            ],
+            &[("from", Text)],
+        ),
         "actor_exit" => (&[("actor", Text), ("reason", Text)], &[]),
         "signal" => (&[("actor", Text), ("signal", Text)], &[("detail", Text)]),
         "full_stop" | "watchdog_stop" => (&[("operator", Text)], &[("via", Text)]),
@@ -77,7 +150,15 @@ fn shape(name: &str) -> Option<Shape> {
         "end_run" => (&[("how", Text)], &[]),
         "journal" => (
             &[],
-            &[("broken", Flag), ("fail_kind", Text), ("fail_keep", Flag)],
+            &[
+                ("broken", Flag),
+                ("fail_kind", Text),
+                ("fail_keep", Flag),
+                ("fail_give", Flag),
+                ("fail_leave", Flag),
+                ("fail_left", Flag),
+                ("no_leave", Flag),
+            ],
         ),
         _ => return None,
     })
@@ -192,12 +273,79 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
             }),
         "bad_request" => Err(kernel.refuse_call(text(op, "actor")?)),
         "step" => kernel.step(text(op, "actor")?).map(|()| Value::Null),
+        "put" => kernel
+            .put(
+                text(op, "actor")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+            )
+            .map(done),
+        "ask_put" => kernel
+            .ask_put(text(op, "actor")?, text(op, "type")?)
+            .map(|most| json!(most)),
+        "kept" => kernel
+            .kept(
+                text(op, "actor")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+            )
+            .map(done),
+        "drop" => kernel
+            .drop_thing(text(op, "actor")?, text(op, "digest")?)
+            .map(done),
+        "arrive" => kernel
+            .arrive(
+                text(op, "name")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+            )
+            .map(|to| json!(to)),
+        "arrive_made" => kernel
+            .arrive_made(
+                text(op, "name")?,
+                text(op, "digest")?,
+                text(op, "type")?,
+                id(op, "size")?,
+                (
+                    text(op, "from")?,
+                    text(op, "from_type")?,
+                    id(op, "from_size")?,
+                ),
+            )
+            .map(|to| json!(to)),
+        "refuse_file" => {
+            Err(kernel.refuse_file(text(op, "name")?, text(op, "type")?, text(op, "reason")?))
+        }
+        "emit" => kernel
+            .emit(text(op, "actor")?, text(op, "name")?, text(op, "digest")?)
+            .map(|left| match left {
+                crate::kernel::files::Left::As(written) => json!(written),
+                crate::kernel::files::Left::Held(hold) => json!(hold),
+            }),
+        "refuse_thing" => Err(kernel.refuse_thing(text(op, "actor")?, text(op, "reason")?)),
         "approve" => kernel
             .approve(id(op, "hold")?, text(op, "operator")?)
             .map(done),
         "reject" => kernel
             .reject(id(op, "hold")?, text(op, "operator")?)
             .map(done),
+        "vouch" => {
+            let off: Vec<String> = (op.get("labels").and_then(Value::as_array))
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .ok_or_else(|| missing("labels"))?;
+            kernel
+                .vouch(id(op, "hold")?, text(op, "operator")?, &off)
+                .map(done)
+        }
         "replace" => kernel
             .replace(
                 id(op, "hold")?,
@@ -228,6 +376,42 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 .tool_result(text(op, "actor")?, id(op, "call")?, result)
                 .map(done)
         }
+        "search" => kernel
+            .search(
+                text(op, "actor")?,
+                text(op, "collection")?,
+                text(op, "query")?,
+            )
+            .map(|ask| json!(ask)),
+        "search_answer" => {
+            let passages = op.get("passages").ok_or_else(|| missing("passages"))?;
+            kernel
+                .search_answer(id(op, "ask")?, passages)
+                .map(|digest| json!(digest))
+        }
+        "search_fail" => kernel
+            .search_fail(id(op, "ask")?, text(op, "reason")?)
+            .map(done),
+        "query" => kernel
+            .query(
+                text(op, "actor")?,
+                text(op, "source")?,
+                text(op, "query")?,
+                table(op, "params")?,
+            )
+            .map(|ask| json!(ask)),
+        "query_free" => kernel
+            .query_free(text(op, "actor")?, text(op, "source")?, text(op, "sql")?)
+            .map(|ask| json!(ask)),
+        "query_answer" => {
+            let answer = op.get("answer").ok_or_else(|| missing("answer"))?;
+            kernel
+                .query_answer(id(op, "ask")?, answer)
+                .map(|digest| json!(digest))
+        }
+        "query_fail" => kernel
+            .query_fail(id(op, "ask")?, text(op, "reason")?)
+            .map(done),
         "request_stop" => kernel
             .request_stop(
                 text(op, "by")?,
@@ -246,6 +430,16 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
             .map(done),
         "operator_resume" => kernel
             .operator_resume(text(op, "operator")?, text(op, "target")?)
+            .map(done),
+        "name_model" => kernel
+            .name_model(
+                text(op, "actor")?,
+                text(op, "name")?,
+                text(op, "digest")?,
+                id(op, "size")?,
+                text(op, "checked")?,
+                op.get("from").and_then(Value::as_str),
+            )
             .map(done),
         "actor_exit" => kernel
             .actor_exit(text(op, "actor")?, text(op, "reason")?)
@@ -280,6 +474,19 @@ fn call(kernel: &mut Kernel<MemoryJournal>, op: &Value) -> Outcome {
                 .get("fail_keep")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            journal.fail_give = op
+                .get("fail_give")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.fail_leave = op
+                .get("fail_leave")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.fail_left = op
+                .get("fail_left")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            journal.no_leave = op.get("no_leave").and_then(Value::as_bool).unwrap_or(false);
             Ok(Value::Null)
         }
         "watchdog_stop" => {
