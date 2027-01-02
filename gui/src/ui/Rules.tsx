@@ -27,6 +27,7 @@ const COUNTS = new Set([
   "steps",
   "tool_calls",
   "searches",
+  "queries",
   "board_patches",
   "board_reads",
   "signals",
@@ -96,6 +97,7 @@ export function RulesShown({ told, before = false }: { told: Told; before?: bool
       told.files_out,
       told.tools,
       told.searches,
+      told.queries,
       told.things,
       told.signals,
       told.stop_requests,
@@ -179,6 +181,37 @@ export function RulesShown({ told, before = false }: { told: Told; before?: bool
                 n: String(rule.max_passages),
               })}
               {also([outside(rule.returns_untrusted), marks("rules.marked", rule.labels)])}
+            </>
+          )),
+          ...told.queries.map((rule) => (
+            <>
+              {rule.query === null
+                ? tr("rules.query.free", {
+                    actors: names(rule.actors),
+                    source: <Said words={rule.source} />,
+                    n: String(rule.max_rows),
+                  })
+                : tr("rules.query", {
+                    actors: names(rule.actors),
+                    source: <Said words={rule.source} />,
+                    query: <Said words={rule.query} />,
+                    n: String(rule.max_rows),
+                  })}
+              {also([
+                rule.query === null ? t("rules.query.unread") : null,
+                marks("rules.query.given", rule.params),
+                rule.returns_untrusted ? t("rules.untrusted") : t("rules.query.trusted"),
+                marks("rules.marked", rule.labels),
+                rule.not_with.length === 0 ? t("rules.query.anyone") : marks("rules.not_with", rule.not_with),
+              ])}
+              {rule.query !== null ? (
+                <>
+                  <span> {t("rules.query.asks")}</span>
+                  <pre className="said" lang="" tabIndex={0}>
+                    {rule.sql ?? ""}
+                  </pre>
+                </>
+              ) : null}
             </>
           )),
           ...told.things.map((rule) => (
