@@ -49,6 +49,10 @@ KINDS = [
     "tool_call",
     "search_asked",
     "search_answered",
+    "query_asked",
+    "query_answered",
+    "query_failed",
+    "search_failed",
     "actor_exit",
     "run_ended",
     "model_named",
@@ -73,9 +77,62 @@ PASSAGES = [
     None,
 ]
 
+# Who may ask what of a source of records outside the run: a query a rule writes, and one the actor writes.
+QUERY = [
+    {
+        "actor": ["worker", "planner"],
+        "source": "claims",
+        "query": "by_no",
+        "sql": "select 1 where %(no)s",
+        "params": {"no": "integer", "open": "boolean", "name": "text"},
+        "labels": ["client"],
+        "max_rows": 2,
+    },
+    # Passed over by one who carries what came in from outside; the one after is for the worker alone.
+    {"actor": ["worker", "reader"], "source": "claims", "free": True, "max_rows": 1, "not_with": "untrusted:@in"},
+    {"actor": "worker", "source": "claims", "free": True, "returns_untrusted": False},
+]
+SOURCES = ["claims", "claims", "claims", "claims", "rates", "Claims", ""]
+GIVEN = [{"no": 1, "open": True, "name": "a"}] * 4 + [{"no": "1", "open": True, "name": "a"}, {"no": 1}, {}]
+ROWS = [[1, "a"], [None, True], [1], [1.5, "a"], [2**63, "a"], "row", [1, ["a"]]]
+
+
+def asking(rng: random.Random, actor: str) -> dict:
+    """Something about a source: a question, an answer, or that there was none."""
+    how = rng.random()
+    who = rng.choice(["worker", "worker", "planner", "reader", actor])
+    if how < 0.35:
+        asked = {
+            "op": "query",
+            "actor": who,
+            "source": rng.choice(SOURCES),
+            "query": rng.choice(["by_no"] * 4 + ["x", ""]),
+        }
+        return {**asked, "params": rng.choice(GIVEN) if rng.random() < 0.9 else table(rng)}
+    if how < 0.55:
+        sql = rng.choice(["select 1", "select 1", "select 2", "", "s" * 8001])
+        return {"op": "query_free", "actor": who, "source": rng.choice(SOURCES), "sql": sql}
+    # What is asked and what is held share one count: a number that was given is low more often than not.
+    ask = rng.choice([0, 0, 1, 1, 2, 3, 4, 6, rng.randrange(24)])
+    if how < 0.92:
+        rows = [rng.choice(ROWS[:2]) if rng.random() < 0.9 else rng.choice(ROWS) for _ in range(rng.randrange(4))]
+        columns = rng.choice([["no", "name"]] * 6 + [["no"], [], [1, 2]])
+        answer = {"columns": columns, "rows": rows}
+        return {"op": "query_answer", "ask": ask, "answer": answer if rng.random() < 0.95 else rng.choice(VALUES)}
+    return {"op": "query_fail", "ask": ask, "reason": rng.choice(["not there", "not there", "", "r" * 1025])}
+
+
 POLICIES = [
     POLICY,
     HELD,
+    changed(
+        allow__query=QUERY,
+        stop=[
+            *POLICY["stop"],
+            {"when": {"budget": "queries", "over": 2, "window_ms": 1000}, "target": "worker", "level": "stop"},
+        ],
+    ),
+    changed(allow__query=QUERY, allow__search=SEARCH),
     changed(
         allow__search=SEARCH,
         stop=[
@@ -144,6 +201,8 @@ def one_op(rng: random.Random) -> dict:
     if roll < 0.50:
         return {"op": "board_read", "actor": actor, "area": pick(AREAS), "key": pick(["value", "a", "b"])}
     if roll < 0.57 and rng.random() < 0.5:
+        if rng.random() < 0.5:
+            return asking(rng, actor)
         how = rng.random()
         if how < 0.5:
             asked = {"op": "search", "actor": pick(["worker", "planner", actor]), "collection": pick(COLLECTIONS)}
@@ -222,7 +281,7 @@ REPAIR = [
 
 
 COUNTERS = ["steps", "steps", "steps", "denials", "messages", "board_reads", "tool_calls", "signals", "stop_requests"]
-COUNTERS += ["searches"]
+COUNTERS += ["searches", "queries"]
 
 
 def budgeted(rng: random.Random) -> dict:
@@ -237,7 +296,7 @@ def budgeted(rng: random.Random) -> dict:
         when = {"budget": rng.choice(COUNTERS), "over": rng.choice([1, 1, 2, 3, 5, 8]), "window_ms": window}
         stops.append({"when": when, "target": target, "level": level})
     rng.shuffle(stops)
-    return changed(stop=stops, allow__search=SEARCH)
+    return changed(stop=stops, allow__search=SEARCH, allow__query=QUERY)
 
 
 THING_POLICY, THING_ACTORS = made_parts(POLICY, actor)
@@ -446,8 +505,26 @@ def thing_script(rng: random.Random, number: int) -> dict:
     return {"name": f"random {number} (things)", "policy": policy, "actors": THING_ACTORS, "ops": ops}
 
 
+def ask_script(rng: random.Random, number: int) -> dict:
+    """A script that is mostly questions to a source and what came back for them."""
+    ops, now, asked = [{"op": "start", "t": 0}], 0, 0
+    for _ in range(rng.randrange(5, 60)):
+        now += rng.choice([0, 1, 1_000, 1_000_000, 700_000_000])
+        op = one_op(rng) if rng.random() < 0.15 else asking(rng, rng.choice(IDS))
+        if op["op"] in ("query", "query_free"):
+            asked += 1
+        elif op["op"] in ("query_answer", "query_fail") and asked and rng.random() < 0.8:
+            # Most often one of the numbers that may have been given: fewer, where a question was refused.
+            op["ask"] = rng.randrange(asked)
+        ops.append({**op, "t": now})
+    policy = changed(allow__query=QUERY, allow__search=SEARCH)
+    return {"name": f"random {number} (a source)", "policy": policy, "actors": ACTORS, "ops": ops}
+
+
 def one_script(rng: random.Random, number: int) -> dict:
-    # One script in four is mostly things.
+    # One script in ten is mostly questions to a source; one in four of the rest is mostly things.
+    if rng.random() < 0.1:
+        return ask_script(rng, number)
     if rng.random() < 0.25:
         return thing_script(rng, number)
     ops, now = [{"op": "start", "t": 0}], 0
@@ -486,6 +563,7 @@ def main() -> int:
         return json.dumps(value, sort_keys=True, ensure_ascii=False)
 
     events = calls = 0
+    seen: dict[str, int] = {}
     for script, got in zip(scripts, theirs, strict=True):
         want = run_script(script)
         if exact(got) != exact(want):
@@ -507,7 +585,12 @@ def main() -> int:
             return 1
         events += len(want["events"])
         calls += len(want["outcomes"])
+        for event in want["events"]:
+            seen[event["kind"]] = seen.get(event["kind"], 0) + 1
     print(f"{len(scripts)} random scripts, {calls} calls, {events} events: the kernels agree")
+    # What is rare is said: a kind of event that no script came to was held to nothing.
+    asked = ("search_asked", "search_answered", "search_failed", "query_asked", "query_answered", "query_failed")
+    print("of them:", ", ".join(f"{kind} {seen.get(kind, 0)}" for kind in asked))
     return 0
 
 
