@@ -26,6 +26,7 @@ from vectors_labels import label_checks, label_malformed, label_scripts
 from vectors_loops import loop_checks
 from vectors_model import model_scripts
 from vectors_out import out_checks, out_malformed, out_scripts
+from vectors_query import query_checks, query_malformed, query_scripts
 from vectors_search import search_checks, search_malformed, search_scripts
 from vectors_things import file_checks, file_malformed, file_scripts, thing_checks, thing_malformed, thing_scripts
 from vectors_vouch import vouch_checks, vouch_malformed, vouch_scripts
@@ -1217,6 +1218,7 @@ SCRIPTS += model_scripts(START, TASK)
 SCRIPTS += thing_scripts(START, POLICY, actor) + file_scripts(START, POLICY, actor)
 SCRIPTS += label_scripts(START, POLICY, actor)
 SCRIPTS += search_scripts(START, POLICY)
+SCRIPTS += query_scripts(START, POLICY)
 SCRIPTS += out_scripts(START, POLICY, actor) + vouch_scripts(START, POLICY, actor)
 
 # Files of scripts, as text: what a reader must refuse, and what it must not.
@@ -1270,6 +1272,7 @@ READABLE = [
 CHECKS += loop_checks(POLICY, changed)
 CHECKS += thing_checks(actor) + file_checks(actor) + label_checks(POLICY, actor)
 CHECKS += search_checks(POLICY, ACTORS) + out_checks(POLICY, actor) + vouch_checks(POLICY, actor)
+CHECKS += query_checks(POLICY, ACTORS)
 
 CHECKS += [
     {
@@ -1390,6 +1393,7 @@ MALFORMED += (
     + file_malformed()
     + label_malformed(POLICY, actor)
     + search_malformed()
+    + query_malformed()
     + out_malformed()
     + vouch_malformed()
 )
@@ -1497,7 +1501,7 @@ def a_file(parts: dict[str, list]) -> str:
 
 
 # What is spread over several files, in order.
-SPREAD = ("scripts", "checks")
+SPREAD = ("scripts", "checks", "malformed")
 
 
 def files() -> dict[str, str]:
@@ -1513,7 +1517,7 @@ def files() -> dict[str, str]:
                 out[f"kernel-{key}-{count:02}.json"] = a_file({key: batch})
                 batch = []
             batch.append(item)
-    out["kernel-refused.json"] = a_file({key: data[key] for key in data if key not in ("format", "scripts", "checks")})
+    out["kernel-refused.json"] = a_file({key: data[key] for key in data if key not in ("format", *SPREAD)})
     return out
 
 
