@@ -64,6 +64,7 @@ def described(policy: Policy) -> dict:
         policy.files_out,
         policy.tools,
         policy.searches,
+        policy.queries,
         policy.things,
         policy.signals,
         policy.stop_requests,
@@ -129,6 +130,24 @@ def described(policy: Policy) -> dict:
                 "labels": _names(rule.labels),
             }
             for rule in policy.searches
+        ),
+        "queries": some(
+            {
+                "actors": _names(rule.actors),
+                "source": rule.source,
+                # The name of what the rule writes and what it writes, to the letter; neither where
+                # the actor writes what it asks itself.
+                "query": rule.query,
+                "sql": rule.sql,
+                # What the actor gives for it, each with its kind.
+                "params": _names(f"{name}: {kind}" for name, kind in rule.params.items()),
+                "max_rows": rule.max_rows,
+                "returns_untrusted": rule.returns_untrusted,
+                "labels": _names(rule.labels),
+                # What one who asks must not carry.
+                "not_with": _names(rule.not_with),
+            }
+            for rule in policy.queries
         ),
         "things": some(
             {"actors": _names(rule.actors), "types": _names(rule.types), "max_bytes": rule.max_bytes}
