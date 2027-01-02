@@ -33,6 +33,7 @@ from faults_library import LIBRARY
 from faults_limits import LIMITS
 from faults_made import MADE
 from faults_out import OUT
+from faults_query import QUERY
 from faults_search import SEARCH
 from faults_shelf import SHELF
 from faults_things import THINGS
@@ -1058,6 +1059,7 @@ FAULTS = [
     *EMBED,
     *AGAIN,
     *WEIGHTS,
+    *QUERY,
 ]
 
 
@@ -1109,7 +1111,7 @@ NEAREST = {
         "--test",
         "embed",
     ],
-    "run/kept": ["--test", "kept", "--test", "keyed", "--test", "profiled", "--test", "run"],
+    "run/kept": ["--lib", "--test", "kept", "--test", "keyed", "--test", "profiled", "--test", "run"],
     "embed": ["--lib", "--test", "embed"],
     "bodies": ["--lib", "--test", "kept"],
     "store": ["--lib", "--test", "things", "--test", "files"],
@@ -1124,6 +1126,8 @@ NEAREST = {
     "kernel/search": ["--test", "vectors", "--test", "shelf"],
     "shelf": ["--lib", "--test", "shelf", "--test", "embed"],
     "policy/search": ["--lib", "--test", "vectors"],
+    "kernel/query": ["--test", "vectors"],
+    "policy/query": ["--lib", "--test", "vectors"],
     "kernel/labels": ["--test", "vectors", "--test", "api"],
     "kernel/things": ["--lib", "--test", "api", "--test", "vectors", "--test", "things"],
     "bin/pscript-launch": ["--test", "run", "--test", "limits"],
