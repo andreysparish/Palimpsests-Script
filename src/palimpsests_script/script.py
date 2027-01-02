@@ -132,6 +132,10 @@ _SHAPES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "search": ({"actor": "s", "collection": "s", "query": "s"}, {}),
     "search_answer": ({"ask": "i", "passages": "*"}, {}),
     "search_fail": ({"ask": "i", "reason": "s"}, {}),
+    "query": ({"actor": "s", "source": "s", "query": "s", "params": "t"}, {}),
+    "query_free": ({"actor": "s", "source": "s", "sql": "s"}, {}),
+    "query_answer": ({"ask": "i", "answer": "*"}, {}),
+    "query_fail": ({"ask": "i", "reason": "s"}, {}),
     "request_stop": ({"by": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_stop": ({"operator": "s", "target": "s", "level": "s"}, {"why": "s"}),
     "operator_resume": ({"operator": "s", "target": "s"}, {}),
@@ -231,6 +235,14 @@ def _call(kernel: Kernel, journal: _Journal, op: Mapping[str, Any]) -> object:
         return kernel.search_answer(op["ask"], op["passages"])
     if name == "search_fail":
         return kernel.search_fail(op["ask"], op["reason"])
+    if name == "query":
+        return kernel.query(op["actor"], op["source"], op["query"], op["params"])
+    if name == "query_free":
+        return kernel.query_free(op["actor"], op["source"], op["sql"])
+    if name == "query_answer":
+        return kernel.query_answer(op["ask"], op["answer"])
+    if name == "query_fail":
+        return kernel.query_fail(op["ask"], op["reason"])
     if name == "request_stop":
         return kernel.request_stop(op["by"], op["target"], StopLevel(op["level"]), op.get("why", ""))
     if name == "operator_stop":
