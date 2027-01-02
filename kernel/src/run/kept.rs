@@ -4,7 +4,7 @@
 use super::*;
 
 /// Where each kind of record names something that is kept: under which of its fields.
-const NAMED: [(&str, &[&str]); 9] = [
+const NAMED: &[(&str, &[&str])] = &[
     ("message", &["digest"]),
     ("message_held", &["digest"]),
     ("message_replaced", &["was", "now"]),
@@ -14,6 +14,8 @@ const NAMED: [(&str, &[&str]); 9] = [
     ("tool_result", &["digest"]),
     ("search_asked", &["digest"]),
     ("search_answered", &["digest"]),
+    ("query_asked", &["digest"]),
+    ("query_answered", &["digest"]),
 ];
 
 /// Read a journal and say, of everything its records name by a digest,
@@ -371,6 +373,62 @@ pub fn give(path: &Path, head: Option<&Path>, check: Check, mut out: impl Write)
         Err(why) => {
             let _ = writeln!(out, "{why}");
             Ended::Refused
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NAMED;
+    use serde_json::Value;
+
+    /// The events that name by a digest what is not kept beside the journal: a policy, a
+    /// manifest, a model's file, a thing.
+    const ELSEWHERE: [&str; 9] = [
+        "policy_loaded",
+        "actor_started",
+        "model_named",
+        "thing_kept",
+        "thing_given",
+        "thing_dropped",
+        "thing_entered",
+        "thing_left",
+        "file_out_held",
+    ];
+
+    /// An event added to the profile that names something kept, and is not looked at here,
+    /// would have what it names changed with nothing said.
+    #[test]
+    fn every_event_that_names_what_is_kept_beside_the_journal_is_looked_at() {
+        let profile: Value =
+            serde_json::from_str(include_str!("../../../profile/pscript-events.json")).unwrap();
+        let events = profile["events"].as_object().unwrap();
+        assert!(events.len() > 30, "the profile looks cut short");
+        for (kind, event) in events {
+            let mut names: Vec<&str> = ["fields", "may"]
+                .iter()
+                .filter_map(|part| event.get(*part)?.as_object())
+                .flatten()
+                .filter(|(_, is)| is.as_str().is_some_and(|is| is.starts_with("digest")))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            names.sort_unstable();
+            let looked = NAMED.iter().find(|(name, _)| name == kind).map(|found| {
+                let mut fields = found.1.to_vec();
+                fields.sort_unstable();
+                fields
+            });
+            if ELSEWHERE.contains(&kind.as_str()) || names.is_empty() {
+                assert_eq!(looked, None, "{kind}");
+            } else {
+                assert_eq!(looked, Some(names), "{kind}");
+            }
+        }
+        for (kind, _) in NAMED {
+            assert!(
+                events.contains_key(*kind),
+                "{kind} is no event of the profile"
+            );
         }
     }
 }
